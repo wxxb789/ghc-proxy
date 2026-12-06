@@ -41,6 +41,7 @@ Investigation notes and findings from upstream API behavior analysis. Treat each
 | [Messages Routing and Translation](messages-routing-and-translation.md) | Per-model routing decision logic and Responses API compatibility |
 | [Responses Stream Compatibility](responses-stream-compatibility.md) | Streaming identity normalization contract for the `/v1/responses` passthrough path |
 | [Responses Upstream Notes](responses-upstream-notes.md) | Live upstream compatibility observations and input sanitization policies |
+| [Agent Reference](agent-reference.md) | Adding routes, CI job topology, and release automation for coding agents |
 
 ## Testing Notes
 

@@ -1,0 +1,72 @@
+# Agent Reference
+
+On-demand operational reference for coding agents working in `ghc-proxy`:
+adding routes, CI job topology, and release automation.
+
+## Adding a New Route
+
+1. Copy the nearest endpoint shape under `src/routes/`. Simple endpoints use
+   `route.ts` + `handler.ts`; add a strategy layer only when the endpoint needs
+   model-dependent dispatch.
+2. For strategy-backed endpoints, implement `ExecutionStrategy` and register it
+   in that endpoint's `StrategyRegistry`. (`src/routes/messages/` keeps its
+   strategies under `strategies/`; `src/routes/responses/` also has
+   resource/emulator modules.)
+3. Register the route plugin in `src/server.ts` at the contractually correct
+   surface:
+   - Chat Completions, Models, Embeddings, and Responses create/input-token/resource
+     routes are exposed both at the root and under `/v1`.
+   - Messages and Messages `count_tokens` are `/v1`-only.
+   - `/token`, `/usage`, health, and Dashboard assets/APIs are root-only
+     (Dashboard access is enforced by its route guard).
+4. Add route and contract tests; keep `bun test tests/contract-smoke.test.ts`
+   passing.
+5. If the route translates between protocols, add an entry to
+   [Anthropic Translation Matrix](anthropic-translation-matrix.md) so coverage
+   stays auditable.
+
+## CI Topology
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `lint`,
+`typecheck`, `test`, `build`, Node Current compatibility, Windows/Bun-floor
+compatibility, and a Docker image smoke as independent jobs with no cross-job
+execution order:
+
+- `test` runs `bun test` (with `tests/token-file-removal.test.ts` and
+  `tests/token-refresh-retry.test.ts` isolated in a separate Bun process) and
+  then `bun run test:ui`. All three release workflows run `test:ui` in their
+  gates too.
+- The runtime jobs (`build`, `node-current`, `windows-bun-floor`) build and run
+  `bun run smoke:packaged`.
+- The `docker` job builds the image and exercises its non-root CLI entrypoint.
+
+## Release Automation
+
+- **Single entry point:** run the **Release** workflow
+  ([`.github/workflows/release.yml`](../.github/workflows/release.yml)) on
+  `main` with `level` = `patch`, `minor`, or `major` (Actions UI, or
+  `gh workflow run release.yml -f level=minor`). Do not bump `package.json` or
+  push `v*` tags by hand; there are no local release scripts.
+- **Release jobs:** a read-only `gate` job requires a green `ci.yml` push run
+  for the commit, checks the Node LTS baseline, bumps with `bumpp` (no commit),
+  and runs the full release gate on the bumped tree. A separate `tag` job — the
+  only one holding a write token and installing no dependencies — applies the
+  same version, commits `chore: release vX.Y.Z`, creates the annotated tag, and
+  pushes `main` + tag with `git push --atomic`. A failed gate or a `main` that
+  moved during the run leaves origin untouched. The bot's release commit gets
+  no CI run, so the next release needs a newer human commit on `main`.
+- **Publishing:** the `tag` job dispatches `release-npm.yml` and
+  `release-docker.yml` on the new tag (tags pushed with `GITHUB_TOKEN` do not
+  fire push triggers). Running on the tag ref keeps npm/Docker provenance,
+  changelog generation, and semver image tags pointed at the release commit.
+  Both publishing workflows refuse non-tag refs; re-run a failed one from its
+  run page or with `gh workflow run release-npm.yml --ref vX.Y.Z`. A re-run
+  reuses the tag commit, so a deterministic failure needs a fix on `main` and
+  the next release, leaving the failed tag unpublished. Re-publishing Docker
+  for a tag older than the newest release moves `latest`/`vX`/`vX.Y` back.
+- **Version contract:** publishing workflows validate `vX.Y.Z` matches
+  `package.json` `version` before publish.
+- **Auth model:** npm Trusted Publishing (GitHub OIDC) bound to
+  `release-npm.yml`. No long-lived npm tokens.
+- **Immutability:** npm rejects republishing an existing version; the release
+  job refuses a version whose tag already exists.

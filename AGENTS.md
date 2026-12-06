@@ -1,226 +1,129 @@
 # AGENTS.md
 
-This file is for agentic coding tools (Claude Code, Codex, Cursor, GitHub
-Copilot, etc.) working in this repository.
+Instructions for coding agents working in `ghc-proxy`.
 
 ## Project Overview
 
-ghc-proxy is an API translation proxy that converts GitHub Copilot's API into OpenAI- and Anthropic-compatible formats. It enables Claude Code, Cursor, and any OpenAI/Anthropic-speaking client to use a GitHub Copilot subscription. **Not affiliated with GitHub; the upstream API is undocumented and may break at any time.**
+`ghc-proxy` translates GitHub Copilot's undocumented upstream API (not
+affiliated with GitHub; may break at any time) into OpenAI- and
+Anthropic-compatible endpoints for Claude Code, Cursor, and other clients.
 
-- **Runtime:** Bun >= 1.4 or Node.js >= 26; CI tracks the latest Node.js LTS and Current releases
-- **Language:** TypeScript (ESNext, strict mode)
-- **Framework:** Elysia (HTTP server), citty (CLI), Zod (validation); the
-  Dashboard UI in `ui/` is Svelte 5 (runes) + Vite, build-time only (embedded
-  into `dist/`, no frontend runtime dependency)
-- **Published as:** `ghc-proxy` npm package (`dist/main.mjs` entry plus generated
-  `.mjs` dynamic chunks; `package.json#files` ships the complete import graph)
+- **Runtime:** Bun >= 1.4 or Node.js >= 26 (CI tracks latest Node LTS + Current)
+- **Stack:** TypeScript (ESNext, strict), Elysia, citty, Zod; Dashboard UI in
+  `ui/` is Svelte 5 (runes) + Vite, build-time only (embedded into `dist/`)
+- **Package:** `ghc-proxy` on npm (`dist/main.mjs` + dynamic `.mjs` chunks)
+
+## Read-First Routing
+
+Start with [docs/README.md](docs/README.md) for the full documentation index.
+Reach directly for these topic docs when your task touches their area:
+
+- **Architecture & design:** [docs/design/README.md](docs/design/README.md)
+  (update the relevant design doc in the same change for architectural edits)
+- **Domain vocabulary:** [CONCEPTS.md](CONCEPTS.md) (proxy boundary,
+  execution strategies, routing terms)
+- **Past bugs & conventions:** `docs/solutions/` (YAML frontmatter: `module`,
+  `tags`, `problem_type`)
+- **Runtime / packaging changes:**
+  [docs/design/architecture-overview.md#runtime-isolation](docs/design/architecture-overview.md#runtime-isolation)
+  and [docs/solutions/testing/green-suite-is-evidence-about-one-runtime.md](docs/solutions/testing/green-suite-is-evidence-about-one-runtime.md)
+- **Protocol & routing:**
+  [docs/messages-routing-and-translation.md](docs/messages-routing-and-translation.md)
+  and [docs/anthropic-translation-matrix.md](docs/anthropic-translation-matrix.md)
+- **Tests & fixtures:** [tests/AGENTS.md](tests/AGENTS.md)
+- **Adding routes, CI topology, releases:**
+  [docs/agent-reference.md](docs/agent-reference.md)
+- **Agent skills:** [docs/agents/domain.md](docs/agents/domain.md),
+  [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md),
+  [docs/agents/triage-labels.md](docs/agents/triage-labels.md)
 
 ## Commands
 
+See `package.json` for all scripts. Key workflows:
+
 ```bash
-bun install                          # Install dependencies (frozen lockfile in CI)
-bun run dev                          # Start with --watch (hot reload)
-bun run build                        # build:ui, then dist/main.mjs plus dynamic chunks, then build:msc-auth
-bun run build:ui                     # Build ui/ with Vite and embed it in src/routes/dashboard/embedded-ui.generated.ts
-                                     # (CSP scan + gzip budgets; without it /dashboard answers 503 in a source checkout)
-bun run dev:ui                       # Vite dev server for ui/; proxies /dashboard/api to 127.0.0.1:4141
-bun run build:msc-auth               # Windows-only: publish msc-auth into dist/msc-auth
-                                     # (skipped elsewhere; MSC_AUTH_DIR copies a prebuilt one)
-bun run lint                         # ESLint with cache
-bun run lint:all                     # ESLint full scan (used in CI)
-bun run typecheck                    # tsc --noEmit, then svelte-check for ui/ (--fail-on-warnings)
-bun test                             # Run all tests under tests/ (Bun native test runner)
-bun test tests/validation.test.ts    # Run a single test file
-bun test tests/contract-smoke.test.ts # Publish gate for public schema compatibility
-bun run test:ui                      # Dashboard UI tests: Vitest + jsdom over ui/src/**/*.test.ts
-bun run start                        # Production server (NODE_ENV=production)
-bun run matrix:live                  # End-to-end Copilot upstream check (uses real quota — do not use as a sanity check)
-bun run smoke:packaged               # Smoke test the packaged CLI (selfcheck under bun + node)
-gh workflow run release.yml -f level=patch  # Release: CI bumps, gates, tags, pushes main, and publishes (or minor/major)
+bun install                            # Frozen lockfile in CI
+bun run dev                            # Hot-reload server (bun run dev:ui for Vite UI)
+bun run build                          # build:ui -> tsdown -> build:msc-auth (Windows)
+bun run lint                           # ESLint with cache (--fix auto-fixes); lint:all in CI
+bun run typecheck                      # tsc --noEmit + svelte-check (--fail-on-warnings)
+bun test                               # Bun test suite (single file: bun test tests/<name>.test.ts)
+bun test tests/contract-smoke.test.ts  # Public schema compatibility publish gate
+bun run test:ui                        # Dashboard UI Vitest + jsdom suite
+bun run smoke:packaged                 # Packaged CLI selfcheck under both bun and node
 ```
 
-**CI topology:** `.github/workflows/ci.yml` runs `lint`, `typecheck`, `test`,
-`build`, Node Current compatibility, Windows/Bun-floor compatibility, and a
-Docker image smoke as independent jobs. The `test` job runs `bun test` and
-then the Dashboard UI tests (`bun run test:ui`); all three release workflows run
-`test:ui` in their gates too. The runtime jobs build and run
-`smoke:packaged`; the Docker job builds the image and exercises its non-root CLI
-entrypoint. There is no cross-job execution order.
+**Local full gate** (also in `/verify`):
 
-**Local full gate:** `bun run lint:all && bun run typecheck && bun test --path-ignore-patterns='**/token-file-removal.test.ts' --path-ignore-patterns='**/token-refresh-retry.test.ts' && bun test tests/token-file-removal.test.ts tests/token-refresh-retry.test.ts && bun run test:ui && bun run build && bun run smoke:packaged`.
-The `/verify` skill carries the same command in a readable multi-line form.
-
-## Compatibility Contract
-
-All public ghc-proxy endpoints must match the official client-facing schema they expose.
-
-- OpenAI-facing routes stay OpenAI-compatible at the proxy boundary.
-- Anthropic-facing routes stay Anthropic-compatible at the proxy boundary.
-- Copilot-specific quirks are handled **inside** the proxy via normalization, validation, routing, or translation — never leaked outward.
-
-## Runtime Independence
-
-- **User choice, not a joint prerequisite.** Dual-runtime support exists for
-  convenience: the published CLI and its documented launchers must work with
-  only the selected runtime installed. Keep source build/test tooling requirements
-  separate from consumer runtime requirements.
-- **API compatibility is not an executable dependency.** Shared `src/` code uses
-  Web standards and Node-compatible APIs implemented by both runtimes. `node:fs`
-  and similar imports do not require a Node executable under Bun. Keep
-  runtime-specific APIs and imports behind the selected adapter; Bun-native APIs
-  are also allowed in `scripts/` and `tests/`.
-- **Centralize real differences.** Reuse the existing runtime adapters and
-  `src/lib/server-runtime.ts`, rather than scattering runtime checks across
-  routes, startup code, and tests or adding a general-purpose runtime framework.
-  Unselected runtime-specific dependencies must remain lazily loaded.
-- **One lifecycle contract and owner.** Production and listener-based probes use
-  `createRuntimeApp()` / `listenRuntimeServer()` for adapter selection, readiness,
-  address, and closure. Await binding before reporting startup success.
-  `src/start.ts` owns process signals; dependency-managed signal handlers stay
-  disabled so they cannot race application shutdown.
-- **Prove independence and behavior.** For runtime or distribution changes, run
-  `smoke:packaged`; each CLI child must have the opposite executable unavailable.
-  A green Bun suite does not prove Node behavior; an idle-listener close does not
-  prove signal shutdown or in-flight streaming. Add coverage at the affected
-  boundary and state any unverified runtime/platform cases.
-
-Before changing runtime imports, listeners, or packaging, read
-`docs/design/architecture-overview.md#runtime-isolation` and
-`docs/solutions/testing/green-suite-is-evidence-about-one-runtime.md`.
-
-## Architecture (overview)
-
-```text
-Client → Guard → Ingest → Transform → Dispatch → Deliver → Client
-                 (parse)  (model chain) (strategy) (SSE/JSON)
+```bash
+bun run lint:all && bun run typecheck \
+  && bun test --path-ignore-patterns='**/token-file-removal.test.ts' --path-ignore-patterns='**/token-refresh-retry.test.ts' \
+  && bun test tests/token-file-removal.test.ts tests/token-refresh-retry.test.ts \
+  && bun run test:ui && bun run build && bun run smoke:packaged
 ```
 
-Route plugins live under `src/routes/<endpoint>/`; their internal shape follows
-the endpoint. Simple endpoints use `route.ts` + `handler.ts`. Strategy-backed
-endpoints add a strategy and registry, while Messages keeps its strategies
-under `strategies/` and Responses also has resource/emulator modules.
+## Non-Negotiable Invariants
 
-`src/server.ts` is the route-registration source of truth:
+### Compatibility Contract
 
-- Chat Completions, Models, Embeddings, and all Responses create, input-token,
-  and resource routes are available both at the root and under `/v1`.
-- Messages and Messages count-tokens are `/v1`-only.
-- `/token` and `/usage` are root-only proxy routes.
-- Health and the Dashboard assets/APIs are root-only; Dashboard access is
-  enforced by its route guard.
+- OpenAI-facing routes stay OpenAI-compatible; Anthropic-facing routes stay
+  Anthropic-compatible at the proxy boundary.
+- Handle Copilot-specific quirks **inside** the proxy (normalization,
+  validation, routing, translation) — never leak them outward.
+- Never silently drop unsupported fields in translators: record behavior via
+  `TranslationPolicy` (`exact`/`lossy`/`unsupported`, returning 400 for
+  `unsupported`).
 
-`/v1/messages` has three execution strategies the registry picks between per model: **Native Messages** (direct passthrough), **Responses Translation** (Anthropic → Responses → Anthropic), and **Chat Completions Fallback** (Anthropic → OpenAI Chat → Anthropic).
+### Runtime Independence
 
-For everything beyond this overview, start with `docs/design/README.md`, then
-read the relevant design docs:
+- Dual-runtime is user choice, not a joint prerequisite: the packaged CLI must
+  work with only Bun or only Node installed.
+- Shared `src/` uses Web standards and Node-compatible APIs; keep
+  runtime-specific code behind existing adapters and `src/lib/server-runtime.ts`
+  with unselected dependencies lazily loaded.
+- Production and listener probes use `createRuntimeApp()` /
+  `listenRuntimeServer()` (await binding before reporting ready). `src/start.ts`
+  is the sole process-signal owner; keep dependency signal handlers disabled.
+- Prove runtime/packaging changes with `bun run smoke:packaged` (each child runs
+  without the opposite runtime); a green Bun suite does not prove Node behavior.
 
-- `docs/design/execution-strategy.md` — strategy pattern and error handling
-- `docs/design/model-routing.md` — model pipeline and fallback/rewrite mechanics
-- `docs/design/translation-pipeline.md` — full translation pipeline
-- `docs/messages-routing-and-translation.md` — `/v1/messages` routing logic
-- `docs/anthropic-translation-matrix.md` — translation coverage
-- `docs/solutions/` — documented solutions to past problems (bugs, conventions, patterns), organized by category with YAML frontmatter (`module`, `tags`, `problem_type`). Relevant when implementing or debugging in documented areas.
-- `CONCEPTS.md` — shared domain vocabulary (proxy boundary, execution strategies, routing terms). Read when orienting to the codebase or before discussing domain concepts.
+### Architecture & Code Conventions
 
-When making architectural changes, update the relevant design doc in the same change.
+- Pipeline: `Client → Guard → Ingest → Transform → Dispatch → Deliver → Client`.
+  `src/server.ts` is the route-registration source of truth. `/v1/messages`
+  dispatches per model across **Native Messages**, **Responses Translation**,
+  and **Chat Completions Fallback**.
+- ESNext imports using `~/*` for `src/*`, index exports, and `import type`.
+  Strict TS (`no any`, `verbatimModuleSyntax`), `@antfu/eslint-config`.
+- Explicit errors from `src/lib/error.ts` (`HTTPError`,
+  `throwInvalidRequestError`). Use `consola` for human logs; write clean data to
+  stdout for `--json`. Keep `start` as an explicit CLI subcommand.
+- Direct code over premature abstractions; tight scope discipline (fix only the
+  targeted issue). New feature flags go through `ConfigStore`
+  (`src/state/config-store.ts`), not legacy `shouldUse*()` helpers.
 
-## Adding a New Route
+### Build, Lockfile & Git Guardrails
 
-1. Copy the nearest endpoint shape under `src/routes/`; do not add a strategy
-   layer unless the endpoint needs model-dependent dispatch.
-2. For strategy-backed endpoints, implement `ExecutionStrategy` and register it
-   in that endpoint's `StrategyRegistry`.
-3. Register the route plugin in `src/server.ts` at the contractually correct
-   root and/or `/v1` surface.
-4. Add route and contract tests; keep
-   `bun test tests/contract-smoke.test.ts` passing.
+- **Generated artifacts:** Never hand-edit `dist/`, `ui/dist/`, or
+  `src/routes/dashboard/embedded-ui.generated.ts`; regenerate with
+  `bun run build` / `bun run build:ui`.
+- **`bun.lock`:** Keep tarball URLs registry-neutral (`grep -c https:// bun.lock`
+  must print `0`).
+- **`msc-auth/`:** Windows-only .NET helper copied into `dist/msc-auth` after
+  `tsdown`. Never import it from `src/` build inputs; non-Windows hosts skip it
+  and report the M365 provider unavailable.
+- **Quota:** Never run `bun run matrix:live` as a sanity check (burns real
+  Copilot quota).
+- **Git & releases:** Feature branches squash-merged via PRs; conventional
+  commits (`fix:`, `feat:`, `docs:`, `chore:`, `refactor:`, `test:`). Never
+  bypass `simple-git-hooks` (`lint-staged`) with `--no-verify`. Releases run
+  only via `.github/workflows/release.yml` (see
+  [docs/agent-reference.md](docs/agent-reference.md)).
 
-If the route translates between protocols, add an entry to `docs/anthropic-translation-matrix.md` so coverage stays auditable.
+## Workspace & Scratch Hygiene
 
-## Code Conventions
-
-- **Imports:** ESNext only. Use `~/*` path alias for `src/*`. Prefer index exports (`~/clients`, `~/types`, `~/translator`). Use `import type` where possible.
-- **Style:** `@antfu/eslint-config` flat config. `bun run lint --fix` auto-fixes most issues.
-- **Types:** Strict TypeScript. No `any`. No unused locals/parameters. No switch fallthrough. `verbatimModuleSyntax` enabled.
-- **Naming:** `camelCase` for variables/functions, `PascalCase` for types/classes.
-- **Errors:** Explicit error classes in `src/lib/error.ts` (`HTTPError`, `throwInvalidRequestError`). No silent failures.
-- **Logging:** `consola` for human-readable output. For machine-readable output (e.g. `--json`), write clean data directly to stdout.
-- **CLI:** `start` must remain an explicit subcommand. No default command.
-- **Complexity:** Favor direct implementation over unnecessary abstractions. Three similar lines is better than a premature helper.
-- **Scope discipline:** Fix only the issue the change targets. Don't refactor pre-existing duplication or "while you're there" — small, focused diffs review better and revert cleaner.
-
-## Testing
-
-See `tests/AGENTS.md` for the test-runner conventions, helper inventory, and fixture patterns.
-
-## Don't / Gotchas
-
-- **`dist/` is build output.** Never hand-edit; `bun run build` regenerates the
-  entry module, dynamic `.mjs` chunks, and source maps from `src/`. The same
-  applies to `ui/dist/` and `src/routes/dashboard/embedded-ui.generated.ts`
-  (both gitignored), which `bun run build:ui` regenerates from `ui/`. Edit the
-  Svelte sources instead.
-- **Keep `bun.lock` registry-neutral.** Tarball URL fields in `bun.lock` are
-  `""`, so `grep -c https:// bun.lock` must print `0`. If your network
-  requires a mirror registry, rewrite any mirror tarball URLs that
-  `bun install` writes back to `""` before committing the lock.
-- **`msc-auth/` is a Windows-only .NET helper.** It ships as an optional binary
-  in `dist/msc-auth` (Windows WAM credential source for the M365 provider).
-  Never import or reference it from `src/` build inputs; `tsdown` cleans
-  `dist/`, so the pack step copies it afterwards. Non-Windows hosts skip it
-  and must report the provider as unavailable, not fall back.
-- **`bun run matrix:live` burns real Copilot quota.** Don't run it as a sanity check; use `bun test` or `bun run smoke:packaged` instead.
-- **`shouldUse*()` helpers are legacy.** New feature-flag queries go through `ConfigStore` (`src/state/config-store.ts`). Don't add new `shouldUse*` call sites.
-- **Don't silently drop unsupported fields in translators.** Use `TranslationPolicy` to mark behavior `exact`/`lossy`/`unsupported`; validation returns 400 for `unsupported`. Silent drops mask client bugs and bite later.
-- **Conventional commits.** `fix:`, `feat:`, `docs:`, `chore:`, `refactor:`, `test:`. Squash-merge to `main` preserves the prefix in history.
-- **Don't bypass `simple-git-hooks` with `--no-verify`.** If `lint-staged` complains, fix the lint — don't skip it.
-
-## Pre-commit Hooks
-
-`simple-git-hooks` runs `lint-staged`, which runs `bun run lint --fix` on staged files.
-
-## Branch & PR Workflow
-
-- Feature branches with PRs; squash-merge into `main`.
-
-## Agent skills
-
-### Issue tracker
-
-Issues live in this repo's GitHub Issues (`wxxb789/ghc-proxy`), via the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Default five-role vocabulary; label strings equal the role names. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: `CONCEPTS.md` (glossary) + `docs/design/` (decisions) + `docs/solutions/` (past problems). See `docs/agents/domain.md`.
-
-## Release Automation
-
-- **Single entry point:** run the **Release** workflow
-  (`.github/workflows/release.yml`) on `main` with `level` = `patch`, `minor`,
-  or `major` (Actions UI, or `gh workflow run release.yml -f level=minor`).
-  Do not bump `package.json` or push `v*` tags by hand; there are no local
-  release scripts.
-- **Release jobs:** a read-only `gate` job requires a green `ci.yml` push run
-  for the commit, checks the Node LTS baseline, bumps with `bumpp` (no commit),
-  and runs the full release gate on the bumped tree. A separate `tag` job, the
-  only one holding a write token and installing no dependencies, applies the
-  same version, commits `chore: release vX.Y.Z`, creates the annotated tag, and
-  pushes `main` + tag with `git push --atomic`. A failed gate or a `main` that
-  moved during the run leaves origin untouched. The bot's release commit gets
-  no CI run, so the next release needs a newer human commit on `main`.
-- **Publishing:** the `tag` job dispatches `release-npm.yml` and
-  `release-docker.yml` on the new tag (tags pushed with `GITHUB_TOKEN` do not
-  fire push triggers). Running on the tag ref keeps npm/Docker provenance,
-  changelog generation, and semver image tags pointed at the release commit.
-  Both publishing workflows refuse non-tag refs; re-run a failed one from its
-  run page or with `gh workflow run release-npm.yml --ref vX.Y.Z`. A re-run
-  reuses the tag commit, so a deterministic failure needs a fix on `main` and
-  the next release, leaving the failed tag unpublished. Re-publishing Docker
-  for a tag older than the newest release moves `latest`/`vX`/`vX.Y` back.
-- **Version contract:** Publishing workflows validate `vX.Y.Z` matches `package.json` `version` before publish.
-- **Auth model:** npm Trusted Publishing (GitHub OIDC) bound to `release-npm.yml`. No long-lived npm tokens.
-- **Immutability:** npm rejects republishing an existing version; the release job refuses a version whose tag already exists.
+- Keep ephemeral worktrees outside the repository, using HOA's configured paths
+  in `~/.config/hoa/workspace.yaml` (default
+  `<repo-parent>/.wt/ghc-proxy/<slug>`).
+- Put temporary scratch files and logs in the OS `$TEMP` directory, never in
+  repo-internal `.tmp/`, `.scratch/`, or ad-hoc root clutter directories.
