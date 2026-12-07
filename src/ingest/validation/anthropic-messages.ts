@@ -4,6 +4,7 @@ import type {
 } from '~/translator'
 
 import { z } from 'zod'
+import { configStore } from '~/state/config-store'
 import { isAnthropicBuiltinTool } from '~/translator'
 
 import {
@@ -75,11 +76,23 @@ const anthropicDocumentBlockSchema = z.object({
   source: jsonObjectSchema,
 }).loose()
 
+// Claude Code's deferred tool loading (ToolSearch) returns `tool_reference`
+// blocks inside tool_result.content. Anthropic documents the block, and the
+// upstream parses it (issue #124 experiments), but the default contract has
+// been to reject it, so acceptance stays opt-in.
+const anthropicToolReferenceBlockSchema = z.object({
+  type: z.literal('tool_reference'),
+  tool_name: z.string().min(1),
+}).loose().refine(() => configStore.isToolReferenceAccepted(), {
+  message: 'tool_reference blocks require acceptToolReference in config.json',
+})
+
 const anthropicToolResultContentBlockSchema = z.union([
   anthropicTextBlockSchema,
   anthropicImageBlockSchema,
   anthropicSearchResultBlockSchema,
   anthropicDocumentBlockSchema,
+  anthropicToolReferenceBlockSchema,
 ])
 
 const anthropicToolResultBlockSchema = z.object({
@@ -105,6 +118,7 @@ const anthropicMcpToolResultBlockSchema = z.object({
 const anthropicServerToolResultBlockSchema = z.object({
   type: z.enum([
     'server_tool_result',
+    'advisor_tool_result',
     'web_search_tool_result',
     'web_fetch_tool_result',
     'code_execution_tool_result',
@@ -150,11 +164,40 @@ const anthropicAssistantMessageSchema = z.object({
   ]),
 }).loose()
 
+const anthropicToolChangeToolSchema = z.object({
+  type: z.string().min(1),
+  name: z.string().min(1).optional(),
+  server_name: z.string().min(1).optional(),
+}).loose()
+
+// Mid-conversation tool availability changes, documented by Anthropic as
+// `tool_addition` / `tool_removal` blocks in a `role: "system"` message. Claude
+// Code emits a `tool_addition` for its advisor tool; without these blocks the
+// whole conversation is rejected locally.
+const anthropicToolAdditionBlockSchema = z.object({
+  type: z.literal('tool_addition'),
+  tool: anthropicToolChangeToolSchema,
+  definition: jsonObjectSchema.optional(),
+  cache_control: z.unknown().optional(),
+}).loose()
+
+const anthropicToolRemovalBlockSchema = z.object({
+  type: z.literal('tool_removal'),
+  tool: anthropicToolChangeToolSchema,
+  cache_control: z.unknown().optional(),
+}).loose()
+
+const anthropicSystemContentBlockSchema = z.union([
+  anthropicTextBlockSchema,
+  anthropicToolAdditionBlockSchema,
+  anthropicToolRemovalBlockSchema,
+])
+
 const anthropicSystemMessageSchema = z.object({
   role: z.literal('system'),
   content: z.union([
     z.string(),
-    z.array(anthropicTextBlockSchema),
+    z.array(anthropicSystemContentBlockSchema),
   ]),
 }).loose()
 

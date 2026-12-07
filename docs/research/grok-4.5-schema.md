@@ -42,14 +42,14 @@ clamps down to the advertised list, so a caller asking for `xhigh` gets `high`
 — a capability loss, never an upstream 400. The derivation rule is now "the
 advertised list is a safe floor", not "the advertised list is exact".
 
-### `reasoning.effort: none` reaches upstream and 400s (open defect)
+### `reasoning.effort: none` reached upstream and 400s (fixed 2026-12-07)
 
-`none` and `minimal` are **not** clamped — `clampResponsesReasoningEffort`
-(`src/transform/parameter-filter.ts`) returns early for both, on the stated
-grounds that they are Responses-only levels rather than rungs on the ladder,
-and that clamping `none` *upward* would invert the caller's intent. The comment
-backing that early return says every `/responses` model advertises `none`
-(probed 2026-07-26).
+Before the fix, `none` and `minimal` were **not** clamped —
+`clampResponsesReasoningEffort` (`src/transform/parameter-filter.ts`) returned
+early for both, on the stated grounds that they are Responses-only levels
+rather than rungs on the ladder, and that clamping `none` *upward* would invert
+the caller's intent. The comment backing that early return said every
+`/responses` model advertises `none` (probed 2026-07-26).
 
 grok-4.5 disproves it. Verified end to end through the proxy on 2026-08-04:
 
@@ -61,15 +61,16 @@ POST /v1/responses  {"model":"grok-4.5","reasoning":{"effort":"none"}}
 The same request with `effort: max` returns 200 — it clamps to `high` and
 succeeds. So the ranked path is healthy and only the unranked bypass leaks.
 
-This is the exact failure the function's own docstring says it exists to
+That was the exact failure the function's own docstring says it exists to
 prevent: *"effort was the one parameter where the proxy knew the request would
-400 and forwarded it anyway."* It is left unfixed here because it is outside
-the change that surfaced it; the fix is not a simple clamp-up, since `none`
-means "do not reason" and the nearest advertised level (`low`) is not the same
-request. Tracked in [../TODO.md](../TODO.md).
-
-Also note `none` was accepted by every `/responses` model in the 2026-07-26
-run. That claim no longer holds for the whole boundary.
+400 and forwarded it anyway."* A plain clamp-up was not the fix, since `none`
+means "do not reason" and the highest advertised level is the opposite intent.
+The fix uses an evidence-backed per-model reject list
+(`MODEL_REJECTED_UNRANKED_EFFORTS` in `src/transform/parameter-filter.ts`) and
+rewrites `none` to the model's **lowest** advertised ranked level (`low` here)
+with a warning. Both the `/responses` clamp and the Anthropic-to-Responses path
+call the same helper. Metadata alone would not have worked: `gpt-5.3-codex` has
+the same advertised shape and accepts `none` unadvertised.
 
 ## Accepted
 

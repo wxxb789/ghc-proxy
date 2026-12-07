@@ -99,11 +99,14 @@ though both paths run that same upstream tail.
 
 | Feature | Behavior | Reason |
 | --- | --- | --- |
-| `thinking: disabled` | Maps to `reasoning.effort = none` | Preserves explicit disable intent; `none` is not clamped upward. |
+| `thinking: disabled` | Maps to `reasoning.effort = none` | Preserves explicit disable intent. For a model on the evidence-backed unranked-reject list (`grok-4.5` + `none`), the effort is rewritten to the lowest advertised ranked level and `summary` stays `null`. |
 | `thinking: adaptive` with no explicit effort | Candidate `reasoning.effort = medium` | The candidate is then normalized against the resolved model's advertised efforts. |
 | `thinking: enabled` with no explicit effort | Configured model effort, defaulting to `medium` | The candidate is normalized against the same advertised list. |
-| `output_config.effort` | Maps to Responses reasoning effort | Preserves explicit caller intent when supported. An unsupported ranked tier is replaced by the highest-ranked advertised tier; `none`/`minimal` are Responses-only values and are not clamp targets. The canonical order is `low < medium < high < xhigh < max`, but a model need not advertise a prefix (`claude-opus-4.6` advertises `max` but not `xhigh`). See [research/sampling-parameters.md](research/sampling-parameters.md). |
+| `output_config.effort` | Maps to Responses reasoning effort | Preserves explicit caller intent when supported. An unsupported ranked tier is replaced by the highest-ranked advertised tier; `none`/`minimal` are Responses-only values rather than clamp targets. A probe-recorded rejection (`grok-4.5` + `none`) is rewritten to the lowest advertised ranked tier. The canonical order is `low < medium < high < xhigh < max`, but a model need not advertise a prefix (`claude-opus-4.6` advertises `max` but not `xhigh`). See [research/sampling-parameters.md](research/sampling-parameters.md). |
 | `output_config.format` | Maps JSON Schema structured output to Responses `text.format` | Preserves schema-constrained output when native `/v1/messages` cannot safely carry the field. |
+| Mid-conversation `tool_addition` | Dropped when it only references a tool already in `tools`; `400 unsupported_tool_addition_definition` when it defines a tool inline | Translated carriers declare tools up front and cannot add one mid-conversation. |
+| Mid-conversation `tool_removal` | Flattened to `[tool removed: <name>]` | The tool stays declared on translated paths; the text is the closest available approximation. |
+| `tool_result.tool_reference` | Flattened to `[tool reference: <name>]` when `acceptToolReference` is enabled | Translated payloads cannot carry the reference block; the referenced tool is already declared in `tools`. |
 | `apply_patch` custom tool | Optional shim to function tool | Controlled by `useFunctionApplyPatch`. |
 | Responses context compaction | Optional policy | Disabled by default. Requires `responsesApiAutoContextManagement: true` and a model match in `responsesApiContextManagementModels`. |
 

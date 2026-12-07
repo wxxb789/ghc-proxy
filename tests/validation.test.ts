@@ -434,6 +434,114 @@ describe('Anthropic payload validation', () => {
     })
   })
 
+  test('accepts Claude Code advisor turns with tool_addition system blocks', () => {
+    const payload = parseAnthropicMessagesPayload({
+      model: 'claude-sonnet-5.5',
+      max_tokens: 64,
+      tools: [
+        {
+          name: 'Read',
+          description: 'read a file',
+          input_schema: { type: 'object', properties: { path: { type: 'string' } } },
+        },
+        { type: 'advisor_20260301', name: 'advisor', model: 'claude-opus-5.5', defer_loading: true },
+      ],
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+        {
+          role: 'system',
+          // Shape captured from Claude Code v2.1.300 with `/advisor` enabled.
+          content: [
+            { type: 'text', text: '# Advisor Tool\n\nYou have access to an `advisor` tool.' },
+            {
+              type: 'tool_addition',
+              tool: { type: 'tool_reference', name: 'advisor' },
+              cache_control: { type: 'ephemeral' },
+            },
+          ],
+          output_config: { effort: 'medium' },
+        },
+      ],
+    })
+
+    expect(payload.messages[1]).toMatchObject({
+      role: 'system',
+      content: [
+        { type: 'text' },
+        { type: 'tool_addition', tool: { type: 'tool_reference', name: 'advisor' } },
+      ],
+      output_config: { effort: 'medium' },
+    })
+  })
+
+  test('accepts tool_removal system blocks and rejects unknown system block types', () => {
+    const payload = parseAnthropicMessagesPayload({
+      model: 'claude-opus-5.5',
+      max_tokens: 16,
+      messages: [
+        { role: 'user', content: 'Hello!' },
+        {
+          role: 'system',
+          content: [{ type: 'tool_removal', tool: { type: 'mcp_toolset_reference', server_name: 'github' } }],
+        },
+      ],
+    })
+    expect(payload.messages[1]).toMatchObject({ role: 'system' })
+
+    expect(() =>
+      parseAnthropicMessagesPayload({
+        model: 'claude-opus-5.5',
+        max_tokens: 16,
+        messages: [
+          { role: 'user', content: 'Hello!' },
+          { role: 'system', content: [{ type: 'tool_addition' }] },
+        ],
+      }),
+    ).toThrow('Invalid request payload')
+
+    expect(() =>
+      parseAnthropicMessagesPayload({
+        model: 'claude-opus-5.5',
+        max_tokens: 16,
+        messages: [
+          { role: 'user', content: 'Hello!' },
+          { role: 'system', content: [{ type: 'unknown_block' }] },
+        ],
+      }),
+    ).toThrow('Invalid request payload')
+  })
+
+  test('accepts advisor_tool_result blocks in assistant history', () => {
+    const payload = parseAnthropicMessagesPayload({
+      model: 'claude-sonnet-5.5',
+      max_tokens: 16,
+      messages: [
+        { role: 'user', content: 'Plan the refactor.' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} },
+            {
+              type: 'advisor_tool_result',
+              tool_use_id: 'srvtoolu_1',
+              content: { type: 'advisor_redacted_result', encrypted_content: 'opaque', stop_reason: 'end_turn' },
+            },
+            { type: 'text', text: 'Here is the plan.' },
+          ],
+        },
+      ],
+    })
+
+    const assistant = payload.messages[1]
+    expect(assistant?.role).toBe('assistant')
+    const content = assistant?.content
+    if (!Array.isArray(content)) {
+      throw new TypeError('Expected assistant content to be an array')
+    }
+    expect(content[0]).toMatchObject({ type: 'server_tool_use', name: 'advisor' })
+    expect(content[1]).toMatchObject({ type: 'advisor_tool_result', tool_use_id: 'srvtoolu_1' })
+  })
+
   test('tool_choice.tool requires a declared tool name', () => {
     expect(() =>
       parseAnthropicMessagesPayload({
@@ -605,10 +713,66 @@ describe('Anthropic payload validation', () => {
     expect(payload.messages).toHaveLength(1)
   })
 
+  describe('acceptToolReference opt-in', () => {
+    function toolReferencePayload(extra: Array<unknown> = []) {
+      return {
+        model: 'claude-sonnet-5',
+        max_tokens: 64,
+        messages: [{
+          role: 'user',
+          content: [{
+            type: 'tool_result',
+            tool_use_id: 'toolu_1',
+            content: [...extra, { type: 'tool_reference', tool_name: 'Skill' }],
+          }],
+        }],
+      }
+    }
+
+    function withAcceptToolReference(value: boolean | undefined, run: () => void) {
+      const config = getCachedConfig()
+      const saved = config.acceptToolReference
+      config.acceptToolReference = value
+      try {
+        run()
+      }
+      finally {
+        config.acceptToolReference = saved
+      }
+    }
+
+    test('accepts tool_reference in tool_result content when enabled', () => {
+      withAcceptToolReference(true, () => {
+        const payload = parseAnthropicMessagesPayload(toolReferencePayload([{ type: 'text', text: 'loaded' }]))
+        expect(payload.messages).toHaveLength(1)
+      })
+    })
+
+    test('still rejects tool_reference when explicitly disabled', () => {
+      withAcceptToolReference(false, () => {
+        expect(() => parseAnthropicMessagesPayload(toolReferencePayload())).toThrow('Invalid request payload')
+      })
+    })
+
+    test('still rejects other unknown block types when enabled', () => {
+      withAcceptToolReference(true, () => {
+        expect(() =>
+          parseAnthropicMessagesPayload({
+            model: 'claude-sonnet-5',
+            max_tokens: 64,
+            messages: [{
+              role: 'user',
+              content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'zzz' }] }],
+            }],
+          }),
+        ).toThrow('Invalid request payload')
+      })
+    })
+  })
+
   test('rejects unknown block types inside tool_result content (matches Anthropic)', () => {
-    // tool_reference is NOT a valid tool_result content type; the real
-    // Anthropic API rejects it too (anthropics/claude-code#28870), so the
-    // proxy must stay compatible and reject rather than fake-accept it.
+    // tool_reference is only valid when `acceptToolReference` is enabled; see
+    // the opt-in tests above. With the default config this stays a 400.
     expect(() =>
       parseAnthropicMessagesPayload({
         model: 'claude-sonnet-5',

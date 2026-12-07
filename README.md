@@ -107,6 +107,10 @@ Anthropic server tools (for example `web_search_20250305`, `web_fetch_20250910`)
 
 A `400` still appears when the request reaches Copilot: `/v1/messages` answers `The use of the web search tool is not supported.` for the Claude family. The `deny` entry in the config above avoids that upstream error. Pointing Claude Code at a GPT model returns `unsupported_server_tool` instead, because the translated Responses/Chat paths cannot preserve server-side tool execution. OpenAI `web_search` remains available on the native `/responses` boundary.
 
+### Tool search (`tool_reference`)
+
+With Claude Code's deferred tool loading (`ToolSearch`), a `tool_result` carries `{ "type": "tool_reference", "tool_name": "..." }` blocks. The proxy rejects these with a `400 Invalid request payload` by default, so every later turn that replays the history fails the same way. Set `"acceptToolReference": true` in `config.json` to accept them: the native Messages path forwards them unchanged, and the translated Chat Completions and Responses paths flatten each one to the text `[tool reference: <name>]`. There is no CLI flag.
+
 See the [Claude Code settings docs](https://docs.anthropic.com/en/docs/claude-code/settings#environment-variables) for more options.
 
 ## CLI Reference
@@ -360,6 +364,7 @@ All fields are optional. The full schema:
 | `chatCompletionsUseMaxCompletionTokens` | `string[]` | `[]` | Extra model globs that rename Chat Completions `max_tokens` to `max_completion_tokens`; adds to the built-in `gpt-5.4` / `gpt-5.4-*` rules |
 | `responsesOfficialEmulator` | `boolean` | `false` | Enable local OpenAI-style Responses state emulation for `previous_response_id`, `conversation`, retrieve, input_items, delete, and input_tokens |
 | `responsesChatCompletionsFallback` | `boolean` | `false` | Opt in to the Responses create bridge for models that advertise `/chat/completions` but not `/responses` |
+| `acceptToolReference` | `boolean` | `false` | Accept Claude Code `tool_reference` blocks in `tool_result` content (deferred tool loading); see [Tool search](#tool-search-tool_reference) |
 | `responsesOfficialEmulatorTtlSeconds` | `number` | `14400` | In-memory TTL for locally emulated Responses state |
 | `modelReasoningEfforts` | `Record<string, string>` | `{}`; unlisted models use `high` | Per-model reasoning effort defaults for Anthropic-to-Responses translation. Each value must be one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` (ascending) |
 | `upstreamQueueConcurrency` | `number` | `10` | Maximum concurrent upstream requests per route target (each named account has its own queue) |
@@ -392,6 +397,7 @@ Example:
   "chatCompletionsUseMaxCompletionTokens": [],
   "responsesOfficialEmulator": false,
   "responsesChatCompletionsFallback": false,
+  "acceptToolReference": false,
   "responsesOfficialEmulatorTtlSeconds": 14400,
   "modelReasoningEfforts": {
     "gpt-5": "high",

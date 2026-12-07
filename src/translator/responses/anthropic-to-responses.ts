@@ -15,8 +15,10 @@ import type {
   ToolChoiceFunction,
   ToolChoiceOptions,
 } from '~/types'
-import { clampEffortToAdvertised } from '~/transform'
+import consola from 'consola'
+import { clampEffortToAdvertised, rewriteRejectedUnrankedEffort } from '~/transform'
 import { isAnthropicBuiltinTool } from '~/translator'
+import { systemContentBlockText } from '~/translator/anthropic/tool-change'
 import { TranslationFailure } from '~/translator/anthropic/translation-issue'
 import { normalizeFunctionParametersSchemaForCopilot } from './function-schema'
 
@@ -121,7 +123,14 @@ function translateSystemMessage(
     return []
   }
 
-  return [createMessage('system', message.content.map(block => createTextContent(block.text)))]
+  const content: Array<ResponseInputContent> = []
+  for (const block of message.content) {
+    const text = systemContentBlockText(block)
+    if (text !== undefined) {
+      content.push(createTextContent(text))
+    }
+  }
+  return content.length > 0 ? [createMessage('system', content)] : []
 }
 
 function translateUserMessage(
@@ -303,14 +312,19 @@ function resolveResponsesReasoningConfig(
   payload: AnthropicMessagesPayload,
   options?: AnthropicToResponsesOptions,
 ): ResponsesPayload['reasoning'] | undefined {
-  const effort = resolveResponsesReasoningEffort(payload, options)
-  if (!effort) {
+  const candidate = resolveEffortCandidate(payload, options)
+  if (!candidate) {
     return undefined
   }
 
+  const effort = clampResponsesEffort(payload.model, candidate, options)
+
   return {
     effort,
-    summary: effort === 'none' ? null : 'detailed',
+    // Decided from the caller's value, not the clamped one: a caller who asked
+    // for `none` must not start receiving summaries just because the effort
+    // moved onto the ladder.
+    summary: candidate === 'none' ? null : 'detailed',
   }
 }
 
@@ -336,26 +350,15 @@ function resolveResponsesTextConfig(
   }
 }
 /**
- * Resolve the Responses `reasoning.effort` for an Anthropic request.
+ * Resolve the Responses `reasoning.effort` candidate for an Anthropic request.
  *
- * Every branch below produces a *candidate* the caller did not name directly —
- * a hardcoded tier, a config default, or a mapped `output_config.effort` — so
+ * Every branch produces a *candidate* the caller did not name directly — a
+ * hardcoded tier, a config default, or a mapped `output_config.effort` — so
  * all of them are clamped at the single exit. Clamping only the
  * `output_config.effort` branch left the others able to emit a level the model
  * rejects: `adaptive` sent `medium` to a model advertising `[high, xhigh, max]`,
  * and `enabled` sent the configured default with an `as` cast and no check.
  */
-function resolveResponsesReasoningEffort(
-  payload: AnthropicMessagesPayload,
-  options?: AnthropicToResponsesOptions,
-): NonNullable<ResponsesPayload['reasoning']>['effort'] | undefined {
-  const candidate = resolveEffortCandidate(payload, options)
-  if (!candidate) {
-    return candidate
-  }
-  return clampResponsesEffort(candidate, options)
-}
-
 function resolveEffortCandidate(
   payload: AnthropicMessagesPayload,
   options?: AnthropicToResponsesOptions,
@@ -382,20 +385,28 @@ function resolveEffortCandidate(
 /**
  * Clamp a Responses effort to what the target model advertises.
  *
- * `none` and `minimal` belong to the Responses vocabulary but not to the
- * Anthropic `output_config` ladder, so they are passed through rather than
- * ranked: `none` means "do not reason", and clamping it *up* to the model's
- * highest advertised level would invert the caller's intent. Every model
- * observed on `/responses` advertises `none` (probed 2026-07-26).
+ * Ranked levels follow the advertised list. `none` and `minimal` belong to the
+ * Responses vocabulary but not to the Anthropic `output_config` ladder, so they
+ * pass through — unless a probe recorded that this model rejects the value
+ * (`rewriteRejectedUnrankedEffort`), which moves `none` to the lowest advertised
+ * ranked level rather than clamping it *up* to the model's maximum.
  *
  * With no advertised list the effort passes through untouched — with nothing to
  * derive from, forwarding the request beats guessing at a level that may be both
  * a downgrade and still unsupported.
  */
 function clampResponsesEffort(
+  modelId: string,
   effort: NonNullable<NonNullable<ResponsesPayload['reasoning']>['effort']>,
   options?: AnthropicToResponsesOptions,
 ): NonNullable<ResponsesPayload['reasoning']>['effort'] {
+  const rewritten = rewriteRejectedUnrankedEffort(effort, modelId, options?.supportedEfforts)
+  if (rewritten) {
+    consola.warn(
+      `Replaced reasoning.effort ${effort} with ${rewritten}, the lowest level ${modelId} advertises; ${modelId} rejects ${effort}.`,
+    )
+    return rewritten
+  }
   if (effort === 'none' || effort === 'minimal') {
     return effort
   }

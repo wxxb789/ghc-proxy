@@ -10,6 +10,8 @@ import type {
 
 import { formatDocumentBlock } from '~/translator/anthropic/document'
 import { formatSearchResultBlock } from '~/translator/anthropic/search-result'
+import { formatToolReferenceBlock } from '~/translator/anthropic/tool-reference'
+import { assertNever } from '~/util/assert-never'
 import { isAsyncIterable } from '~/util/async-iterable'
 
 interface MessagesStreamChunk {
@@ -93,8 +95,10 @@ function stringifyToolResultContent(content: Array<AnthropicToolResultContentBlo
         return formatSearchResultBlock(block)
       case 'document':
         return formatDocumentBlock(block)
+      case 'tool_reference':
+        return formatToolReferenceBlock(block)
     }
-    return ''
+    return assertNever(block)
   }).filter(Boolean).join('\n\n')
 }
 

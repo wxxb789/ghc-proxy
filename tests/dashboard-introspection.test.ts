@@ -197,6 +197,35 @@ describe('dashboard model introspection', () => {
     })
   })
 
+  test('reports no Messages structured output when the model rejects output_config', () => {
+    // claude-sonnet-4.5 advertises structured_outputs, but its native
+    // /v1/messages rejects the whole output_config field, so
+    // sanitizeOutputConfig drops the format. The projection must say so.
+    // Real records currently advertise structured_outputs: false for this
+    // model; the combination is hypothetical and this pins the guard anyway.
+    const rejecting = buildModel('claude-sonnet-4.5', {
+      supported_endpoints: ['/v1/messages', '/chat/completions'],
+      capabilities: {
+        ...buildModel('rejecting').capabilities,
+        supports: { tool_calls: true, structured_outputs: true },
+      },
+    })
+    modelCache.cacheModels(buildModelsResponse(rejecting))
+    const formatRequest = {
+      model: rejecting.id,
+      max_tokens: 16,
+      messages: [{ role: 'user' as const, content: 'hi' }],
+      output_config: { format: { type: 'json_schema' as const, schema: { type: 'object' } } },
+    }
+
+    expect(resolveMessagesStrategyName(rejecting, formatRequest)).toBe('chat-completions')
+    expect(getDashboardModels()[0]?.effective).toMatchObject({
+      outputConfig: false,
+      nativeStructuredOutput: true,
+      messagesStructuredOutput: false,
+    })
+  })
+
   test('projects only allowlisted upstream model metadata', () => {
     const model = buildGptModel('gpt-5.6-sol', {
       supported_endpoints: ['/responses'],

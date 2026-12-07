@@ -18,6 +18,8 @@ import type {
 
 import { formatDocumentBlock } from '~/translator/anthropic/document'
 import { formatSearchResultBlock } from '~/translator/anthropic/search-result'
+import { systemContentBlockText } from '~/translator/anthropic/tool-change'
+import { formatToolReferenceBlock } from '~/translator/anthropic/tool-reference'
 import { isAnthropicBuiltinTool } from '~/translator/anthropic/types'
 import { assertNever } from '~/util/assert-never'
 
@@ -66,6 +68,8 @@ function normalizeToolResultContentValue(
         return textBlock(formatSearchResultBlock(contentBlock))
       case 'document':
         return textBlock(formatDocumentBlock(contentBlock))
+      case 'tool_reference':
+        return textBlock(formatToolReferenceBlock(contentBlock))
       default:
         return assertNever(contentBlock)
     }
@@ -97,7 +101,7 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
     }
   }
 
-  const blocks: Array<NormalizedBlock> = message.content.map((block) => {
+  const blocks = message.content.map((block): NormalizedBlock | undefined => {
     switch (block.type) {
       case 'text':
         return textBlock(block.text)
@@ -140,6 +144,7 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
           isError: block.is_error,
         }
       case 'server_tool_result':
+      case 'advisor_tool_result':
       case 'web_search_tool_result':
       case 'web_fetch_tool_result':
       case 'code_execution_tool_result':
@@ -154,10 +159,15 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
         }
       case 'document':
         return textBlock(describeDocumentBlock(block))
+      case 'tool_addition':
+      case 'tool_removal': {
+        const text = systemContentBlockText(block)
+        return text === undefined ? undefined : textBlock(text)
+      }
       default:
         return assertNever(block)
     }
-  })
+  }).filter((block): block is NormalizedBlock => block !== undefined)
 
   return { role: message.role, blocks }
 }
@@ -207,7 +217,11 @@ export function normalizeAnthropicRequest(
     model: payload.model,
     turns: [
       ...normalizeSystemBlocks(payload.system),
-      ...payload.messages.map(normalizeMessage),
+      // A system message whose only blocks were dropped (for example a
+      // `tool_addition` this carrier cannot represent) has nothing left to say.
+      ...payload.messages
+        .map(normalizeMessage)
+        .filter(turn => turn.role !== 'system' || turn.blocks.length > 0),
     ],
     maxTokens: payload.max_tokens,
     stopSequences: payload.stop_sequences,

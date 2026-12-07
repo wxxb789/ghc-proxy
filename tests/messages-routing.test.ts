@@ -524,6 +524,164 @@ describe('messages routing', () => {
     expect(calls[0]?.payload.tools as unknown).toEqual([tool])
   })
 
+  test('/v1/messages native path forwards a Claude Code advisor turn unchanged', async () => {
+    const app = createApp()
+    const calls: Array<CapturedMessagesCall> = []
+    modelCache.cacheModels(buildModelsResponse(buildModel('claude-sonnet-5.5', { supported_endpoints: ['/v1/messages'] })))
+
+    CopilotClient.prototype.createMessages = mockMessages({
+      id: 'msg_1',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'native' }],
+      model: 'claude-sonnet-5.5',
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }, calls)
+
+    const advisorTool = {
+      type: 'advisor_20260301',
+      name: 'advisor',
+      model: 'claude-opus-5.5',
+      defer_loading: true,
+    }
+    const systemMessage = {
+      role: 'system',
+      content: [
+        { type: 'text', text: '# Advisor Tool\n\nYou have access to an `advisor` tool.' },
+        {
+          type: 'tool_addition',
+          tool: { type: 'tool_reference', name: 'advisor' },
+          cache_control: { type: 'ephemeral' },
+        },
+      ],
+      output_config: { effort: 'medium' },
+    }
+    const response = await app.handle(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-5.5',
+        max_tokens: 256,
+        messages: [
+          { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+          systemMessage,
+        ],
+        tools: [
+          { name: 'Read', description: 'read a file', input_schema: { type: 'object' } },
+          advisorTool,
+        ],
+      }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.payload.messages[1] as unknown).toEqual(systemMessage)
+    expect(calls[0]?.payload.tools as unknown).toEqual([
+      { name: 'Read', description: 'read a file', input_schema: { type: 'object' } },
+      advisorTool,
+    ])
+  })
+
+  test('/v1/messages native path forwards tool_reference blocks when acceptToolReference is enabled', async () => {
+    getCachedConfig().acceptToolReference = true
+    const app = createApp()
+    const calls: Array<CapturedMessagesCall> = []
+    modelCache.cacheModels(buildModelsResponse(buildModel('claude-sonnet-5.5', { supported_endpoints: ['/v1/messages'] })))
+
+    CopilotClient.prototype.createMessages = mockMessages({
+      id: 'msg_1',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'native' }],
+      model: 'claude-sonnet-5.5',
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }, calls)
+
+    const toolResult = {
+      type: 'tool_result',
+      tool_use_id: 'toolu_1',
+      content: [{ type: 'tool_reference', tool_name: 'Skill' }],
+    }
+    const response = await app.handle(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-5.5',
+        max_tokens: 256,
+        messages: [
+          { role: 'user', content: [toolResult] },
+        ],
+      }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(calls[0]?.payload.messages[0]?.content as unknown).toEqual([toolResult])
+  })
+
+  test('/v1/messages native path stringifies a mixed search_result + tool_reference result', async () => {
+    getCachedConfig().acceptToolReference = true
+    const app = createApp()
+    const calls: Array<CapturedMessagesCall> = []
+    modelCache.cacheModels(buildModelsResponse(buildModel('claude-sonnet-5.5', { supported_endpoints: ['/v1/messages'] })))
+
+    CopilotClient.prototype.createMessages = mockMessages({
+      id: 'msg_1',
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'native' }],
+      model: 'claude-sonnet-5.5',
+      stop_reason: 'end_turn',
+      stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }, calls)
+
+    const response = await app.handle(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-5.5',
+        max_tokens: 256,
+        messages: [{
+          role: 'user',
+          content: [{
+            type: 'tool_result',
+            tool_use_id: 'toolu_1',
+            content: [
+              { type: 'text', text: 'Found:' },
+              {
+                type: 'search_result',
+                source: 'https://example.com',
+                title: 'Example',
+                content: [{ type: 'text', text: 'Body' }],
+              },
+              { type: 'tool_reference', tool_name: 'Skill' },
+            ],
+          }],
+        }],
+      }),
+    }))
+
+    expect(response.status).toBe(200)
+    const messageContent = calls[0]?.payload.messages[0]?.content
+    if (!Array.isArray(messageContent)) {
+      throw new TypeError('Expected user content to be an array')
+    }
+    const toolResult = messageContent[0]
+    if (toolResult?.type !== 'tool_result' || !Array.isArray(toolResult.content)) {
+      throw new TypeError('Expected a tool_result with array content')
+    }
+    const content = toolResult.content[0]
+    if (content?.type !== 'text') {
+      throw new TypeError('Expected a text block')
+    }
+    expect(content.text).toContain('[search result]')
+    expect(content.text).toContain('[tool reference: Skill]')
+  })
+
   // Issue #14: Anthropic's server tools carry no `input_schema`. The ingress
   // must forward that shape instead of manufacturing its own 400 for it.
   test('/v1/messages native path forwards the built-in web_search server tool unchanged', async () => {
@@ -889,6 +1047,75 @@ describe('messages routing', () => {
     expect(json.error?.code).toBe('unsupported_output_config_format')
     expect(json.error?.param).toBe('output_config.format')
   })
+
+  test('/v1/messages rejects a format instead of silently stripping it on output_config deny-list models', async () => {
+    const app = createApp()
+    const model = buildModel('claude-sonnet-4.5', { supported_endpoints: ['/v1/messages', '/chat/completions'] })
+    // The structured_outputs capability is what makes this a regression test:
+    // without the supportsOutputConfig gate, native Messages would be chosen
+    // and the format silently stripped.
+    model.capabilities.supports.structured_outputs = true
+    modelCache.cacheModels(buildModelsResponse(model))
+
+    CopilotClient.prototype.createMessages = (() => {
+      throw new Error('native messages cannot serve output_config on a deny-list model')
+    }) as CreateMessages
+
+    const response = await app.handle(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4.5',
+        max_tokens: 256,
+        output_config: {
+          format: {
+            type: 'json_schema',
+            schema: { type: 'object' },
+          },
+        },
+        messages: [{ role: 'user', content: 'hello' }],
+      }),
+    }))
+    const json = await response.json() as { error?: { code?: string, param?: string } }
+
+    expect(response.status).toBe(400)
+    expect(json.error?.code).toBe('unsupported_output_config_format')
+    expect(json.error?.param).toBe('output_config.format')
+  })
+
+  test('/v1/messages routes a deny-list model format through Responses when available', async () => {
+    const app = createApp()
+    const calls: Array<CapturedResponsesCall> = []
+    const model = buildModel('claude-sonnet-4.5', { supported_endpoints: ['/v1/messages', '/responses'] })
+    model.capabilities.supports.structured_outputs = true
+    modelCache.cacheModels(buildModelsResponse(model))
+
+    CopilotClient.prototype.createMessages = (() => {
+      throw new Error('a deny-list model must not serve output_config natively')
+    }) as CreateMessages
+    CopilotClient.prototype.createResponses = mockResponses(
+      buildResponsesResult({ id: 'resp_1', status: 'completed', output: [], output_text: '' }),
+      calls,
+    )
+
+    const schema = { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] }
+    const response = await app.handle(new Request('http://localhost/v1/messages', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4.5',
+        max_tokens: 256,
+        output_config: { format: { type: 'json_schema', schema } },
+        messages: [{ role: 'user', content: 'hello' }],
+      }),
+    }))
+
+    expect(response.status).toBe(200)
+    expect(calls[0]?.payload.text).toEqual({
+      format: { type: 'json_schema', name: 'anthropic_output', schema },
+    })
+  })
+
   test('/v1/messages native path drops nullable output_config effort before upstream', async () => {
     const app = createApp()
     const calls: Array<CapturedMessagesCall> = []
@@ -1826,6 +2053,13 @@ describe('processAnthropicBetaHeader', () => {
       'mid-conversation-system-2026-04-07,max-tokens-3-5-sonnet-2024-07-15',
     )
     expect(result).toBe('max-tokens-3-5-sonnet-2024-07-15')
+  })
+
+  test('preserves advisor tool betas while stripping context betas', () => {
+    const result = processAnthropicBetaHeader(
+      'advisor-tool-2026-03-01,mid-conversation-system-2026-04-07',
+    )
+    expect(result).toBe('advisor-tool-2026-03-01')
   })
 
   test('returns undefined header when no betas provided', () => {

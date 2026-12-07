@@ -42,13 +42,21 @@ export interface StrategyContext {
 // (claude-opus-4.7, claude-sonnet-4.6) fail on a Vertex organization policy
 // rather than a protocol limit — they advertise the capability, so
 // `supportsStructuredOutputs` excludes them by ID rather than by flag.
+//
+// `supportsOutputConfig` is a separate gate: `sanitizeOutputConfig` deletes
+// the whole `output_config` for models in `MODELS_REJECTING_OUTPUT_CONFIG`,
+// format included, so native Messages cannot serve a schema there even when
+// the model advertises `structured_outputs`. Keep this predicate and the
+// sanitizer in agreement; the Dashboard projects both through
+// `canServeMessagesOutputFormat`.
 function canUseNativeMessages(
   model: Model | undefined,
   payload?: AnthropicMessagesPayload,
 ): boolean {
   return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
     && (!hasOutputConfigFormat(payload)
-      || (modelCache.supportsStructuredOutputs(model)
+      || (modelCache.supportsOutputConfig(model)
+        && modelCache.supportsStructuredOutputs(model)
         && canReduceOutputFormatForNativeMessages(payload)))
 }
 
@@ -167,7 +175,7 @@ const chatCompletionsEntry: StrategyEntry<StrategyContext> = {
   async execute(ctx) {
     if (hasOutputConfigFormat(ctx.anthropicPayload)) {
       throwInvalidRequestError(
-        'Anthropic output_config.format requires a model with Responses endpoint support.',
+        'Anthropic output_config.format requires a model whose native Messages endpoint accepts output_config, or Responses endpoint support.',
         'output_config.format',
         'unsupported_output_config_format',
       )

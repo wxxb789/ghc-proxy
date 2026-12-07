@@ -112,6 +112,7 @@ function serializeUserTurn(turn: ConversationTurn): Array<CapiMessage> {
 function serializeAssistantTurn(turn: ConversationTurn): Array<CapiMessage> {
   const textBlocks: Array<ConversationTextBlock | ConversationImageBlock> = []
   const toolCalls: NonNullable<CapiMessage['tool_calls']> = []
+  const toolResults: Array<ConversationToolResultBlock> = []
 
   for (const block of turn.blocks) {
     if (block.kind === 'text' || block.kind === 'image') {
@@ -128,18 +129,30 @@ function serializeAssistantTurn(turn: ConversationTurn): Array<CapiMessage> {
           arguments: block.argumentsText,
         },
       })
+      continue
+    }
+
+    if (block.kind === 'tool_result') {
+      // Assistant history can carry a server tool result (for example an
+      // advisor result) next to the `tool_use` that produced it. Emitting the
+      // tool call without its matching tool message makes the next request
+      // invalid for Chat Completions.
+      toolResults.push(block)
     }
   }
 
-  return [{
-    role: 'assistant',
-    content: serializeContentBlocks(textBlocks),
-    ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-    ...(turn.meta?.reasoningOpaque ? { reasoning_opaque: turn.meta.reasoningOpaque } : {}),
-    ...(turn.meta?.encryptedContent !== undefined ? { encrypted_content: turn.meta.encryptedContent } : {}),
-    ...(turn.meta?.phase ? { phase: turn.meta.phase } : {}),
-    ...(turn.meta?.copilotAnnotations !== undefined ? { copilot_annotations: turn.meta.copilotAnnotations } : {}),
-  }]
+  return [
+    {
+      role: 'assistant',
+      content: serializeContentBlocks(textBlocks),
+      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      ...(turn.meta?.reasoningOpaque ? { reasoning_opaque: turn.meta.reasoningOpaque } : {}),
+      ...(turn.meta?.encryptedContent !== undefined ? { encrypted_content: turn.meta.encryptedContent } : {}),
+      ...(turn.meta?.phase ? { phase: turn.meta.phase } : {}),
+      ...(turn.meta?.copilotAnnotations !== undefined ? { copilot_annotations: turn.meta.copilotAnnotations } : {}),
+    },
+    ...toolResults.map(serializeToolResultBlock),
+  ]
 }
 
 function serializeSystemLikeTurn(turn: ConversationTurn): Array<CapiMessage> {

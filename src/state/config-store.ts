@@ -37,6 +37,10 @@ export class ConfigStore {
     return getCachedConfig().useFunctionApplyPatch ?? DEFAULT_USE_FUNCTION_APPLY_PATCH
   }
 
+  isToolReferenceAccepted(): boolean {
+    return getCachedConfig().acceptToolReference === true
+  }
+
   isAutoCompactResponsesInputEnabled(): boolean {
     return getCachedConfig().responsesApiAutoCompactInput ?? DEFAULT_RESPONSES_API_AUTO_COMPACT_INPUT
   }

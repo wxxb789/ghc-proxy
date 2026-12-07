@@ -4,24 +4,35 @@ Tracked items for future work. Items are roughly ordered by priority.
 
 ## Known Defects
 
-- [ ] **`reasoning.effort: none` leaks to models that reject it (`/responses`)**
-  - `clampResponsesReasoningEffort` (`src/transform/parameter-filter.ts`) returns early for `none` and `minimal`, on the belief — probed 2026-07-26 — that every `/responses` model advertises `none`.
-  - `grok-4.5` does not. Verified through the proxy 2026-08-04: `{"model":"grok-4.5","reasoning":{"effort":"none"}}` → `400 This model does not support 'reasoning_effort' value 'none'`. The same request with `effort: max` returns 200 (clamps to `high`), so only the unranked bypass leaks.
-  - Not a plain clamp-up: `none` means "do not reason", and the nearest advertised level (`low`) is a materially different request. Options are to drop the field, to reject locally with a clear message, or to map to `low` and say so — pick deliberately rather than by default.
-  - Evidence: `docs/research/grok-4.5-schema.md`. Convention amended in `docs/solutions/conventions/upstream-types-are-not-contract-evidence.md`.
+- [x] **`reasoning.effort: none` leaks to models that reject it (`/responses`)**
+  - `grok-4.5` advertises `['low', 'medium', 'high']` and returned `400 This model does not support 'reasoning_effort' value 'none'` (verified through the proxy 2026-08-04).
+  - Fixed 2026-12-07 with an evidence-backed per-model reject list (`MODEL_REJECTED_UNRANKED_EFFORTS`): a listed value is rewritten to the lowest advertised ranked level with a warning. The rule is shared by `clampResponsesReasoningEffort` (`/responses`) and `clampResponsesEffort` (Anthropic-to-Responses), and an entry retires itself once the model advertises the value.
+  - Metadata alone could not drive this: `gpt-5.3-codex` advertises no `none` and accepts it, so a "not advertised ⇒ reject" rule would regress it. Evidence: `docs/research/grok-4.5-schema.md`, `docs/research/sampling-parameters.md`; convention amended in `docs/solutions/conventions/upstream-types-are-not-contract-evidence.md`.
 
 - [x] **Upstream request queues of removed or replaced route targets are never released**
   - `src/clients/factory.ts` keys queues by runtime in a `WeakMap` (`accountQueues`) but also adds every queue to a strong module-level `Set` (`upstreamRequestQueues`), kept only so `configureUpstreamRequestQueue()` can broadcast option changes. The `Set` defeats the `WeakMap`: a runtime removed or replaced by an account mutation (for example `configureM365Target` with a changed runtime) keeps its queue alive for the process lifetime.
   - Reproduced 2026-11-08 with a scratch test during the architecture review. Impact is bounded: one queue per admin mutation, and the only production `configureUpstreamRequestQueue()` call (`src/start.ts`) runs at startup before any queue exists.
   - Local fix candidates: build each queue from the current options and track queues weakly, or release a runtime's queue when the account mutation disposes the runtime.
 
-- [ ] **Dashboard reports Messages structured output for models that reject `output_config`**
-  - `canServeMessagesOutputFormat()` (`src/routes/messages/strategy-registry.ts`) asks the Messages strategy decision, but `canUseNativeMessages` does not check `modelCache.supportsOutputConfig()`. For `MODELS_REJECTING_OUTPUT_CONFIG` models (`claude-sonnet-4.5`, `claude-haiku-4.5`) that advertise `/v1/messages` and `structured_outputs`, `sanitizeOutputConfig` (`src/transform/sanitize.ts`) deletes the whole `output_config`, format included, yet the Dashboard shows structured output as available. Pre-existing; found during the 2026-11-09 architecture-review fixes. Fixing it changes Messages routing, so decide the intended route first.
+- [x] **Dashboard reports Messages structured output for models that reject `output_config`**
+  - `canServeMessagesOutputFormat()` (`src/routes/messages/strategy-registry.ts`) asked the Messages strategy decision, but `canUseNativeMessages` did not check `modelCache.supportsOutputConfig()`. For `MODELS_REJECTING_OUTPUT_CONFIG` models (`claude-sonnet-4.5`, `claude-haiku-4.5`) that advertise `/v1/messages` and `structured_outputs`, `sanitizeOutputConfig` (`src/transform/sanitize.ts`) deletes the whole `output_config`, format included, while the Dashboard showed structured output as available.
+  - Fixed 2026-12-07: `canUseNativeMessages` now requires `supportsOutputConfig` whenever a format is present, so such a request routes to Responses when possible and otherwise fails explicitly with `unsupported_output_config_format` instead of being silently unconstrained. The Dashboard projection follows the same predicate.
+  - The deny list itself is from the 2026-03-14 `output-config` probe, while the 2026-07-26 `output-format` probe saw both models return 200 for a bare format. Real model metadata currently reports `structured_outputs: false` for them, so the routing gate is a consistency guard rather than a load-bearing rule. Re-probe and probably retire the list; see the item below.
 
 - [ ] **Device auth accepts the reserved account name `m365`**
   - `AccountManager.startAccountAuthentication` does not reject `m365`; only `writeNewGitHubCredential` (`src/lib/credentials.ts`) refuses it at persist time. With a persistence double that writes no credential, a GitHub runtime ends up under the M365 kind. Validation gap, found 2026-11-09.
 
 ## Upstream Probe Refresh
+
+- [ ] **Probe Copilot upstream acceptance of Claude Code's advisor turn**
+  - The proxy now accepts and forwards `tool_addition` / `tool_removal` system blocks and the `advisor_20260301` tool entry (see `docs/solutions/integration-issues/claude-code-advisor-mid-conversation-tool-blocks.md`).
+  - What is unprobed: whether Copilot's `/v1/messages` accepts a mid-conversation `tool_addition` block, and whether it can run the advisor server tool. Either may return a 400 that Claude Code then retries without.
+  - Probe with `/advisor opus` in Claude Code against the native path, capture the upstream response and whether the advisor actually consults; update the solution doc and this item.
+
+- [ ] **Re-probe `MODELS_REJECTING_OUTPUT_CONFIG`**
+  - `scripts/probes/messages/output-config.ts` (2026-03-14) lists `claude-sonnet-4.5` and `claude-haiku-4.5` as rejecting the whole `output_config` field, but `scripts/probes/messages/output-format.ts` (2026-07-26) got 200 from both for a bare `output_config.format`. The two probes disagree.
+  - Real model records now report `structured_outputs: false` for both, so no current route depends on the list for formats; effort-only payloads still have `output_config` deleted.
+  - Re-run both probes and either retire the list or date-stamp why it still applies.
 
 - [ ] **Re-probe `/responses` + `/chat/completions` (gpt/gemini) upstream surface**
   - The 2026-07-25 refresh covered only the Claude `/v1/messages` surface (models, output_config/effort, cache threshold, official tools). The `/responses` and gpt/gemini rows in `docs/design/model-routing.md` "Model Endpoint Map" are still the 2026-06-17 baseline and may be stale.
@@ -33,11 +44,6 @@ Tracked items for future work. Items are roughly ordered by priority.
 ## Best Practices Improvements
 
 ### High Priority
-
-- [ ] **Add Dependabot or Renovate for automated dependency updates**
-  - No `.github/dependabot.yml` or renovate config exists
-  - Security patches currently require manual tracking
-  - Recommendation: add Dependabot with weekly schedule for npm ecosystem
 
 - [ ] **Add test coverage reporting**
   - Configure `--coverage` in test script and CI pipeline

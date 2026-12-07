@@ -27,6 +27,8 @@ import type {
 } from '~/types'
 import { formatDocumentBlock } from '~/translator/anthropic/document'
 import { formatSearchResultBlock } from '~/translator/anthropic/search-result'
+import { formatToolReferenceBlock } from '~/translator/anthropic/tool-reference'
+import { assertNever } from '~/util/assert-never'
 
 import { SignatureCodec } from './signature-codec'
 
@@ -240,6 +242,7 @@ export function isServerToolResultBlock(
   block: AnthropicUserContentBlock | AnthropicAssistantContentBlock,
 ): block is AnthropicServerToolResultBlock {
   return block.type === 'server_tool_result'
+    || block.type === 'advisor_tool_result'
     || block.type === 'web_search_tool_result'
     || block.type === 'web_fetch_tool_result'
     || block.type === 'code_execution_tool_result'
@@ -280,8 +283,11 @@ function convertToolResultContent(
         }
         break
       }
-      default:
+      case 'tool_reference':
+        result.push(createTextContent(formatToolReferenceBlock(block)))
         break
+      default:
+        assertNever(block)
     }
   }
 

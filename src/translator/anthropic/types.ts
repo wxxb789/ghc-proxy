@@ -67,6 +67,11 @@ export interface AnthropicDocumentBlock {
   source: Record<string, unknown>
 }
 
+export interface AnthropicToolReferenceBlock {
+  type: 'tool_reference'
+  tool_name: string
+}
+
 export interface AnthropicSearchResultBlock {
   type: 'search_result'
   source: string
@@ -118,6 +123,7 @@ export interface AnthropicRedactedThinkingBlock {
 
 export type AnthropicServerToolResultType
   = | 'server_tool_result'
+    | 'advisor_tool_result'
     | 'web_search_tool_result'
     | 'web_fetch_tool_result'
     | 'code_execution_tool_result'
@@ -144,6 +150,7 @@ export type AnthropicToolResultContentBlock
     | AnthropicImageBlock
     | AnthropicSearchResultBlock
     | AnthropicDocumentBlock
+    | AnthropicToolReferenceBlock
 
 export type AnthropicUserContentBlock
   = | AnthropicTextBlock
@@ -154,7 +161,34 @@ export type AnthropicUserContentBlock
     | AnthropicServerToolResultBlock
     | AnthropicMcpToolResultBlock
 
-export type AnthropicSystemContentBlock = AnthropicTextBlock
+export interface AnthropicToolChangeTool {
+  type: string
+  name?: string
+  server_name?: string
+}
+
+/**
+ * Mid-conversation tool availability changes (`role: "system"` messages).
+ * Anthropic accepts these on models released from Opus 4.8 onward; Claude Code
+ * emits one when its advisor tool is enabled.
+ */
+export interface AnthropicToolAdditionBlock {
+  type: 'tool_addition'
+  tool: AnthropicToolChangeTool
+  definition?: Record<string, unknown>
+  cache_control?: unknown
+}
+
+export interface AnthropicToolRemovalBlock {
+  type: 'tool_removal'
+  tool: AnthropicToolChangeTool
+  cache_control?: unknown
+}
+
+export type AnthropicSystemContentBlock
+  = | AnthropicTextBlock
+    | AnthropicToolAdditionBlock
+    | AnthropicToolRemovalBlock
 
 export type AnthropicAssistantContentBlock
   = | AnthropicTextBlock
