@@ -93,7 +93,7 @@ describe('Anthropic mid-conversation system messages', () => {
 
   test('fallback translator flattens tool removals and drops tool additions', () => {
     const translator = new AnthropicMessagesAdapter()
-    const result = translator.toCapiPlan({
+    const plan = translator.toCapiPlan({
       model: 'claude-opus-4.8',
       max_tokens: 100,
       messages: [
@@ -107,15 +107,17 @@ describe('Anthropic mid-conversation system messages', () => {
           ],
         },
       ],
-    }).payload
+    })
 
-    expect(result.messages[1]).toMatchObject({
+    expect(plan.payload.messages[1]).toMatchObject({
       role: 'system',
       content: [
         { type: 'text', text: 'Advisor enabled.' },
         { type: 'text', text: '[tool removed: github]' },
       ],
     })
+    expect(translator.getLastIssues().map(issue => issue.kind))
+      .toContain('lossy_system_tool_removal_flattened')
   })
 
   test('responses translator flattens tool removals and drops tool additions', () => {

@@ -124,11 +124,20 @@ function translateSystemMessage(
   }
 
   const content: Array<ResponseInputContent> = []
+  let flattenedToolRemovals = 0
   for (const block of message.content) {
     const text = systemContentBlockText(block)
     if (text !== undefined) {
+      if (block.type === 'tool_removal') {
+        flattenedToolRemovals++
+      }
       content.push(createTextContent(text))
     }
+  }
+  if (flattenedToolRemovals > 0) {
+    consola.warn(
+      `Flattened ${flattenedToolRemovals} mid-conversation tool removal(s) to text; the translated request still declares those tools.`,
+    )
   }
   return content.length > 0 ? [createMessage('system', content)] : []
 }

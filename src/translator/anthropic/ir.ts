@@ -49,6 +49,12 @@ export type NormalizedBlock
 export interface NormalizedTurn {
   role: NormalizedRole
   blocks: Array<NormalizedBlock>
+  /**
+   * Set when a `tool_removal` block was flattened to text for a carrier that
+   * cannot withdraw the tool. The tool stays declared in the translated
+   * request, so the issue recorder reports the semantic loss.
+   */
+  flattenedToolRemovals?: boolean
 }
 
 export interface NormalizedToolDefinition {

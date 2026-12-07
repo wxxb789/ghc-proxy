@@ -94,6 +94,8 @@ function normalizeSearchResultBlock(block: AnthropicSearchResultBlock): Normaliz
 }
 
 function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
+  let flattenedToolRemovals = false
+
   if (typeof message.content === 'string') {
     return {
       role: message.role,
@@ -161,6 +163,9 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
         return textBlock(describeDocumentBlock(block))
       case 'tool_addition':
       case 'tool_removal': {
+        if (block.type === 'tool_removal' && message.role === 'system') {
+          flattenedToolRemovals = true
+        }
         const text = systemContentBlockText(block)
         return text === undefined ? undefined : textBlock(text)
       }
@@ -169,7 +174,11 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
     }
   }).filter((block): block is NormalizedBlock => block !== undefined)
 
-  return { role: message.role, blocks }
+  return {
+    role: message.role,
+    blocks,
+    ...(flattenedToolRemovals ? { flattenedToolRemovals: true } : {}),
+  }
 }
 
 function normalizeToolChoice(
