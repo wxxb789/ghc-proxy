@@ -5,6 +5,7 @@ import type {
   AnthropicCountTokensPayload,
   AnthropicMessage,
   AnthropicMessagesPayload,
+  AnthropicSystemContentBlock,
   AnthropicTextBlock,
   AnthropicUserContentBlock,
 } from '~/translator'
@@ -120,7 +121,7 @@ function sanitizeAnthropicMessage(
   }
 
   if (message.role === 'system') {
-    const result = stripSubagentMarkerFromTextBlocks(message.content)
+    const result = stripSubagentMarkerFromSystemContentBlocks(message.content)
 
     return {
       marker: result.marker,
@@ -166,6 +167,28 @@ function stripSubagentMarkerFromTextBlocks<T extends AnthropicTextBlock>(
         : undefined
     })
     .filter((block): block is T => block !== undefined)
+
+  return { blocks: strippedBlocks, marker }
+}
+
+function stripSubagentMarkerFromSystemContentBlocks(
+  blocks: Array<AnthropicSystemContentBlock>,
+): { blocks: Array<AnthropicSystemContentBlock>, marker?: SubagentMarkerPayload } {
+  let marker: SubagentMarkerPayload | undefined
+  const strippedBlocks: Array<AnthropicSystemContentBlock> = []
+
+  for (const block of blocks) {
+    // Mid-conversation tool blocks carry no text; only text can hold a marker.
+    if (block.type !== 'text') {
+      strippedBlocks.push(block)
+      continue
+    }
+    const result = stripSubagentMarkerFromText(block.text)
+    marker ??= result.marker
+    if (result.text) {
+      strippedBlocks.push({ ...block, text: result.text })
+    }
+  }
 
   return { blocks: strippedBlocks, marker }
 }

@@ -90,6 +90,184 @@ describe('Anthropic mid-conversation system messages', () => {
       { type: 'message', role: 'user', content: 'Continue' },
     ])
   })
+
+  test('fallback translator flattens tool removals and drops tool additions', () => {
+    const translator = new AnthropicMessagesAdapter()
+    const plan = translator.toCapiPlan({
+      model: 'claude-opus-4.8',
+      max_tokens: 100,
+      messages: [
+        { role: 'user', content: 'Hello' },
+        {
+          role: 'system',
+          content: [
+            { type: 'text', text: 'Advisor enabled.' },
+            { type: 'tool_addition', tool: { type: 'tool_reference', name: 'advisor' } },
+            { type: 'tool_removal', tool: { type: 'mcp_toolset_reference', server_name: 'github' } },
+          ],
+        },
+      ],
+    })
+
+    expect(plan.payload.messages[1]).toMatchObject({
+      role: 'system',
+      content: [
+        { type: 'text', text: 'Advisor enabled.' },
+        { type: 'text', text: '[tool removed: github]' },
+      ],
+    })
+    expect(translator.getLastIssues().map(issue => issue.kind))
+      .toContain('lossy_system_tool_removal_flattened')
+  })
+
+  test('responses translator flattens tool removals and drops tool additions', () => {
+    const result = translateAnthropicToResponsesPayload({
+      model: 'gpt-5',
+      max_tokens: 100,
+      messages: [
+        { role: 'user', content: 'Hello' },
+        {
+          role: 'system',
+          content: [
+            { type: 'text', text: 'Advisor enabled.' },
+            { type: 'tool_addition', tool: { type: 'tool_reference', name: 'advisor' } },
+            { type: 'tool_removal', tool: { type: 'mcp_toolset_reference', server_name: 'github' } },
+          ],
+        },
+      ],
+    })
+
+    expect(result.input).toEqual([
+      { type: 'message', role: 'user', content: 'Hello' },
+      {
+        type: 'message',
+        role: 'system',
+        content: [
+          { type: 'input_text', text: 'Advisor enabled.' },
+          { type: 'input_text', text: '[tool removed: github]' },
+        ],
+      },
+    ])
+  })
+
+  test('drops a system turn that carried only a tool_addition', () => {
+    const translator = new AnthropicMessagesAdapter()
+    const fallback = translator.toCapiPlan({
+      model: 'claude-opus-4.8',
+      max_tokens: 100,
+      messages: [
+        { role: 'user', content: 'Hello' },
+        { role: 'system', content: [{ type: 'tool_addition', tool: { type: 'tool_reference', name: 'advisor' } }] },
+        { role: 'user', content: 'Continue' },
+      ],
+    }).payload
+    expect(fallback.messages.map(message => message.role)).toEqual(['user', 'user'])
+
+    const responses = translateAnthropicToResponsesPayload({
+      model: 'gpt-5',
+      max_tokens: 100,
+      messages: [
+        { role: 'user', content: 'Hello' },
+        { role: 'system', content: [{ type: 'tool_addition', tool: { type: 'tool_reference', name: 'advisor' } }] },
+        { role: 'user', content: 'Continue' },
+      ],
+    })
+    expect(responses.input).toEqual([
+      { type: 'message', role: 'user', content: 'Hello' },
+      { type: 'message', role: 'user', content: 'Continue' },
+    ])
+  })
+
+  test('fallback translator emits a tool message for an assistant server tool result', () => {
+    const translator = new AnthropicMessagesAdapter()
+    const result = translator.toCapiPlan({
+      model: 'gpt-4.1',
+      max_tokens: 100,
+      messages: [
+        { role: 'user', content: 'Plan the refactor.' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} },
+            {
+              type: 'advisor_tool_result',
+              tool_use_id: 'srvtoolu_1',
+              content: { type: 'advisor_result', text: 'Split the parser first.' },
+            },
+            { type: 'text', text: 'Done.' },
+          ],
+        },
+      ],
+    }).payload
+
+    expect(result.messages.map(message => message.role)).toEqual(['user', 'assistant', 'tool'])
+    expect(result.messages[1]).toMatchObject({
+      content: 'Done.',
+      tool_calls: [{ id: 'srvtoolu_1', function: { name: 'advisor' } }],
+    })
+    expect(result.messages[2]).toMatchObject({ tool_call_id: 'srvtoolu_1' })
+    expect(result.messages[2]?.content).toContain('Split the parser first.')
+  })
+
+  test('responses translator keeps advisor call and result adjacent in history', () => {
+    const result = translateAnthropicToResponsesPayload({
+      model: 'gpt-5',
+      max_tokens: 100,
+      messages: [
+        { role: 'user', content: 'Plan the refactor.' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} },
+            {
+              type: 'advisor_tool_result',
+              tool_use_id: 'srvtoolu_1',
+              content: { type: 'advisor_result', text: 'Split the parser first.' },
+            },
+            { type: 'text', text: 'Done.' },
+          ],
+        },
+      ],
+    })
+
+    expect(result.input).toMatchObject([
+      { type: 'message', role: 'user' },
+      { type: 'function_call', call_id: 'srvtoolu_1', name: 'advisor' },
+      { type: 'function_call_output', call_id: 'srvtoolu_1' },
+      { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Done.' }] },
+    ])
+  })
+
+  test('rejects an inline tool definition on translated paths', () => {
+    const payload = {
+      model: 'gpt-5',
+      max_tokens: 100,
+      messages: [
+        { role: 'user' as const, content: 'Hello' },
+        {
+          role: 'system' as const,
+          content: [{
+            type: 'tool_addition' as const,
+            tool: { type: 'tool_reference', name: 'get_weather' },
+            definition: { name: 'get_weather', input_schema: { type: 'object' } },
+          }],
+        },
+      ],
+    }
+
+    expect(() => new AnthropicMessagesAdapter().toCapiPlan(payload)).toThrow(TranslationFailure)
+    expect(() => translateAnthropicToResponsesPayload(payload)).toThrow(TranslationFailure)
+    try {
+      translateAnthropicToResponsesPayload(payload)
+    }
+    catch (error) {
+      expect(error).toBeInstanceOf(TranslationFailure)
+      if (!(error instanceof TranslationFailure)) {
+        throw error
+      }
+      expect(error.kind).toBe('unsupported_tool_addition_definition')
+    }
+  })
 })
 
 describe('Anthropic extended content blocks', () => {
@@ -318,6 +496,61 @@ describe('Anthropic extended content blocks', () => {
     // text/content sources still inline their text unchanged.
     expect(formatDocumentBlock({ type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'hi' } }))
       .toBe('[document]\nhi')
+  })
+
+  test('fallback translator flattens tool_reference in tool_result to text', () => {
+    const translator = new AnthropicMessagesAdapter()
+    const plan = translator.toCapiPlan({
+      model: 'claude-opus-4.7',
+      max_tokens: 100,
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'ToolSearch', input: { query: 'select:Skill' } }] },
+        {
+          role: 'user',
+          content: [{
+            type: 'tool_result',
+            tool_use_id: 'toolu_1',
+            content: [{ type: 'tool_reference', tool_name: 'Skill' }],
+          }],
+        },
+      ],
+    })
+
+    expect(plan.payload.messages[1]).toMatchObject({
+      role: 'tool',
+      tool_call_id: 'toolu_1',
+      content: '[tool reference: Skill]',
+    })
+    expect(translator.getLastIssues().map(issue => issue.kind))
+      .toContain('lossy_tool_reference_flattened')
+  })
+
+  test('responses translator flattens tool_reference in tool_result to text', () => {
+    const result = translateAnthropicToResponsesPayload({
+      model: 'claude-opus-4.7',
+      max_tokens: 100,
+      messages: [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'ToolSearch', input: { query: 'select:Skill' } }] },
+        {
+          role: 'user',
+          content: [{
+            type: 'tool_result',
+            tool_use_id: 'toolu_1',
+            content: [{ type: 'tool_reference', tool_name: 'Skill' }],
+          }],
+        },
+      ],
+    })
+
+    const input = result.input
+    if (!Array.isArray(input)) {
+      throw new TypeError('Expected responses input to be an array')
+    }
+    expect(input[1]).toMatchObject({
+      type: 'function_call_output',
+      call_id: 'toolu_1',
+      output: [{ type: 'input_text', text: '[tool reference: Skill]' }],
+    })
   })
 })
 
@@ -930,16 +1163,42 @@ describe('reasoning effort clamping covers every branch', () => {
     expect(translated.reasoning?.effort).toBe('max')
   })
 
-  test('thinking:disabled keeps none rather than clamping it upward', () => {
+  test('thinking:disabled keeps none when the model advertises it', () => {
     const translated = translateAnthropicToResponsesPayload({
       ...base,
       thinking: { type: 'disabled' },
     }, {
-      supportedEfforts: ['low', 'medium', 'high', 'max'],
+      supportedEfforts: ['none', 'low', 'medium', 'high', 'max'],
     })
 
-    // `none` means "do not reason" — ranking it against the ladder would
-    // invert the caller's intent into maximum reasoning.
+    expect(translated.reasoning?.effort).toBe('none')
+    expect(translated.reasoning?.summary).toBeNull()
+  })
+
+  test('thinking:disabled moves to the lowest advertised level for grok-4.5', () => {
+    const translated = translateAnthropicToResponsesPayload({
+      ...base,
+      model: 'grok-4.5',
+      thinking: { type: 'disabled' },
+    }, {
+      supportedEfforts: ['low', 'medium', 'high'],
+    })
+
+    // grok-4.5 rejects none (probed 2026-08-04). The summary decision still
+    // follows the caller's `none`, so this must not start emitting summaries.
+    expect(translated.reasoning?.effort).toBe('low')
+    expect(translated.reasoning?.summary).toBeNull()
+  })
+
+  test('thinking:disabled keeps none for a model with the same metadata that accepts it', () => {
+    const translated = translateAnthropicToResponsesPayload({
+      ...base,
+      model: 'gpt-5.3-codex',
+      thinking: { type: 'disabled' },
+    }, {
+      supportedEfforts: ['low', 'medium', 'high', 'xhigh'],
+    })
+
     expect(translated.reasoning?.effort).toBe('none')
   })
 })

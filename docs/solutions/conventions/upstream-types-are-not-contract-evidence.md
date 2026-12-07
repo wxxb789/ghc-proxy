@@ -121,14 +121,19 @@ severity:
   set**. Replacing an unsupported ranked request with one of those advertised
   values avoids emitting a value known to be rejected, though the caller may
   lose an unadvertised level the model would have honoured.
-- For the **unranked** Responses values, there is no semantics-preserving ranked
-  fallback. `clampResponsesReasoningEffort` and the Anthropic-to-Responses path
-  pass `none` and `minimal` through instead of using them as clamp targets.
-  `none` can mean "do not reason", so changing it upward would invert intent;
-  `minimal` is a direct Responses value, not an Anthropic `output_config` rung.
-  This is not a universal-support claim: `reasoning.effort: none` still reaches
-  `grok-4.5` and can return `400 This model does not support
-  'reasoning_effort' value 'none'`, as verified through the proxy.
+- For the **unranked** Responses values (`none`, `minimal`), metadata cannot
+  decide support at all. `gpt-5.3-codex` advertises no `none` and accepts it,
+  while `grok-4.5` has the same advertised shape and rejects it
+  (`docs/research/sampling-parameters.md`, `docs/research/grok-4.5-schema.md`).
+  A "not advertised ⇒ reject" rule would therefore regress a working model.
+  `minimal` passes through everywhere. `none` passes through unless a probe
+  recorded that this model rejects it; that evidence-backed list
+  (`MODEL_REJECTED_UNRANKED_EFFORTS`) rewrites the request to the **lowest**
+  advertised ranked level and warns. The lowest level is the closest served
+  intent to "do not reason" and matches the direction of the ranked clamp at
+  `max`; it is not the model's maximum. Entries retire themselves once the
+  model advertises `none`. Hardcoding is the exception here because derivation
+  provably fails — the two models differ on the same metadata.
 
 That amendment is this doc's own thesis turned on itself. "Advertised is exact"
 was a probe result, not a law, and it was true of every model that existed on

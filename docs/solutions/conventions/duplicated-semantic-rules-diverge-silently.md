@@ -112,9 +112,11 @@ rather than a second implementation. The Responses vocabulary includes `none`
 and `minimal`, which are not on the Anthropic `output_config` ladder, so they
 pass through instead of being ranked. `none` preserves an explicit "do not
 reason" instruction; `minimal` preserves a direct Responses caller's requested
-value. This exception does not claim those values are universally supported —
-an upstream model may still reject an unadvertised value. That is a narrow
-boundary policy with a stated reason, not a second effort ladder.
+value. This exception does not claim those values are universally supported:
+`grok-4.5` rejects `none`, while `gpt-5.3-codex` accepts it without advertising
+it. Both boundaries call the same `rewriteRejectedUnrankedEffort` helper, so the
+evidence-backed rejection list and the lowest-advertised rewrite cannot drift
+between them.
 
 ### 3. Clamp at the exit, not per branch
 

@@ -18,6 +18,8 @@ import type {
 
 import { formatDocumentBlock } from '~/translator/anthropic/document'
 import { formatSearchResultBlock } from '~/translator/anthropic/search-result'
+import { systemContentBlockText } from '~/translator/anthropic/tool-change'
+import { formatToolReferenceBlock } from '~/translator/anthropic/tool-reference'
 import { isAnthropicBuiltinTool } from '~/translator/anthropic/types'
 import { assertNever } from '~/util/assert-never'
 
@@ -51,12 +53,16 @@ function normalizeSystemBlocks(
 
 function normalizeToolResultContentValue(
   content: string | Array<AnthropicToolResultContentBlock>,
-): Array<NormalizedTextBlock | NormalizedImageBlock> {
+): {
+  content: Array<NormalizedTextBlock | NormalizedImageBlock>
+  flattenedToolReferences: boolean
+} {
   if (typeof content === 'string') {
-    return [textBlock(content)]
+    return { content: [textBlock(content)], flattenedToolReferences: false }
   }
 
-  return content.map((contentBlock) => {
+  let flattenedToolReferences = false
+  const normalized = content.map((contentBlock) => {
     switch (contentBlock.type) {
       case 'text':
         return textBlock(contentBlock.text)
@@ -66,10 +72,14 @@ function normalizeToolResultContentValue(
         return textBlock(formatSearchResultBlock(contentBlock))
       case 'document':
         return textBlock(formatDocumentBlock(contentBlock))
+      case 'tool_reference':
+        flattenedToolReferences = true
+        return textBlock(formatToolReferenceBlock(contentBlock))
       default:
         return assertNever(contentBlock)
     }
   })
+  return { content: normalized, flattenedToolReferences }
 }
 
 function normalizeServerToolResultContent(
@@ -90,6 +100,8 @@ function normalizeSearchResultBlock(block: AnthropicSearchResultBlock): Normaliz
 }
 
 function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
+  let flattenedToolRemovals = false
+
   if (typeof message.content === 'string') {
     return {
       role: message.role,
@@ -97,7 +109,7 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
     }
   }
 
-  const blocks: Array<NormalizedBlock> = message.content.map((block) => {
+  const blocks = message.content.map((block): NormalizedBlock | undefined => {
     switch (block.type) {
       case 'text':
         return textBlock(block.text)
@@ -126,20 +138,18 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
           input: block.input,
         }
       case 'tool_result':
+      case 'mcp_tool_result': {
+        const normalized = normalizeToolResultContentValue(block.content)
         return {
           kind: 'tool_result',
           toolUseId: block.tool_use_id,
-          content: normalizeToolResultContentValue(block.content),
+          content: normalized.content,
           isError: block.is_error,
+          ...(normalized.flattenedToolReferences ? { flattenedToolReferences: true } : {}),
         }
-      case 'mcp_tool_result':
-        return {
-          kind: 'tool_result',
-          toolUseId: block.tool_use_id,
-          content: normalizeToolResultContentValue(block.content),
-          isError: block.is_error,
-        }
+      }
       case 'server_tool_result':
+      case 'advisor_tool_result':
       case 'web_search_tool_result':
       case 'web_fetch_tool_result':
       case 'code_execution_tool_result':
@@ -154,12 +164,24 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
         }
       case 'document':
         return textBlock(describeDocumentBlock(block))
+      case 'tool_addition':
+      case 'tool_removal': {
+        if (block.type === 'tool_removal' && message.role === 'system') {
+          flattenedToolRemovals = true
+        }
+        const text = systemContentBlockText(block)
+        return text === undefined ? undefined : textBlock(text)
+      }
       default:
         return assertNever(block)
     }
-  })
+  }).filter((block): block is NormalizedBlock => block !== undefined)
 
-  return { role: message.role, blocks }
+  return {
+    role: message.role,
+    blocks,
+    ...(flattenedToolRemovals ? { flattenedToolRemovals: true } : {}),
+  }
 }
 
 function normalizeToolChoice(
@@ -207,7 +229,11 @@ export function normalizeAnthropicRequest(
     model: payload.model,
     turns: [
       ...normalizeSystemBlocks(payload.system),
-      ...payload.messages.map(normalizeMessage),
+      // A system message whose only blocks were dropped (for example a
+      // `tool_addition` this carrier cannot represent) has nothing left to say.
+      ...payload.messages
+        .map(normalizeMessage)
+        .filter(turn => turn.role !== 'system' || turn.blocks.length > 0),
     ],
     maxTokens: payload.max_tokens,
     stopSequences: payload.stop_sequences,

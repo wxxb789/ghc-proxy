@@ -326,6 +326,9 @@ export function getDashboardRequests() {
 function projectModel(model: Model): DashboardModel {
   const nativeMessagesAvailable = modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
   const responsesAvailable = modelCache.supportsEndpoint(model, RESPONSES_ENDPOINT)
+  // `nativeStructuredOutput` is the model's advertised capability (minus the
+  // Vertex-policy list), not proof that native Messages will serve a format;
+  // `messagesStructuredOutput` is the routing answer.
   const nativeStructuredOutput = modelCache.supportsStructuredOutputs(model)
   const defaultResponsesStrategy = resolveResponsesStrategyName(model) ?? null
   const usesChatTranslation = defaultResponsesStrategy === 'responses-chat-completions'

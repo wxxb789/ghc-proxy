@@ -1,10 +1,11 @@
+import type { OutputConfigEffort } from './sanitize'
 import type { Model, ResponsesPayload } from '~/types'
 
 import consola from 'consola'
 
 import { configStore, modelCache } from '~/state'
 import { matchesGlob } from './model-rewrite'
-import { clampEffortToAdvertised } from './sanitize'
+import { clampEffortToAdvertised, lowestAdvertisedRankedEffort } from './sanitize'
 
 /**
  * Parameters the default rule strips for reasoning models on the Responses
@@ -230,16 +231,34 @@ export function clampResponsesOutputTokens(payload: ResponsesPayload): boolean {
  * raises a below-minimum `max_output_tokens`, so effort was the one parameter
  * where the proxy knew the request would 400 and forwarded it anyway.
  *
- * `none` and `minimal` pass through unranked, matching the Anthropic-to-Responses
- * path: they are Responses-only levels rather than rungs on the effort ladder,
- * and clamping `none` upward would invert the caller's intent.
+ * Ranked levels are lowered to the highest advertised level. `none` and
+ * `minimal` are Responses-only values rather than rungs on that ladder, so
+ * they pass through unranked — unless a probe recorded that this model rejects
+ * the value, in which case it moves to the lowest advertised ranked level.
  */
 export function clampResponsesReasoningEffort(
   payload: ResponsesPayload,
   model: Model | undefined,
 ): boolean {
   const requested = payload.reasoning?.effort
-  if (!requested || requested === 'none' || requested === 'minimal') {
+  if (!requested) {
+    return false
+  }
+
+  const rewritten = rewriteRejectedUnrankedEffort(
+    requested,
+    model?.id,
+    model?.capabilities.supports.reasoning_effort,
+  )
+  if (rewritten) {
+    payload.reasoning = { ...payload.reasoning, effort: rewritten }
+    consola.warn(
+      `Replaced reasoning.effort ${requested} with ${rewritten}, the lowest level ${model?.id} advertises; ${model?.id} rejects ${requested}.`,
+    )
+    return true
+  }
+
+  if (requested === 'none' || requested === 'minimal') {
     return false
   }
 
@@ -256,6 +275,52 @@ export function clampResponsesReasoningEffort(
     `Lowered reasoning.effort from ${requested} to ${clamped}, the highest level ${model?.id} advertises.`,
   )
   return true
+}
+
+/**
+ * Unranked effort values a probed model rejects even when asked for them.
+ *
+ * `grok-4.5` advertises `['low', 'medium', 'high']` and returns
+ * `400 This model does not support 'reasoning_effort' value 'none'` for
+ * `none` (probed 2026-08-04, `docs/research/grok-4.5-schema.md`). Metadata
+ * cannot predict this: `gpt-5.3-codex` has the same advertised shape and
+ * accepts `none` (probed 2026-07-26, `docs/research/sampling-parameters.md`).
+ * Entries are evidence-backed and retire themselves once the model advertises
+ * the value. Re-probe before extending.
+ */
+const MODEL_REJECTED_UNRANKED_EFFORTS: Record<string, ReadonlyArray<string>> = {
+  'grok-4.5': ['none'],
+}
+
+/**
+ * Rewrite an unranked effort a probed model rejects to the lowest level that
+ * model does advertise, or return undefined to leave it alone.
+ *
+ * The lowest ranked level is the closest served intent to `none` ("use as
+ * little reasoning as this model can") — matching the ranked clamp direction
+ * at `max`. It is deliberately not `minimal`: grok-4.5 accepts that value
+ * without advertising it, and relying on an unadvertised acceptance is the
+ * mistake `policy-rejection-is-not-a-protocol-limit.md` warns about.
+ */
+export function rewriteRejectedUnrankedEffort(
+  effort: string | undefined,
+  modelId: string | undefined,
+  advertised: Array<string> | undefined,
+): OutputConfigEffort | undefined {
+  if (effort !== 'none' && effort !== 'minimal') {
+    return undefined
+  }
+  if (
+    !modelId
+    || !Object.hasOwn(MODEL_REJECTED_UNRANKED_EFFORTS, modelId)
+    || !MODEL_REJECTED_UNRANKED_EFFORTS[modelId]?.includes(effort)
+  ) {
+    return undefined
+  }
+  if (advertised?.includes(effort)) {
+    return undefined
+  }
+  return lowestAdvertisedRankedEffort(advertised)
 }
 
 /**

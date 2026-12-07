@@ -37,7 +37,7 @@ export function filterThinkingBlocksForNativeMessages(
 // used as the rank when clamping an unsupported effort down to a model's
 // highest advertised level, so this order must match the upstream ranking.
 const OUTPUT_CONFIG_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-type OutputConfigEffort = typeof OUTPUT_CONFIG_EFFORTS[number]
+export type OutputConfigEffort = typeof OUTPUT_CONFIG_EFFORTS[number]
 
 const OUTPUT_CONFIG_EFFORT_RANK = new Map<OutputConfigEffort, number>(
   OUTPUT_CONFIG_EFFORTS.map((effort, index) => [effort, index]),
@@ -60,8 +60,11 @@ export function normalizeOutputConfigEffort(
 /**
  * Clamp an effort to the highest level a model actually advertises.
  *
- * Probed 2026-07-26 (`scripts/probes/effort-and-tokens.ts`): a model rejects
- * every level it does not advertise, and the levels are NOT an ordered ladder
+ * Probed 2026-07-26 (`scripts/probes/effort-and-tokens.ts`): every rejected
+ * ranked level was also unadvertised. The converse does not hold —
+ * `grok-4.5` accepts `minimal` and `xhigh` without advertising them (probed
+ * 2026-08-04, `docs/research/grok-4.5-schema.md`) — so the advertised list is
+ * a safe floor, not an exact set. The levels are also NOT an ordered ladder
  * every model implements a prefix of — `claude-opus-4.6` and
  * `claude-sonnet-4.6` advertise `max` but not `xhigh`, and reject `xhigh` while
  * accepting `max`. So the target must be derived from the advertised list, not
@@ -93,6 +96,29 @@ export function clampEffortToAdvertised(
     const currentRank = OUTPUT_CONFIG_EFFORT_RANK.get(current) ?? -1
     return currentRank > highestRank ? current : highest
   })
+}
+
+/**
+ * Lowest ranked level a model advertises.
+ *
+ * Used when an unranked Responses value has to move onto the ladder (see
+ * `rewriteRejectedUnrankedEffort`). Levels outside the Anthropic
+ * `output_config` vocabulary are filtered out for the same reason as in
+ * {@link clampEffortToAdvertised}: `none` and `minimal` are never safe clamp
+ * targets.
+ */
+export function lowestAdvertisedRankedEffort(
+  advertised: Array<string> | undefined,
+): OutputConfigEffort | undefined {
+  const supportedEfforts = advertised?.filter(isOutputConfigEffort)
+  if (!supportedEfforts?.length) {
+    return undefined
+  }
+
+  return supportedEfforts.reduce((lowest, current) =>
+    (OUTPUT_CONFIG_EFFORT_RANK.get(current) ?? 0) < (OUTPUT_CONFIG_EFFORT_RANK.get(lowest) ?? 0)
+      ? current
+      : lowest)
 }
 
 export function hasOutputConfigFormat(payload: AnthropicMessagesPayload | undefined): boolean {

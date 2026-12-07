@@ -10,8 +10,10 @@ import {
   applyChatCompletionsTokenParam,
   applyResponsesParameterFilters,
   clampResponsesOutputTokens,
+  clampResponsesReasoningEffort,
   isReasoningModel,
   resolveStrippedResponsesParams,
+  rewriteRejectedUnrankedEffort,
 } from '~/transform/parameter-filter'
 
 import {
@@ -97,6 +99,66 @@ describe('parameter-filter unit', () => {
     applyResponsesParameterFilters(payload, buildGptModel('gpt-4.1'))
     expect(payload.temperature).toBe(0.7)
     expect(payload.top_p).toBe(0.9)
+  })
+})
+
+describe('clampResponsesReasoningEffort', () => {
+  function responsesPayload(model: string, effort: string) {
+    return { model, reasoning: { effort } } as ResponsesPayload
+  }
+
+  function grok(): Model {
+    const model = buildGptModel('grok-4.5', { supported_endpoints: ['/responses'] })
+    model.capabilities.supports.reasoning_effort = ['low', 'medium', 'high']
+    return model
+  }
+
+  test('rewrites none to the lowest advertised level when the model is known to reject it', () => {
+    const payload = responsesPayload('grok-4.5', 'none')
+    expect(clampResponsesReasoningEffort(payload, grok())).toBe(true)
+    expect(payload.reasoning?.effort).toBe('low')
+  })
+
+  test('preserves other reasoning fields when rewriting none', () => {
+    const payload = { model: 'grok-4.5', reasoning: { effort: 'none', summary: 'auto' } } as ResponsesPayload
+    clampResponsesReasoningEffort(payload, grok())
+    expect(payload.reasoning).toEqual({ effort: 'low', summary: 'auto' })
+  })
+
+  test('leaves none alone for a model with the same metadata that accepts it', () => {
+    const model = buildGptModel('gpt-5.3-codex', { supported_endpoints: ['/responses'] })
+    model.capabilities.supports.reasoning_effort = ['low', 'medium', 'high', 'xhigh']
+    const payload = responsesPayload(model.id, 'none')
+    expect(clampResponsesReasoningEffort(payload, model)).toBe(false)
+    expect(payload.reasoning?.effort).toBe('none')
+  })
+
+  test('leaves none alone when the model advertises it', () => {
+    const model = buildGptModel('gpt-5.5', { supported_endpoints: ['/responses'] })
+    model.capabilities.supports.reasoning_effort = ['none', 'low', 'medium', 'high']
+    const payload = responsesPayload(model.id, 'none')
+    expect(clampResponsesReasoningEffort(payload, model)).toBe(false)
+    expect(payload.reasoning?.effort).toBe('none')
+  })
+
+  test('leaves minimal alone even on a model that rejects none', () => {
+    const payload = responsesPayload('grok-4.5', 'minimal')
+    expect(clampResponsesReasoningEffort(payload, grok())).toBe(false)
+    expect(payload.reasoning?.effort).toBe('minimal')
+  })
+
+  test('leaves unranked values alone when no advertised list exists', () => {
+    const model = buildGptModel('unknown', { supported_endpoints: ['/responses'] })
+    delete model.capabilities.supports.reasoning_effort
+    const payload = responsesPayload(model.id, 'none')
+    expect(clampResponsesReasoningEffort(payload, model)).toBe(false)
+    expect(payload.reasoning?.effort).toBe('none')
+  })
+
+  test('rewriteRejectedUnrankedEffort retires an entry when the value is advertised', () => {
+    expect(rewriteRejectedUnrankedEffort('none', 'grok-4.5', ['none', 'low', 'high'])).toBeUndefined()
+    expect(rewriteRejectedUnrankedEffort('none', 'grok-4.5', ['low', 'high'])).toBe('low')
+    expect(rewriteRejectedUnrankedEffort('low', 'grok-4.5', ['low', 'high'])).toBeUndefined()
   })
 })
 

@@ -23,9 +23,13 @@ System One subset.
 | `tool_result.is_error` | Lossy | Chat Completions tool messages have no equivalent error flag. The content is preserved, the flag is dropped, and the adapter records `lossy_tool_result_error_flag_dropped`. |
 | User `search_result` | Lossy | Flattened to text containing title, source, and result content. Citation metadata is not preserved. |
 | `tool_result` `search_result` content | Lossy | Flattened into the OpenAI tool message content. |
+| `tool_result` `tool_reference` content | Lossy | Flattened to `[tool reference: <tool name>]`; records `lossy_tool_reference_flattened`. Only accepted when `acceptToolReference` is enabled. |
 | `tool_result` `document` content | Lossy | Flattened to text (`[document]` + inline `text`/`content` source data). Binary/url document sources are placeholdered. |
+| System `tool_addition` | Lossy | Reference-only blocks are dropped because the referenced tool is already declared in `tools`; a block that defines the tool inline is rejected with `unsupported_tool_addition_definition`. |
+| System `tool_removal` | Lossy | Flattened to `[tool removed: <name>]`; records `lossy_system_tool_removal_flattened`. The tool stays declared because Chat Completions declares every tool up front. |
 | Assistant text | Exact | Preserved as assistant content. |
 | Assistant `tool_use` | Exact | Converted into OpenAI `tool_calls` in order. |
+| Assistant server tool result (for example `advisor_tool_result`) | Lossy | Converted into a `tool` message after the matching `tool_calls` entry; the structured content is JSON-stringified. |
 | Assistant `thinking` history | Lossy | Preserved in IR, omitted from upstream prompt, emits `lossy_thinking_omitted_from_prompt`. |
 | Assistant `text/tool_use/text` interleaving | Lossy | Flattened into assistant content plus `tool_calls`, emits `lossy_interleaving_flattened`. |
 | `thinking.enabled` | Near-exact | The Claude CAPI profile forwards the requested `thinking_budget`; `reasoning_effort` is inferred as `low` for budgets `<=8000`, `medium` for `<=24000`, and `high` above that unless `output_config.effort` overrides it. Non-Claude profiles omit `thinking_budget`. |
