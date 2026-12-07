@@ -53,12 +53,16 @@ function normalizeSystemBlocks(
 
 function normalizeToolResultContentValue(
   content: string | Array<AnthropicToolResultContentBlock>,
-): Array<NormalizedTextBlock | NormalizedImageBlock> {
+): {
+  content: Array<NormalizedTextBlock | NormalizedImageBlock>
+  flattenedToolReferences: boolean
+} {
   if (typeof content === 'string') {
-    return [textBlock(content)]
+    return { content: [textBlock(content)], flattenedToolReferences: false }
   }
 
-  return content.map((contentBlock) => {
+  let flattenedToolReferences = false
+  const normalized = content.map((contentBlock) => {
     switch (contentBlock.type) {
       case 'text':
         return textBlock(contentBlock.text)
@@ -69,11 +73,13 @@ function normalizeToolResultContentValue(
       case 'document':
         return textBlock(formatDocumentBlock(contentBlock))
       case 'tool_reference':
+        flattenedToolReferences = true
         return textBlock(formatToolReferenceBlock(contentBlock))
       default:
         return assertNever(contentBlock)
     }
   })
+  return { content: normalized, flattenedToolReferences }
 }
 
 function normalizeServerToolResultContent(
@@ -132,19 +138,16 @@ function normalizeMessage(message: AnthropicMessage): NormalizedTurn {
           input: block.input,
         }
       case 'tool_result':
+      case 'mcp_tool_result': {
+        const normalized = normalizeToolResultContentValue(block.content)
         return {
           kind: 'tool_result',
           toolUseId: block.tool_use_id,
-          content: normalizeToolResultContentValue(block.content),
+          content: normalized.content,
           isError: block.is_error,
+          ...(normalized.flattenedToolReferences ? { flattenedToolReferences: true } : {}),
         }
-      case 'mcp_tool_result':
-        return {
-          kind: 'tool_result',
-          toolUseId: block.tool_use_id,
-          content: normalizeToolResultContentValue(block.content),
-          isError: block.is_error,
-        }
+      }
       case 'server_tool_result':
       case 'advisor_tool_result':
       case 'web_search_tool_result':

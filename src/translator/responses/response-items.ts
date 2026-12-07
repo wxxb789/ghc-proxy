@@ -25,6 +25,8 @@ import type {
   ResponseInputReasoning,
   ResponseInputText,
 } from '~/types'
+
+import consola from 'consola'
 import { formatDocumentBlock } from '~/translator/anthropic/document'
 import { formatSearchResultBlock } from '~/translator/anthropic/search-result'
 import { formatToolReferenceBlock } from '~/translator/anthropic/tool-reference'
@@ -284,6 +286,9 @@ function convertToolResultContent(
         break
       }
       case 'tool_reference':
+        consola.warn(
+          `Flattened tool_reference "${block.tool_name}" to text; the translated request still declares the referenced tool.`,
+        )
         result.push(createTextContent(formatToolReferenceBlock(block)))
         break
       default:

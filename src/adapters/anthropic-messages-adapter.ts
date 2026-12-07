@@ -102,10 +102,17 @@ export function recordAnthropicRequestIssues(
   context: TranslationContext,
 ) {
   let flattenedToolRemovals = 0
+  let flattenedToolReferences = 0
 
   for (const turn of request.turns) {
     if (turn.flattenedToolRemovals) {
       flattenedToolRemovals++
+    }
+
+    for (const block of turn.blocks) {
+      if (block.kind === 'tool_result' && block.flattenedToolReferences) {
+        flattenedToolReferences++
+      }
     }
 
     if (turn.role === 'user') {
@@ -174,6 +181,14 @@ export function recordAnthropicRequestIssues(
       kind: 'lossy_system_tool_removal_flattened',
       severity: 'warning',
       message: 'A mid-conversation tool removal was flattened to text; the removed tool stays declared in the translated request.',
+    })
+  }
+
+  if (flattenedToolReferences > 0) {
+    context.record({
+      kind: 'lossy_tool_reference_flattened',
+      severity: 'warning',
+      message: 'A tool_reference block was flattened to text; the translated request still declares the referenced tool.',
     })
   }
 }

@@ -36,6 +36,8 @@ export interface NormalizedToolResultBlock {
   toolUseId: string
   content: Array<NormalizedTextBlock | NormalizedImageBlock>
   isError?: boolean
+  /** A `tool_reference` inside the result was flattened to text. */
+  flattenedToolReferences?: boolean
 }
 
 export type NormalizedBlock

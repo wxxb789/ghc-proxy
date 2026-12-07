@@ -500,7 +500,7 @@ describe('Anthropic extended content blocks', () => {
 
   test('fallback translator flattens tool_reference in tool_result to text', () => {
     const translator = new AnthropicMessagesAdapter()
-    const result = translator.toCapiPlan({
+    const plan = translator.toCapiPlan({
       model: 'claude-opus-4.7',
       max_tokens: 100,
       messages: [
@@ -514,13 +514,15 @@ describe('Anthropic extended content blocks', () => {
           }],
         },
       ],
-    }).payload
+    })
 
-    expect(result.messages[1]).toMatchObject({
+    expect(plan.payload.messages[1]).toMatchObject({
       role: 'tool',
       tool_call_id: 'toolu_1',
       content: '[tool reference: Skill]',
     })
+    expect(translator.getLastIssues().map(issue => issue.kind))
+      .toContain('lossy_tool_reference_flattened')
   })
 
   test('responses translator flattens tool_reference in tool_result to text', () => {
