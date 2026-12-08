@@ -1,99 +1,60 @@
+import type {
+  QueuedUpstreamResponse,
+  RecoveryCooldownState,
+  UpstreamRecoveryRecord,
+  UpstreamRequestContext,
+  UpstreamRequestQueueOptions,
+  UpstreamRequestQueueSnapshot,
+} from './upstream-queue-recovery'
 import type { CapacityCooldownScope } from '~/lib/error'
 import type { RecoveryEvent } from '~/lib/request-logger'
 
 import consola from 'consola'
 
 import {
-  DEFAULT_UPSTREAM_QUEUE_MAX_RETRIES,
-  DEFAULT_UPSTREAM_RECOVERY_BUDGET_SECONDS,
-  MAX_UPSTREAM_QUEUE_RETRIES,
-  MAX_UPSTREAM_RECOVERY_BUDGET_SECONDS,
-  MIN_UPSTREAM_RECOVERY_BUDGET_SECONDS,
-} from '~/lib/config'
-import {
   HTTPError,
   isRetryableConnectionEstablishmentError,
   isTransientUpstreamStatus,
   resolveCapacityCooldownScope,
-  upstreamErrorType,
 } from '~/lib/error'
 import { logRecoveryEvent } from '~/lib/request-logger'
-import { runtimeStore } from '~/state/runtime'
 import { formatDurationMs } from '~/util/duration'
+import {
+  abortableSleep,
+  createDeadlineSignal,
+  createLocalCapacityError,
+  createRecoveryTimeoutError,
+  DEFAULT_UPSTREAM_QUEUE_OPTIONS,
+  discardResponse,
+  ensureRetryAfter,
+  FallbackCooldownError,
+  formatNextRetryAt,
+  formatRequestContext,
+  formatRetryAfter,
+  LocalModelCooldownError,
+  mergeDefinedQueueOptions,
+  normalizeQueueOptions,
+  parseRetryAfterMs,
+  recordRecoveryEffect,
+  RecoveryBudgetError,
+  TerminalUpstreamRecoveryError,
+} from './upstream-queue-recovery'
 
-export interface UpstreamRequestQueueOptions {
-  concurrency: number
-  maxRetries: number
-  baseDelayMs: number
-  maxDelayMs: number
-  maxQueueDepth: number
-  recoveryBudgetMs: number
-}
-
-export interface UpstreamRequestQueueSnapshot {
-  active: number
-  concurrency: number
-  pending: number
-  maxPending: number
-  accountCooldown: boolean
-  modelCooldowns: number
-}
-
-export interface RecoveryCooldownState {
-  scope: CapacityCooldownScope
-  notBeforeMonotonicMs: number
-  effectiveModel?: string
-}
-
-export interface RecoveryPublicError {
-  status: number
-  retryAfter?: string
-}
-
-export interface RecoveryQueueMetrics {
-  activeSlots: number
-  maxSlots: number
-  pendingDepth: number
-  maxPendingDepth: number
-}
-
-export interface UpstreamRecoveryRecord {
-  requestId: string
-  accountName?: string
-  callerRequestId?: string
-  callerSignal?: AbortSignal
-  retryCount: number
-  retryLimit?: number
-  startedAtMonotonicMs?: number
-  deadlineMonotonicMs?: number
-  sourceModel?: string
-  cooldown?: RecoveryCooldownState
-  publicError?: RecoveryPublicError
-  fallbackFetchStarted?: boolean
-  onFallbackFetchStart?: () => void
-  queueMetrics?: RecoveryQueueMetrics
-}
-
-export interface UpstreamRequestContext {
-  method?: string
-  url: string
-  /**
-   * Which upstream failures may be replayed for this request. Omitted = none.
-   * `true` keeps the transient-status policy for effect-free calls;
-   * `'capacity'` limits generation HTTP retries to 429/529. Both forms may
-   * retry the measured pre-connection allowlist.
-   */
-  retryable?: boolean | 'capacity'
-  effectiveModel?: string
-  recovery?: UpstreamRecoveryRecord
-  offerLocalModelCooldown?: boolean | ((effectiveModel: string) => boolean)
-  fallbackAttempt?: boolean
-}
-
-export interface QueuedUpstreamResponse {
-  response: Response
-  release: () => void
-  recovery: UpstreamRecoveryRecord
+export type {
+  QueuedUpstreamResponse,
+  RecoveryCooldownState,
+  RecoveryPublicError,
+  RecoveryQueueMetrics,
+  UpstreamRecoveryRecord,
+  UpstreamRequestContext,
+  UpstreamRequestQueueOptions,
+  UpstreamRequestQueueSnapshot,
+} from './upstream-queue-recovery'
+export {
+  FallbackCooldownError,
+  LocalModelCooldownError,
+  parseRetryAfterMs,
+  TerminalUpstreamRecoveryError,
 }
 
 interface UpstreamRequestQueueDeps {
@@ -132,63 +93,7 @@ interface RetryDelay {
   retryAfter?: string
 }
 
-const DEFAULT_UPSTREAM_QUEUE_OPTIONS: UpstreamRequestQueueOptions = {
-  concurrency: 10,
-  maxRetries: DEFAULT_UPSTREAM_QUEUE_MAX_RETRIES,
-  baseDelayMs: 2_000,
-  maxDelayMs: 60_000,
-  maxQueueDepth: 1_000,
-  recoveryBudgetMs: DEFAULT_UPSTREAM_RECOVERY_BUDGET_SECONDS * 1_000,
-}
-
 const MAX_TIMER_DELAY_MS = 2_147_483_647
-const RETRY_AFTER_SECONDS_RE = /^\d+(?:\.\d+)?$/
-const RETRY_AFTER_HTTP_DATE_RE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/
-
-export class TerminalUpstreamRecoveryError extends HTTPError {
-  readonly recovery: UpstreamRecoveryRecord
-  private fallbackClaimed = false
-
-  constructor(source: HTTPError, recovery: UpstreamRecoveryRecord) {
-    super(source.status, source.body, { headers: source.headers })
-    this.name = 'TerminalUpstreamRecoveryError'
-    this.recovery = recovery
-  }
-
-  claimFallback(): boolean {
-    if (this.fallbackClaimed)
-      return false
-    this.fallbackClaimed = true
-    return true
-  }
-}
-
-export class LocalModelCooldownError extends TerminalUpstreamRecoveryError {
-  constructor(
-    recovery: UpstreamRecoveryRecord,
-    retryAfter: string,
-  ) {
-    super(new HTTPError(529, {
-      error: {
-        message: 'The selected upstream model is temporarily overloaded.',
-        type: 'overloaded_error',
-      },
-    }, { headers: { 'retry-after': retryAfter } }), recovery)
-    this.name = 'LocalModelCooldownError'
-  }
-}
-
-export class FallbackCooldownError extends Error {
-  readonly scope: Exclude<CapacityCooldownScope, 'request'>
-  readonly effectiveModel?: string
-
-  constructor(cooldown: RecoveryCooldownState) {
-    super('Fallback target is locally cooled')
-    this.name = 'FallbackCooldownError'
-    this.scope = cooldown.scope as Exclude<CapacityCooldownScope, 'request'>
-    this.effectiveModel = cooldown.effectiveModel
-  }
-}
 
 export class UpstreamRequestQueue {
   private readonly sleep: ((ms: number) => Promise<void>) | undefined
@@ -211,7 +116,7 @@ export class UpstreamRequestQueue {
     options: Partial<UpstreamRequestQueueOptions> = {},
     deps: UpstreamRequestQueueDeps = {},
   ) {
-    this.options = normalizeOptions(options)
+    this.options = normalizeQueueOptions(options)
     this.sleep = deps.sleep
     this.now = deps.now ?? (() => performance.now())
     this.wallNow = deps.wallNow ?? Date.now
@@ -222,7 +127,7 @@ export class UpstreamRequestQueue {
   }
 
   updateOptions(options: Partial<UpstreamRequestQueueOptions>): void {
-    this.options = normalizeOptions(mergeDefinedOptions(this.options, options))
+    this.options = normalizeQueueOptions(mergeDefinedQueueOptions(this.options, options))
     this.drain()
   }
 
@@ -276,10 +181,7 @@ export class UpstreamRequestQueue {
         scope: 'model',
         decision: 'local-cooldown',
       })
-      throw new LocalModelCooldownError(
-        recovery,
-        retryAfter,
-      )
+      throw new LocalModelCooldownError(recovery, retryAfter)
     }
 
     try {
@@ -506,35 +408,45 @@ export class UpstreamRequestQueue {
       })
     }
 
-    return new Promise<QueueLease>((resolve, reject) => {
-      const waiter: QueueWaiter = {
-        context,
-        causalError,
-        enqueuedAt: this.now(),
-        resolve,
-        reject,
-        signal,
-      }
-      if (signal) {
-        waiter.onAbort = () => {
-          const index = this.waiters.indexOf(waiter)
-          if (index === -1)
-            return
-          this.waiters.splice(index, 1)
-          reject(signal.reason)
-          if (
-            waiter.wakeAt === this.drainTimerAt
-            && !this.waiters.some(candidate => candidate.wakeAt === waiter.wakeAt)
-          ) {
-            this.scheduleNextWake()
-          }
+    const { promise, resolve, reject } = Promise.withResolvers<QueueLease>()
+    const waiter: QueueWaiter = {
+      context,
+      causalError,
+      enqueuedAt: this.now(),
+      resolve,
+      reject,
+      signal,
+    }
+    if (signal) {
+      waiter.onAbort = () => {
+        const index = this.waiters.indexOf(waiter)
+        if (index === -1)
+          return
+        this.waiters.splice(index, 1)
+        reject(signal.reason)
+        if (
+          waiter.wakeAt === this.drainTimerAt
+          && !this.waiters.some(candidate => candidate.wakeAt === waiter.wakeAt)
+        ) {
+          this.scheduleNextWake()
         }
-        signal.addEventListener('abort', waiter.onAbort, { once: true })
       }
-      this.waiters.push(waiter)
+      signal.addEventListener('abort', waiter.onAbort, { once: true })
+    }
+    this.waiters.push(waiter)
+    try {
       this.emit('admission', context, { decision: 'queued' })
       this.scheduleNextWake(waiter)
-    })
+    }
+    catch (error) {
+      const index = this.waiters.indexOf(waiter)
+      if (index !== -1)
+        this.waiters.splice(index, 1)
+      this.cleanupWaiter(waiter)
+      reject(error)
+      return promise
+    }
+    return promise
   }
 
   private prepareCooldownWait(
@@ -634,20 +546,24 @@ export class UpstreamRequestQueue {
   private replaceDrainTimer(wakeAt: number | undefined, now: number): void {
     if (wakeAt === this.drainTimerAt)
       return
-    if (this.drainTimer) {
-      this.clearTimer(this.drainTimer)
+    const previousTimer = this.drainTimer
+    if (wakeAt === undefined) {
+      if (previousTimer)
+        this.clearTimer(previousTimer)
       this.drainTimer = undefined
       this.drainTimerAt = undefined
-    }
-    if (wakeAt === undefined)
       return
+    }
 
-    this.drainTimerAt = wakeAt
-    this.drainTimer = this.setTimer(() => {
+    const nextTimer = this.setTimer(() => {
       this.drainTimer = undefined
       this.drainTimerAt = undefined
       this.drain()
     }, Math.min(MAX_TIMER_DELAY_MS, Math.max(0, wakeAt - now)))
+    if (previousTimer)
+      this.clearTimer(previousTimer)
+    this.drainTimer = nextTimer
+    this.drainTimerAt = wakeAt
   }
 
   private grant(
@@ -963,30 +879,6 @@ export class UpstreamRequestQueue {
   }
 }
 
-function recordRecoveryEffect(event: RecoveryEvent): void {
-  if (event.event === 'grant' && (event.queueWaitMs ?? 0) > 0) {
-    runtimeStore.requests.recordEffect(event.requestId, 'recovery.queued')
-    return
-  }
-  if (event.event === 'retry' && event.decision === 'retry') {
-    runtimeStore.requests.recordEffect(event.requestId, 'recovery.retry')
-    return
-  }
-  if (event.event === 'cooldown') {
-    runtimeStore.requests.recordEffect(event.requestId, 'recovery.cooldown')
-    return
-  }
-  if (
-    event.event === 'budget'
-    && (
-      event.decision === 'deadline-exceeded'
-      || event.decision === 'server-delay-exceeds-budget'
-    )
-  ) {
-    runtimeStore.requests.recordEffect(event.requestId, 'recovery.budget_exhausted')
-  }
-}
-
 export function createDefaultUpstreamRequestQueue(
   options: Partial<UpstreamRequestQueueOptions> = {},
 ): UpstreamRequestQueue {
@@ -994,217 +886,4 @@ export function createDefaultUpstreamRequestQueue(
     ...DEFAULT_UPSTREAM_QUEUE_OPTIONS,
     ...options,
   })
-}
-
-export function parseRetryAfterMs(headers: Headers, now = Date.now()): number | undefined {
-  const value = headers.get('retry-after')
-  if (!value)
-    return undefined
-
-  if (RETRY_AFTER_SECONDS_RE.test(value)) {
-    const seconds = Number(value)
-    const milliseconds = seconds * 1_000
-    return Number.isFinite(milliseconds) ? Math.ceil(milliseconds) : undefined
-  }
-
-  if (!RETRY_AFTER_HTTP_DATE_RE.test(value))
-    return undefined
-  const retryAt = Date.parse(value)
-  if (Number.isNaN(retryAt))
-    return undefined
-  const serverDate = headers.get('date')
-  const parsedServerDate = serverDate ? Date.parse(serverDate) : Number.NaN
-  const reference = Number.isNaN(parsedServerDate) ? now : parsedServerDate
-  return Math.max(0, retryAt - reference)
-}
-
-function finiteOr(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isFinite(value) ? value : fallback
-}
-
-function normalizeOptions(
-  options: Partial<UpstreamRequestQueueOptions>,
-): UpstreamRequestQueueOptions {
-  return {
-    concurrency: Math.max(1, Math.floor(finiteOr(options.concurrency, DEFAULT_UPSTREAM_QUEUE_OPTIONS.concurrency))),
-    maxRetries: Math.min(MAX_UPSTREAM_QUEUE_RETRIES, Math.max(0, Math.floor(finiteOr(options.maxRetries, DEFAULT_UPSTREAM_QUEUE_OPTIONS.maxRetries)))),
-    baseDelayMs: Math.max(0, Math.floor(finiteOr(options.baseDelayMs, DEFAULT_UPSTREAM_QUEUE_OPTIONS.baseDelayMs))),
-    maxDelayMs: Math.max(1, Math.floor(finiteOr(options.maxDelayMs, DEFAULT_UPSTREAM_QUEUE_OPTIONS.maxDelayMs))),
-    maxQueueDepth: Math.max(1, Math.floor(finiteOr(options.maxQueueDepth, DEFAULT_UPSTREAM_QUEUE_OPTIONS.maxQueueDepth))),
-    recoveryBudgetMs: Math.min(
-      MAX_UPSTREAM_RECOVERY_BUDGET_SECONDS * 1_000,
-      Math.max(
-        MIN_UPSTREAM_RECOVERY_BUDGET_SECONDS * 1_000,
-        Math.floor(finiteOr(options.recoveryBudgetMs, DEFAULT_UPSTREAM_QUEUE_OPTIONS.recoveryBudgetMs)),
-      ),
-    ),
-  }
-}
-
-function mergeDefinedOptions(
-  current: UpstreamRequestQueueOptions,
-  next: Partial<UpstreamRequestQueueOptions>,
-): UpstreamRequestQueueOptions {
-  return {
-    concurrency: next.concurrency ?? current.concurrency,
-    maxRetries: next.maxRetries ?? current.maxRetries,
-    baseDelayMs: next.baseDelayMs ?? current.baseDelayMs,
-    maxDelayMs: next.maxDelayMs ?? current.maxDelayMs,
-    maxQueueDepth: next.maxQueueDepth ?? current.maxQueueDepth,
-    recoveryBudgetMs: next.recoveryBudgetMs ?? current.recoveryBudgetMs,
-  }
-}
-
-function discardResponse(response: Response): void {
-  try {
-    void response.body?.cancel().catch(() => {})
-  }
-  catch {
-    // Cleanup is best effort; the causal upstream outcome remains authoritative.
-  }
-}
-
-function ensureRetryAfter(response: Response, retryAfter: string): Response {
-  if (response.headers.get('retry-after') === retryAfter)
-    return response
-  const headers = new Headers(response.headers)
-  headers.set('retry-after', retryAfter)
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  })
-}
-
-function formatRetryAfter(delayMs: number): string {
-  return String(Math.max(0, Math.ceil(delayMs / 1_000)))
-}
-
-function formatNextRetryAt(timestampMs: number): string | undefined {
-  const retryAt = new Date(timestampMs)
-  return Number.isNaN(retryAt.getTime()) ? undefined : retryAt.toISOString()
-}
-
-function formatRequestContext(context: UpstreamRequestContext): string {
-  try {
-    const url = new URL(context.url)
-    return `${context.method ?? 'GET'} ${url.pathname}`
-  }
-  catch {
-    return `${context.method ?? 'GET'} ${context.url}`
-  }
-}
-
-function abortableSleep(
-  sleep: ((ms: number) => Promise<void>) | undefined,
-  ms: number,
-  signal?: AbortSignal,
-  setTimer: typeof globalThis.setTimeout = globalThis.setTimeout,
-  clearTimer: typeof globalThis.clearTimeout = globalThis.clearTimeout,
-): Promise<void> {
-  if (sleep && !signal)
-    return sleep(ms)
-  signal?.throwIfAborted()
-
-  return new Promise<void>((resolve, reject) => {
-    let timer: ReturnType<typeof globalThis.setTimeout> | undefined
-    function cleanup() {
-      if (timer !== undefined)
-        clearTimer(timer)
-      signal?.removeEventListener('abort', onAbort)
-    }
-    function onAbort() {
-      cleanup()
-      reject(signal?.reason)
-    }
-    signal?.addEventListener('abort', onAbort, { once: true })
-
-    if (!sleep) {
-      timer = setTimer(() => {
-        cleanup()
-        resolve()
-      }, ms)
-      return
-    }
-
-    sleep(ms).then(
-      () => {
-        cleanup()
-        resolve()
-      },
-      (error) => {
-        cleanup()
-        reject(error)
-      },
-    )
-  })
-}
-
-function createDeadlineSignal(
-  parent: AbortSignal | undefined,
-  delayMs: number,
-  setTimer: typeof globalThis.setTimeout,
-  clearTimer: typeof globalThis.clearTimeout,
-): { signal: AbortSignal, cleanup: () => void, timedOut: () => boolean } {
-  const controller = new AbortController()
-  let didTimeOut = false
-  const timer = setTimer(() => {
-    didTimeOut = true
-    controller.abort(new DOMException('Recovery deadline exceeded', 'TimeoutError'))
-  }, Math.max(0, delayMs))
-  return {
-    signal: parent
-      ? AbortSignal.any([parent, controller.signal])
-      : controller.signal,
-    timedOut: () => didTimeOut,
-    cleanup: () => clearTimer(timer),
-  }
-}
-
-class RecoveryBudgetError extends Error {
-  override readonly cause: unknown
-
-  constructor(cause: unknown) {
-    super('Upstream recovery deadline exceeded')
-    this.name = 'RecoveryBudgetError'
-    this.cause = cause
-  }
-}
-
-function createRecoveryTimeoutError(): HTTPError {
-  return new HTTPError(504, {
-    error: {
-      message: localCapacityErrorMessage(504),
-      type: 'timeout_error',
-    },
-  })
-}
-
-function createLocalCapacityError(recovery: UpstreamRecoveryRecord): HTTPError {
-  const status = recovery.publicError?.status ?? 504
-  const retryAfter = recovery.publicError?.retryAfter
-    ?? (recovery.cooldown
-      ? formatRetryAfter(recovery.cooldown.notBeforeMonotonicMs - (recovery.deadlineMonotonicMs ?? 0))
-      : undefined)
-  const errorType = status === 504 ? 'timeout_error' : upstreamErrorType(status)
-  const error = new HTTPError(status, {
-    error: {
-      message: localCapacityErrorMessage(status),
-      type: errorType,
-    },
-  }, retryAfter ? { headers: { 'retry-after': retryAfter } } : undefined)
-  return status === 529 ? new TerminalUpstreamRecoveryError(error, recovery) : error
-}
-
-function localCapacityErrorMessage(status: number): string {
-  switch (status) {
-    case 429:
-      return 'The upstream account is temporarily rate limited.'
-    case 529:
-      return 'The selected upstream model is temporarily overloaded.'
-    case 504:
-      return 'The upstream recovery budget was exhausted.'
-    default:
-      return `The last upstream attempt failed with status ${status}.`
-  }
 }
