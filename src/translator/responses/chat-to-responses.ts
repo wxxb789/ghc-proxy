@@ -3,128 +3,48 @@ import type {
   ResponsesChatTool,
   ResponsesChatToolMap,
 } from './chat-bridge-types'
+import type {
+  MessagePartState,
+  MessageState,
+  OutputState,
+  RecordValue,
+  ToolCallState,
+  ToolValidation,
+} from './chat-to-responses-protocol'
 import type { SSEOutput } from '~/lib/execution-strategy'
 import type {
   ResponseCustomToolCallInputDoneEvent,
-  ResponseError,
   ResponseIncompleteDetails,
   ResponseMessagePhase,
-  ResponseOutputCustomToolCall,
-  ResponseOutputFunctionCall,
-  ResponseOutputItem,
-  ResponseOutputMessage,
-  ResponseOutputText,
   ResponsesPayload,
   ResponsesResult,
   ResponseUsage,
 } from '~/types'
 
-import { randomUUID } from 'node:crypto'
 import { TranslationFailure } from '~/translator/anthropic/translation-issue'
+import {
+  buildMessageItem,
+  buildOutputItems,
+  buildResponsesResult,
+  buildTextBlock,
+  buildToolItem,
+  invalidUpstream,
+  isRecord,
+  makeResponseId,
+  mapFinishStatus,
+  parseUpstreamUsage,
+  readFiniteNumber,
+  readOptionalString,
+  readUpstreamError,
+  safeErrorMessage,
+  validateToolCalls,
+} from './chat-to-responses-protocol'
 
 const MAX_OUTPUT_CHARS = 2_000_000
 const OUTPUT_CHARS_PER_TOKEN = 16
 const MIN_OUTPUT_CHARS = 16_384
 const MAX_TOOL_CALLS = 1024
 const REASONING_FIELDS = ['reasoning_text', 'reasoning_content', 'reasoning_opaque', 'encrypted_content']
-
-type RecordValue = Record<string, unknown>
-
-interface MessagePartState {
-  kind: 'text' | 'refusal'
-  contentIndex: number
-  text: string
-  added: boolean
-}
-
-interface MessageState {
-  kind: 'message'
-  id: string
-  outputIndex: number
-  parts: Array<MessagePartState>
-  phase?: ResponseMessagePhase
-}
-
-interface ToolCallState {
-  kind: 'tool'
-  upstreamIndex: number
-  upstreamId?: string
-  name?: string
-  arguments: string
-  metadata?: ResponsesChatTool
-  outputIndex?: number
-  itemId?: string
-  callId?: string
-  emittedArgumentLength: number
-}
-
-type OutputState = MessageState | ToolCallState
-
-interface ToolValidation {
-  valid: boolean
-  customInput?: string
-}
-
-function isRecord(value: unknown): value is RecordValue {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function readOptionalString(record: RecordValue, key: string): string | undefined {
-  if (!Object.hasOwn(record, key))
-    return undefined
-  const value = record[key]
-  if (value === null || value === undefined)
-    return undefined
-  if (typeof value !== 'string' || value.length === 0)
-    throw invalidUpstream(`Upstream Chat Completions field "${key}" is invalid.`, `invalid_${key}`)
-  return value
-}
-
-function readFiniteNumber(record: RecordValue, key: string): number | undefined {
-  if (!Object.hasOwn(record, key))
-    return undefined
-  const value = record[key]
-  if (typeof value !== 'number' || !Number.isFinite(value))
-    throw invalidUpstream(`Upstream Chat Completions field "${key}" is invalid.`, `invalid_${key}`)
-  return value
-}
-
-function readNullableFiniteNumber(record: RecordValue, key: string): number | undefined {
-  if (!Object.hasOwn(record, key))
-    return undefined
-  const value = record[key]
-  if (value === null || value === undefined)
-    return undefined
-  if (typeof value !== 'number' || !Number.isFinite(value))
-    throw invalidUpstream(`Upstream Chat Completions field "${key}" is invalid.`, `invalid_${key}`)
-  return value
-}
-
-function makeId(prefix: string): string {
-  return `${prefix}_${randomUUID().replaceAll('-', '').slice(0, 24)}`
-}
-
-function invalidUpstream(message: string, kind = 'invalid_upstream_response'): TranslationFailure {
-  return new TranslationFailure(message, {
-    status: 502,
-    kind,
-  })
-}
-
-function safeErrorMessage(error: unknown): string {
-  if (error instanceof TranslationFailure)
-    return error.message
-  return 'Upstream Chat Completions stream failed.'
-}
-
-function sanitizeUpstreamErrorMessage(value: string): string {
-  const message = value.trim()
-  if (!message || message.length > 240)
-    return 'Upstream Chat Completions returned an error frame.'
-  if (message.includes('{') || message.includes('}') || message.includes('[') || message.includes(']'))
-    return 'Upstream Chat Completions returned an error frame.'
-  return message
-}
 
 export function translateChatToResponses(
   result: unknown,
@@ -153,7 +73,7 @@ export class ChatToResponsesStreamTranslator {
   private readonly options: ResponsesChatOutputOptions
   private readonly maxOutputChars: number
   private outputChars = 0
-  private readonly responseId = makeId('resp')
+  private readonly responseId = makeResponseId('resp')
   private readonly outputStates: Array<OutputState> = []
   private readonly toolCalls = new Map<number, ToolCallState>()
   private readonly toolCallIds = new Map<string, number>()
@@ -230,7 +150,7 @@ export class ChatToResponsesStreamTranslator {
       ))
     }
 
-    const status = this.mapFinishStatus(this.finishReason)
+    const status = mapFinishStatus(this.finishReason)
     if (status.kind === 'failed') {
       return this.fail(invalidUpstream(
         status.message ?? 'Upstream Chat Completions response failed.',
@@ -249,7 +169,7 @@ export class ChatToResponsesStreamTranslator {
     if (!isRecord(chunk))
       throw invalidUpstream('Upstream Chat Completions chunk is not an object.')
 
-    const upstreamError = this.readUpstreamError(chunk)
+    const upstreamError = readUpstreamError(chunk)
     if (upstreamError)
       throw invalidUpstream(upstreamError, 'upstream_chat_error')
 
@@ -260,7 +180,9 @@ export class ChatToResponsesStreamTranslator {
       throw invalidUpstream('Upstream Chat Completions response contained multiple choices.', 'multiple_upstream_choices')
 
     this.updateEnvelope(chunk)
-    this.updateUsage(chunk.usage)
+    const parsedUsage = parseUpstreamUsage(chunk.usage)
+    if (parsedUsage)
+      this.usage = parsedUsage
 
     if (choices.length === 0)
       return
@@ -286,18 +208,14 @@ export class ChatToResponsesStreamTranslator {
     this.ensureResponseCreated(events)
 
     const finishReason = this.readFinishReason(choice, isNonStreaming)
-    if (isNonStreaming) {
-      const message = choice.message
-      if (!isRecord(message))
-        throw invalidUpstream('Upstream Chat Completions message is invalid.', 'invalid_upstream_message')
-      this.processMessage(message, events, false)
+    const payloadRecord = isNonStreaming ? choice.message : choice.delta
+    if (!isRecord(payloadRecord)) {
+      throw invalidUpstream(
+        isNonStreaming ? 'Upstream Chat Completions message is invalid.' : 'Upstream Chat Completions delta is invalid.',
+        isNonStreaming ? 'invalid_upstream_message' : 'invalid_upstream_delta',
+      )
     }
-    else {
-      const delta = choice.delta
-      if (!isRecord(delta))
-        throw invalidUpstream('Upstream Chat Completions delta is invalid.', 'invalid_upstream_delta')
-      this.processMessage(delta, events, true)
-    }
+    this.processMessage(payloadRecord, events, !isNonStreaming)
 
     if (finishReason)
       this.setFinishReason(finishReason)
@@ -379,7 +297,7 @@ export class ChatToResponsesStreamTranslator {
     if (content === null || content === undefined)
       return
     if (typeof content === 'string') {
-      this.appendText(content, events)
+      this.appendMessageDelta('text', content, events)
       return
     }
     if (!Array.isArray(content))
@@ -389,7 +307,7 @@ export class ChatToResponsesStreamTranslator {
       if (!isRecord(part))
         throw invalidUpstream('Upstream Chat Completions content part is invalid.', 'invalid_upstream_content')
       if (part.type === 'text' && typeof part.text === 'string') {
-        this.appendText(part.text, events)
+        this.appendMessageDelta('text', part.text, events)
         continue
       }
       if (part.type === 'refusal' && typeof part.refusal === 'string') {
@@ -405,15 +323,18 @@ export class ChatToResponsesStreamTranslator {
       return
     if (typeof value !== 'string')
       throw invalidUpstream('Upstream Chat Completions refusal is invalid.', 'invalid_upstream_refusal')
+    this.appendMessageDelta('refusal', value, events)
+  }
+
+  private appendMessageDelta(kind: 'text' | 'refusal', value: string, events: Array<SSEOutput>): void {
     if (!value)
       return
-
     this.reserveOutputChars(value)
     const message = this.ensureMessage(events)
-    let part = message.parts.find(candidate => candidate.kind === 'refusal')
+    let part = message.parts.find(candidate => candidate.kind === kind)
     if (!part) {
       part = {
-        kind: 'refusal',
+        kind,
         contentIndex: message.parts.length,
         text: '',
         added: false,
@@ -423,7 +344,7 @@ export class ChatToResponsesStreamTranslator {
     }
     part.text += value
     events.push(this.emit({
-      type: 'response.refusal.delta',
+      type: kind === 'text' ? 'response.output_text.delta' : 'response.refusal.delta',
       output_index: message.outputIndex,
       item_id: message.id,
       content_index: part.contentIndex,
@@ -501,7 +422,10 @@ export class ChatToResponsesStreamTranslator {
           const argumentsValue = functionValue.arguments
           if (typeof argumentsValue !== 'string')
             throw invalidUpstream('Upstream Chat Completions tool arguments are invalid.', 'invalid_upstream_tool_arguments')
-          this.appendToolArguments(state, argumentsValue)
+          if (argumentsValue) {
+            this.reserveOutputChars(argumentsValue)
+            state.arguments += argumentsValue
+          }
         }
       }
 
@@ -511,13 +435,6 @@ export class ChatToResponsesStreamTranslator {
     }
   }
 
-  private appendToolArguments(state: ToolCallState, fragment: string): void {
-    if (!fragment)
-      return
-    this.reserveOutputChars(fragment)
-    state.arguments += fragment
-  }
-
   private reserveOutputChars(fragment: string): void {
     if (this.outputChars + fragment.length > this.maxOutputChars)
       throw invalidUpstream('Upstream Chat Completions exceeded the buffered output limit.', 'upstream_output_too_large')
@@ -525,9 +442,7 @@ export class ChatToResponsesStreamTranslator {
   }
 
   private resolveToolMetadata(state: ToolCallState): void {
-    if (!state.name)
-      return
-    if (state.metadata)
+    if (!state.name || state.metadata)
       return
 
     const metadata = this.findToolMetadata(state.name)
@@ -541,9 +456,7 @@ export class ChatToResponsesStreamTranslator {
     if (direct)
       return direct
 
-    // A request-local map normally keys by the reserved alias. Accept a
-    // canonical name only when it is unambiguous; never derive a namespace or
-    // alias from a provider string and expose it to the caller.
+    // Accept a canonical name only when unambiguous; never derive a namespace or alias from provider output.
     let match: ResponsesChatTool | undefined
     for (const metadata of this.toolMap.values()) {
       if (metadata.name !== upstreamName)
@@ -560,14 +473,14 @@ export class ChatToResponsesStreamTranslator {
       return
     if (state.outputIndex === undefined) {
       const custom = state.metadata.type === 'custom'
-      state.outputIndex = this.allocateOutputIndex()
-      state.itemId = makeId(custom ? 'ctc' : 'fc')
+      state.outputIndex = this.nextOutputIndex++
+      state.itemId = makeResponseId(custom ? 'ctc' : 'fc')
       state.callId = state.upstreamId
       this.outputStates.push(state)
       events.push(this.emit({
         type: 'response.output_item.added',
         output_index: state.outputIndex,
-        item: this.buildToolItem(state, 'in_progress', { valid: false }),
+        item: buildToolItem(state, 'in_progress', { valid: false }),
       }))
     }
 
@@ -583,40 +496,14 @@ export class ChatToResponsesStreamTranslator {
     }
   }
 
-  private appendText(value: string, events: Array<SSEOutput>): void {
-    if (!value)
-      return
-    this.reserveOutputChars(value)
-    const message = this.ensureMessage(events)
-    let part = message.parts.find(candidate => candidate.kind === 'text')
-    if (!part) {
-      part = {
-        kind: 'text',
-        contentIndex: message.parts.length,
-        text: '',
-        added: false,
-      }
-      message.parts.push(part)
-      this.emitContentPartAdded(message, part, events)
-    }
-    part.text += value
-    events.push(this.emit({
-      type: 'response.output_text.delta',
-      output_index: message.outputIndex,
-      item_id: message.id,
-      content_index: part.contentIndex,
-      delta: value,
-    }))
-  }
-
   private ensureMessage(events: Array<SSEOutput>): MessageState {
     if (this.messageState)
       return this.messageState
 
     const state: MessageState = {
       kind: 'message',
-      id: makeId('msg'),
-      outputIndex: this.allocateOutputIndex(),
+      id: makeResponseId('msg'),
+      outputIndex: this.nextOutputIndex++,
       parts: [],
       ...(this.messagePhase ? { phase: this.messagePhase } : {}),
     }
@@ -625,7 +512,7 @@ export class ChatToResponsesStreamTranslator {
     events.push(this.emit({
       type: 'response.output_item.added',
       output_index: state.outputIndex,
-      item: this.buildMessageItem(state, 'in_progress'),
+      item: buildMessageItem(state, 'in_progress'),
     }))
     return state
   }
@@ -639,7 +526,7 @@ export class ChatToResponsesStreamTranslator {
       return
     part.added = true
     const content = part.kind === 'text'
-      ? this.buildTextBlock('')
+      ? buildTextBlock('')
       : { type: 'refusal', refusal: '' }
     events.push(this.emit({
       type: 'response.content_part.added',
@@ -650,51 +537,22 @@ export class ChatToResponsesStreamTranslator {
     }))
   }
 
-  private updateUsage(value: unknown): void {
-    if (value === undefined)
-      return
-    if (value === null)
-      return
-    if (!isRecord(value))
-      throw invalidUpstream('Upstream Chat Completions usage is invalid.', 'invalid_upstream_usage')
-
-    const promptTokens = readNullableFiniteNumber(value, 'prompt_tokens')
-    const completionTokens = readNullableFiniteNumber(value, 'completion_tokens')
-    const totalTokens = readNullableFiniteNumber(value, 'total_tokens')
-    const promptDetails = value.prompt_tokens_details
-    let cachedTokens: number | undefined
-    if (promptDetails !== undefined && promptDetails !== null) {
-      if (!isRecord(promptDetails))
-        throw invalidUpstream('Upstream Chat Completions prompt token details are invalid.', 'invalid_upstream_usage')
-      cachedTokens = readNullableFiniteNumber(promptDetails, 'cached_tokens')
-    }
-
-    const completionDetails = value.completion_tokens_details
-    let reasoningTokens: number | undefined
-    if (completionDetails !== undefined && completionDetails !== null) {
-      if (!isRecord(completionDetails))
-        throw invalidUpstream('Upstream Chat Completions completion token details are invalid.', 'invalid_upstream_usage')
-      reasoningTokens = readNullableFiniteNumber(completionDetails, 'reasoning_tokens')
-    }
-
-    if (promptTokens === undefined || totalTokens === undefined)
-      return
-
-    const result: ResponseUsage = {
-      input_tokens: promptTokens,
-      ...(completionTokens === undefined ? {} : { output_tokens: completionTokens }),
-      total_tokens: totalTokens,
-      ...(cachedTokens === undefined ? {} : { input_tokens_details: { cached_tokens: cachedTokens } }),
-      ...(reasoningTokens === undefined ? {} : { output_tokens_details: { reasoning_tokens: reasoningTokens } }),
-    }
-    this.usage = result
-  }
-
   private ensureResponseCreated(events: Array<SSEOutput>): void {
     if (this.responseCreated)
       return
     this.responseCreated = true
-    const response = this.buildResponse('in_progress', [], '', null, null, null)
+    const response = buildResponsesResult({
+      responseId: this.responseId,
+      createdAt: this.responseCreatedAt,
+      model: this.model,
+      payload: this.payload,
+      status: 'in_progress',
+      output: [],
+      outputText: '',
+      usage: null,
+      error: null,
+      incompleteDetails: null,
+    })
     events.push(this.emit({
       type: 'response.created',
       response: this.mapLifecycleResponse(response),
@@ -720,7 +578,7 @@ export class ChatToResponsesStreamTranslator {
     let validations = new Map<ToolCallState, ToolValidation>()
 
     try {
-      validations = this.validateToolCalls(status)
+      validations = validateToolCalls(this.payload, this.toolCalls, status)
     }
     catch (error) {
       const failure = error instanceof TranslationFailure
@@ -746,16 +604,24 @@ export class ChatToResponsesStreamTranslator {
       }))
     }
 
-    const response = this.buildResponse(
-      finalStatus,
-      this.buildOutputItems(finalStatus, validations),
-      this.buildOutputText(),
-      this.usage,
-      finalStatus === 'failed'
+    const outputText = this.messageState?.parts
+      .filter(part => part.kind === 'text')
+      .map(part => part.text)
+      .join('') ?? ''
+    const response = buildResponsesResult({
+      responseId: this.responseId,
+      createdAt: this.responseCreatedAt,
+      model: this.model,
+      payload: this.payload,
+      status: finalStatus,
+      output: buildOutputItems(this.outputStates, finalStatus, validations),
+      outputText,
+      usage: this.usage,
+      error: finalStatus === 'failed'
         ? { message: finalErrorMessage ?? 'Upstream Chat Completions response failed.', type: 'server_error' }
         : null,
-      finalIncompleteDetails,
-    )
+      incompleteDetails: finalIncompleteDetails,
+    })
     const mapped = this.mapLifecycleResponse(response)
     this.terminalResponseValue = mapped
     if (!this.terminalCallbackCalled) {
@@ -763,112 +629,13 @@ export class ChatToResponsesStreamTranslator {
       this.options.onTerminalResponse?.(mapped)
     }
 
-    if (finalStatus === 'completed') {
-      events.push(this.emit({ type: 'response.completed', response: mapped }))
-    }
-    else if (finalStatus === 'incomplete') {
-      events.push(this.emit({ type: 'response.incomplete', response: mapped }))
-    }
-    else {
-      events.push(this.emit({ type: 'response.failed', response: mapped }))
-    }
+    const terminalEventType = finalStatus === 'completed'
+      ? 'response.completed'
+      : finalStatus === 'incomplete'
+        ? 'response.incomplete'
+        : 'response.failed'
+    events.push(this.emit({ type: terminalEventType, response: mapped }))
     return events
-  }
-
-  private validateToolCalls(status: 'completed' | 'incomplete' | 'failed'): Map<ToolCallState, ToolValidation> {
-    if (status === 'completed')
-      this.validateToolChoice()
-    if (this.payload.parallel_tool_calls === false && this.toolCalls.size > 1) {
-      throw invalidUpstream(
-        'Upstream Chat Completions returned multiple tool calls while parallel_tool_calls was disabled.',
-        'parallel_tool_calls_violation',
-      )
-    }
-    if (this.payload.tool_choice === 'none' && this.toolCalls.size > 0) {
-      throw invalidUpstream(
-        'Upstream Chat Completions returned a tool call while tool_choice was none.',
-        'tool_choice_violation',
-      )
-    }
-
-    const validations = new Map<ToolCallState, ToolValidation>()
-    for (const state of this.toolCalls.values()) {
-      if (!state.name || !state.upstreamId || !state.metadata || state.outputIndex === undefined) {
-        if (status === 'completed')
-          throw invalidUpstream('Upstream Chat Completions returned an incomplete tool call identity.', 'missing_upstream_tool_identity')
-        continue
-      }
-
-      if (status === 'failed') {
-        validations.set(state, { valid: false })
-        continue
-      }
-
-      if (state.metadata.type === 'custom') {
-        try {
-          const customInput = parseCustomInput(state.arguments)
-          validations.set(state, { valid: true, customInput })
-        }
-        catch (error) {
-          if (status === 'completed')
-            throw error
-          validations.set(state, { valid: false })
-        }
-        continue
-      }
-
-      try {
-        parseFunctionArguments(state.arguments)
-        validations.set(state, { valid: true })
-      }
-      catch (error) {
-        if (status === 'completed')
-          throw error
-        validations.set(state, { valid: false })
-      }
-    }
-    return validations
-  }
-
-  private validateToolChoice(): void {
-    const choice = this.payload.tool_choice
-    let required = choice === 'required'
-    let allowed: Array<RecordValue> | undefined
-    if (isRecord(choice)) {
-      if (choice.type === 'function' || choice.type === 'custom') {
-        required = true
-        allowed = [choice]
-      }
-      else if (choice.type === 'apply_patch') {
-        required = true
-        allowed = [{ type: 'custom', name: 'apply_patch' }]
-      }
-      else if (choice.type === 'allowed_tools') {
-        required = choice.mode === 'required'
-        if (!Array.isArray(choice.tools) || !choice.tools.every(isRecord))
-          throw invalidUpstream('The translated allowed tool choice is invalid.', 'tool_choice_violation')
-        allowed = choice.tools
-      }
-    }
-    if (required && this.toolCalls.size === 0)
-      throw invalidUpstream('Upstream Chat Completions omitted a required tool call.', 'tool_choice_violation')
-    if (!allowed)
-      return
-    for (const state of this.toolCalls.values()) {
-      const tool = state.metadata
-      if (!tool || !allowed.some(reference => this.matchesToolChoice(reference, tool))) {
-        throw invalidUpstream('Upstream Chat Completions returned a tool outside tool_choice.', 'tool_choice_violation')
-      }
-    }
-  }
-
-  private matchesToolChoice(reference: RecordValue, tool: ResponsesChatTool): boolean {
-    const sameNameAndNamespace = reference.name === tool.name
-      && (reference.namespace == null || reference.namespace === tool.namespace)
-    if (!sameNameAndNamespace)
-      return false
-    return reference.type === tool.type
-      || (reference.type === 'function' && tool.type === 'custom' && tool.name === 'apply_patch')
   }
 
   private closeOutputStates(
@@ -894,7 +661,7 @@ export class ChatToResponsesStreamTranslator {
               output_index: state.outputIndex,
               item_id: state.id,
               content_index: part.contentIndex,
-              part: this.buildTextBlock(part.text),
+              part: buildTextBlock(part.text),
             }))
           }
           else {
@@ -917,7 +684,7 @@ export class ChatToResponsesStreamTranslator {
         events.push(this.emit({
           type: 'response.output_item.done',
           output_index: state.outputIndex,
-          item: this.buildMessageItem(state, itemStatus),
+          item: buildMessageItem(state, itemStatus),
         }))
         continue
       }
@@ -954,132 +721,10 @@ export class ChatToResponsesStreamTranslator {
       events.push(this.emit({
         type: 'response.output_item.done',
         output_index: state.outputIndex,
-        item: this.buildToolItem(state, itemStatus, validation),
+        item: buildToolItem(state, itemStatus, validation),
       }))
     }
     return events
-  }
-
-  private buildResponse(
-    status: 'in_progress' | 'completed' | 'incomplete' | 'failed',
-    output: Array<ResponseOutputItem>,
-    outputText: string,
-    usage: ResponseUsage | null,
-    error: ResponseError | null,
-    incompleteDetails: ResponseIncompleteDetails | null,
-  ): ResponsesResult {
-    return {
-      id: this.responseId,
-      object: 'response',
-      created_at: this.responseCreatedAt,
-      model: this.model,
-      previous_response_id: this.payload.previous_response_id ?? null,
-      conversation: this.payload.conversation ?? null,
-      output,
-      output_text: outputText,
-      status,
-      usage,
-      error,
-      incomplete_details: incompleteDetails,
-      instructions: this.payload.instructions ?? null,
-      metadata: this.payload.metadata ?? null,
-      parallel_tool_calls: this.payload.parallel_tool_calls ?? true,
-      temperature: this.payload.temperature ?? null,
-      tool_choice: this.payload.tool_choice ?? 'auto',
-      tools: this.payload.tools ?? [],
-      top_p: this.payload.top_p ?? null,
-      truncation: this.payload.truncation ?? null,
-      store: this.payload.store ?? null,
-      user: this.payload.user ?? null,
-      service_tier: this.payload.service_tier ?? null,
-    }
-  }
-
-  private buildOutputItems(
-    status: 'completed' | 'incomplete' | 'failed',
-    validations: Map<ToolCallState, ToolValidation>,
-  ): Array<ResponseOutputItem> {
-    const itemStatus = status === 'completed' ? 'completed' : 'incomplete'
-    const output: Array<ResponseOutputItem> = []
-    for (const state of this.outputStates) {
-      if (state.kind === 'message') {
-        output.push(this.buildMessageItem(state, itemStatus))
-      }
-      else {
-        const validation = validations.get(state) ?? { valid: false }
-        if (state.outputIndex !== undefined && state.itemId && state.metadata && state.name && state.upstreamId) {
-          output.push(this.buildToolItem(state, itemStatus, validation))
-        }
-      }
-    }
-    return output
-  }
-
-  private buildOutputText(): string {
-    const text = this.messageState?.parts
-      .filter(part => part.kind === 'text')
-      .map(part => part.text)
-      .join('')
-    return text ?? ''
-  }
-
-  private buildMessageItem(state: MessageState, status: 'in_progress' | 'completed' | 'incomplete'): ResponseOutputMessage {
-    return {
-      id: state.id,
-      type: 'message',
-      role: 'assistant',
-      status,
-      content: state.parts.map((part) => {
-        if (part.kind === 'text')
-          return this.buildTextBlock(part.text)
-        return { type: 'refusal', refusal: part.text }
-      }),
-      ...(state.phase ? { phase: state.phase } : {}),
-    }
-  }
-
-  private buildToolItem(
-    state: ToolCallState,
-    status: 'in_progress' | 'completed' | 'incomplete',
-    validation: ToolValidation,
-  ): ResponseOutputFunctionCall | ResponseOutputCustomToolCall {
-    const metadata = state.metadata
-    const name = metadata?.name ?? state.name ?? ''
-    const namespace = metadata?.namespace
-    if (metadata?.type === 'custom') {
-      return {
-        id: state.itemId,
-        type: 'custom_tool_call',
-        call_id: state.callId ?? state.itemId ?? '',
-        name,
-        input: validation.valid
-          ? (validation.customInput ?? state.arguments)
-          : (status === 'in_progress' ? '' : state.arguments),
-        ...(namespace ? { namespace } : {}),
-        status,
-      }
-    }
-    return {
-      id: state.itemId,
-      type: 'function_call',
-      call_id: state.callId ?? state.itemId ?? '',
-      name,
-      arguments: validation.valid || status !== 'in_progress' ? state.arguments : '',
-      ...(namespace ? { namespace } : {}),
-      status,
-    }
-  }
-
-  private buildTextBlock(text: string): ResponseOutputText {
-    return {
-      type: 'output_text',
-      text,
-      annotations: [],
-    }
-  }
-
-  private allocateOutputIndex(): number {
-    return this.nextOutputIndex++
   }
 
   private mapLifecycleResponse(response: ResponsesResult): ResponsesResult {
@@ -1089,13 +734,12 @@ export class ChatToResponsesStreamTranslator {
   }
 
   private emit(event: RecordValue & { type: string }): SSEOutput {
-    const data = {
-      ...event,
-      sequence_number: this.nextSequenceNumber++,
-    }
     return {
       event: event.type,
-      data: JSON.stringify(data),
+      data: JSON.stringify({
+        ...event,
+        sequence_number: this.nextSequenceNumber++,
+      }),
     }
   }
 
@@ -1119,87 +763,4 @@ export class ChatToResponsesStreamTranslator {
     events.push(...this.finish('failed', null, message, false))
     return events
   }
-
-  private readUpstreamError(chunk: RecordValue): string | undefined {
-    if (chunk.type === 'error') {
-      const error = chunk.error
-      if (isRecord(error) && typeof error.message === 'string')
-        return sanitizeUpstreamErrorMessage(error.message)
-      if (typeof chunk.message === 'string')
-        return sanitizeUpstreamErrorMessage(chunk.message)
-      return 'Upstream Chat Completions returned an error frame.'
-    }
-    if (!Object.hasOwn(chunk, 'error'))
-      return undefined
-    const error = chunk.error
-    if (isRecord(error) && typeof error.message === 'string')
-      return sanitizeUpstreamErrorMessage(error.message)
-    return 'Upstream Chat Completions returned an error frame.'
-  }
-
-  private mapFinishStatus(reason: string): {
-    kind: 'completed' | 'incomplete' | 'failed'
-    incompleteDetails: ResponseIncompleteDetails | null
-    message?: string
-    errorKind?: string
-  } {
-    switch (reason) {
-      case 'stop':
-      case 'tool_calls':
-        return { kind: 'completed', incompleteDetails: null }
-      case 'length':
-        return { kind: 'incomplete', incompleteDetails: { reason: 'max_output_tokens' } }
-      case 'content_filter':
-        return { kind: 'incomplete', incompleteDetails: { reason: 'content_filter' } }
-      case 'error':
-        return {
-          kind: 'failed',
-          incompleteDetails: null,
-          message: 'Upstream Chat Completions returned an error finish reason.',
-          errorKind: 'upstream_chat_error',
-        }
-      default:
-        return {
-          kind: 'failed',
-          incompleteDetails: null,
-          message: 'Upstream Chat Completions returned an unsupported finish reason.',
-          errorKind: 'unknown_finish_reason',
-        }
-    }
-  }
-}
-
-function parseFunctionArguments(raw: string): void {
-  if (!raw.trim())
-    throw invalidUpstream('Upstream function call arguments are empty.', 'invalid_upstream_tool_arguments')
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw) as unknown
-  }
-  catch {
-    throw invalidUpstream('Upstream function call arguments are not complete JSON.', 'invalid_upstream_tool_arguments')
-  }
-  if (!isRecord(parsed))
-    throw invalidUpstream('Upstream function call arguments must be a JSON object.', 'invalid_upstream_tool_arguments')
-}
-
-function parseCustomInput(raw: string): string {
-  if (!raw.trim())
-    throw invalidUpstream('Upstream custom tool arguments are empty.', 'invalid_custom_tool_call')
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw) as unknown
-  }
-  catch {
-    throw invalidUpstream('Upstream custom tool arguments are not complete JSON.', 'invalid_custom_tool_call')
-  }
-  if (
-    !isRecord(parsed)
-    || Object.keys(parsed).length !== 1
-    || !Object.hasOwn(parsed, 'input')
-    || typeof parsed.input !== 'string'
-  ) {
-    throw invalidUpstream('Upstream custom tool arguments must contain a string input.', 'invalid_custom_tool_call')
-  }
-  return parsed.input
 }

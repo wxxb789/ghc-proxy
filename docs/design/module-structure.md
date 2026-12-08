@@ -135,8 +135,15 @@ ui/
 its size budgets, and writes `embedded-ui.generated.ts`. `ui/dist/` is
 intermediate build output.
 
+`src/selfcheck.ts` orchestrates packaged-bundle tokenizer and runtime probes,
+with focused probe suites in `src/selfcheck/` (`http-probes.ts`,
+`queue-probes.ts`, `account-dashboard-probes.ts`, `responses-bridge-probe.ts`,
+and shared loopback helpers in `probe-utils.ts`).
+
 `src/accounts/manager.ts` owns serialized legacy bootstrap, account addition,
-default selection, persistence rollback, and authentication-session lifecycle.
+default selection, M365 target orchestration, and authentication-session
+lifecycle, delegating journaled credential/config persistence and input
+validation to `src/accounts/persistence.ts`.
 `src/accounts/device-auth.ts` builds and validates a new isolated account runtime
 before the manager makes it routable.
 
@@ -168,6 +175,12 @@ it runs Anthropic -> normalized IR -> Conversation -> CAPI through
 | `responses-stream-translator.ts`  | Stateful streaming event translation             |
 | `signature-codec.ts`              | Pack/unpack opaque reasoning and compaction carriers |
 | `function-schema.ts`              | Normalize function tool parameter schemas for Copilot compatibility |
+| `responses-to-chat.ts`            | Responses → Chat Completions request translation orchestration |
+| `responses-to-chat-tools.ts`      | Tool declaration parsing, alias registry, and `tool_choice` resolution |
+| `responses-to-chat-input.ts`      | Input item parsing and turn/tool-call history construction |
+| `responses-to-chat-validation.ts` | Shared bridge validation helpers and `ToolDescriptor` contract |
+| `chat-to-responses.ts`            | Stateful Chat Completions → Responses stream and JSON translator |
+| `chat-to-responses-protocol.ts`   | Upstream frame/usage parsing, tool-call validation, and Responses result builders |
 
 ### `src/adapters/` -- Protocol Adapters
 
@@ -187,7 +200,9 @@ CAPI plan builder, then sanitize/map CAPI responses back to the public protocol:
 
 `clients/factory.ts` owns configured client/queue creation.
 `clients/upstream-queue.ts` owns global concurrency, bounded pending depth,
-transient retries, cooldowns, recovery deadlines, and recovery records.
+transient retries, cooldowns, and queue drain scheduling, while
+`clients/upstream-queue-recovery.ts` owns recovery error classes, option
+normalization, `Retry-After` parsing, deadline signals, and effect recording.
 
 ### `src/core/capi/` -- Copilot API Abstraction
 
