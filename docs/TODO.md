@@ -62,7 +62,7 @@ Tracked items for future work. Items are roughly ordered by priority.
   - Done 2026-12-09: `useSharedApiRoutes` holds the single registration chain for the seven aliased API route groups; the root app and the `/v1` group both mount it. `/v1/messages`, `/token`, `/usage`, `/health`, and `/` keep their existing placement.
 
 - [x] **Refine `lint-staged` rules**
-  - Done 2026-12-09: the pre-commit hook lints `*.{js,mjs,cjs,ts,svelte}` instead of `*`, so docs, JSON, and assets no longer start ESLint.
+  - Done 2026-12-09: the pre-commit hook lints `*.{js,mjs,cjs,ts,svelte,json,jsonc,md,yml,yaml,toml}` instead of `*`, so assets and other unstyled file types no longer start ESLint.
 
 ### Low Priority
 
