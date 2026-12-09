@@ -636,6 +636,9 @@ describe('Anthropic payload validation', () => {
         role: 'user',
         content: [
           { type: 'document', source: { type: 'file', file_id: 'file_123' } },
+          // Document sources stay a loose object at ingest: a variant newer than
+          // the typed union degrades downstream instead of returning 400.
+          { type: 'document', source: { type: 'video', url: 'https://example.com/a.mp4' } },
           { type: 'server_tool_result', tool_use_id: 'srvtu_1', content: 'result' },
           { type: 'mcp_tool_result', tool_use_id: 'mcptoolu_1', content: 'mcp result', is_error: false },
         ],

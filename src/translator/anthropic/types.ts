@@ -60,11 +60,16 @@ export interface AnthropicImageBlock {
   }
 }
 
+export type AnthropicDocumentSource
+  = | { type: 'base64', media_type: 'application/pdf', data: string }
+    | { type: 'text', media_type: 'text/plain', data: string }
+    | { type: 'content', content: string | Array<AnthropicTextBlock | AnthropicImageBlock> }
+    | { type: 'url', url: string }
+    | { type: 'file', file_id: string }
+
 export interface AnthropicDocumentBlock {
   type: 'document'
-  // Kept loose deliberately for now. A discriminated `AnthropicDocumentSource`
-  // union is a candidate but UNVERIFIED — verify/design first (see docs/TODO.md, Research).
-  source: Record<string, unknown>
+  source: AnthropicDocumentSource
 }
 
 export interface AnthropicToolReferenceBlock {

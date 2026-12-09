@@ -2,21 +2,21 @@ import type { AnthropicDocumentBlock } from './types'
 
 /** Trimmed text of a `content`-source document part, or undefined when it carries none. */
 function documentPartText(part: unknown): string | undefined {
-  if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
-    return (part as { text: string }).text.trim() || undefined
+  if (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string') {
+    return part.text.trim() || undefined
   }
   return undefined
 }
 
 /** A short reference identifying a non-text document source, or '' when none is available. */
-function documentSourceRef(source: Record<string, unknown>): string {
-  if (typeof source.url === 'string') {
+function documentSourceRef(source: AnthropicDocumentBlock['source']): string {
+  if ('url' in source && typeof source.url === 'string') {
     return `: ${source.url}`
   }
-  if (typeof source.file_id === 'string') {
+  if ('file_id' in source && typeof source.file_id === 'string') {
     return `: ${source.file_id}`
   }
-  if (typeof source.media_type === 'string') {
+  if ('media_type' in source && typeof source.media_type === 'string') {
     return `: ${source.media_type}`
   }
   return ''
@@ -39,15 +39,22 @@ export function formatDocumentBlock(block: AnthropicDocumentBlock): string {
     return text ? `[document]\n${text}` : '[document]'
   }
 
-  if (source.type === 'content' && Array.isArray(source.content)) {
-    const parts: Array<string> = []
-    for (const part of source.content) {
-      const text = documentPartText(part)
-      if (text) {
-        parts.push(text)
-      }
+  if (source.type === 'content') {
+    if (typeof source.content === 'string') {
+      const text = source.content.trim()
+      return text ? `[document]\n${text}` : '[document]'
     }
-    return parts.length ? `[document]\n${parts.join('\n')}` : '[document]'
+
+    if (Array.isArray(source.content)) {
+      const parts: Array<string> = []
+      for (const part of source.content) {
+        const text = documentPartText(part)
+        if (text) {
+          parts.push(text)
+        }
+      }
+      return parts.length ? `[document]\n${parts.join('\n')}` : '[document]'
+    }
   }
 
   return `[document${documentSourceRef(source)}]`
