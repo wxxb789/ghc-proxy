@@ -32,10 +32,12 @@ adding routes, CI job topology, and release automation.
 compatibility, and a Docker image smoke as independent jobs with no cross-job
 execution order:
 
-- `test` runs `bun test` (with `tests/token-file-removal.test.ts` and
-  `tests/token-refresh-retry.test.ts` isolated in a separate Bun process) and
-  then `bun run test:ui`. All three release workflows run `test:ui` in their
-  gates too.
+- `test` runs `bun run test:coverage` (the main suite, then
+  `tests/token-file-removal.test.ts` and `tests/token-refresh-retry.test.ts`
+  in a separate Bun process because their `mock.module()` stubs leak, then
+  `scripts/check-coverage.ts`) and `bun run test:ui`. The job uploads
+  `coverage/lcov.info` and enforces 85% lines / 90% functions across `src/`.
+  All three release workflows run `test:ui` in their gates too.
 - The runtime jobs (`build`, `node-current`, `windows-bun-floor`) build and run
   `bun run smoke:packaged`.
 - The `docker` job builds the image and exercises its non-root CLI entrypoint.

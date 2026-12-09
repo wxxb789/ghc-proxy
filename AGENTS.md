@@ -57,8 +57,7 @@ bun run smoke:packaged                 # Packaged CLI selfcheck under both bun a
 
 ```bash
 bun run lint:all && bun run typecheck \
-  && bun test --path-ignore-patterns='**/token-file-removal.test.ts' --path-ignore-patterns='**/token-refresh-retry.test.ts' \
-  && bun test tests/token-file-removal.test.ts tests/token-refresh-retry.test.ts \
+  && bun run test:coverage \
   && bun run test:ui && bun run build && bun run smoke:packaged
 ```
 

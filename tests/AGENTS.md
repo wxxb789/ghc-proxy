@@ -13,6 +13,7 @@ UI tests are the exception; see [Dashboard UI tests](#dashboard-ui-tests-ui).
 bun test                          # All tests
 bun test tests/validation.test.ts # Single file
 bun test tests/contract-smoke.test.ts # Publish gate for public schema compatibility
+bun run test:coverage             # Split suite + coverage; enforces the src/ lcov gate
 ```
 
 `tests/contract-smoke.test.ts` is the **publish gate** for public schema

@@ -1,3 +1,11 @@
 [test]
 root = "tests"
 preload = [ "./tests/setup.ts" ]
+coveragePathIgnorePatterns = [
+  "tests/**",
+  "scripts/**",
+]
+coverageReporter = [
+  "text",
+  "lcov",
+]

@@ -46,32 +46,29 @@ Tracked items for future work. Items are roughly ordered by priority.
 
 ### High Priority
 
-- [ ] **Add test coverage reporting**
-  - Configure `--coverage` in test script and CI pipeline
-  - Set coverage thresholds (e.g., 80%) as CI gate
-  - Gives visibility into which modules lack tests
+- [x] **Add test coverage reporting**
+  - Done 2026-12-09: `bun run test:coverage` runs the split suite with `--coverage`; `bunfig.toml` emits text plus `coverage/lcov.info` and excludes `tests/` and `scripts/`. `scripts/check-coverage.ts` gates the CI `test` job, which uploads `coverage/lcov.info` as the `coverage` artifact.
+  - The gate reads lcov totals for `src/` and requires 85% lines and 90% functions. Bun's own `coverageThreshold` fails the run when any file is below the threshold (including 0% modules), so it cannot express this aggregate gate.
+  - Baseline on `HEAD`: 86.88% lines / 92.45% functions across `src/`; after this change: 87.17% / 92.49%.
 
 ### Medium Priority
 
-- [ ] **Expand test coverage for under-tested modules**
-  - VS Code version discovery (`src/clients/vscode-client.ts`) — local command and package-file fallbacks are only mocked by consumers
-  - Rate limiting (`src/state/rate-limiter.ts`) — no dedicated tests
-  - Request guard middleware (`src/routes/middleware/request-guard.ts`) — tested indirectly through routes only
-  - Concurrent request / race condition scenarios
+- [x] **Expand test coverage for under-tested modules**
+  - Done 2026-12-09: dedicated suites cover `RateLimiter` (reject, reset, wait-mode slot claiming, concurrent waiters), the request-guard macro (`guarded` on/off and the wait path), VS Code version discovery through `createVSCodeVersionResolver` (remote precedence, command and package fallbacks, Windows install roots, bundled fallback), and `throwUpstreamError` body parsing.
+  - `RateLimiter` takes its wait function as an injectable constructor argument (defaulting to `sleep`), so the concurrency test is timer-free.
+  - Line coverage: `src/state/rate-limiter.ts` 78.12% → 100%, `src/routes/middleware/request-guard.ts` 90.91% → 100%, `src/clients/vscode-client.ts` 54.81% → 99.12%.
 
-- [ ] **Reduce route registration duplication in `src/server.ts`**
-  - Root-level and `/v1`-prefixed routes registered separately with identical call lists
-  - Could extract shared route array to avoid drift
+- [x] **Reduce route registration duplication in `src/server.ts`**
+  - Done 2026-12-09: `useSharedApiRoutes` holds the single registration chain for the seven aliased API route groups; the root app and the `/v1` group both mount it. `/v1/messages`, `/token`, `/usage`, `/health`, and `/` keep their existing placement.
 
-- [ ] **Refine `lint-staged` rules**
-  - Current config: `"*": "bun run lint --fix"` runs linter on all file types
-  - Could scope to `"*.ts"` for faster staged-file processing
+- [x] **Refine `lint-staged` rules**
+  - Done 2026-12-09: the pre-commit hook lints `*.{js,mjs,cjs,ts,svelte,json,jsonc,md,yml,yaml,toml}` instead of `*`, so assets and other unstyled file types no longer start ESLint.
 
 ### Low Priority
 
-- [ ] **Handle bare `catch` blocks in error parsing**
-  - `src/lib/error.ts` `throwUpstreamError()` silently swallows JSON parse failures
-  - Consider logging parse failures at debug level
+- [x] **Handle bare `catch` blocks in error parsing**
+  - Done 2026-12-09: `throwUpstreamError` separates body reading from JSON parsing; a read failure and a parse failure each log at debug with the upstream status, URL, failure reason, and a bounded body preview. The fallback message and `Retry-After` behavior are unchanged.
+  - `tests/upstream-error-parsing.test.ts` pins the structured, unparseable, and unreadable body paths.
 
 ## Research
 

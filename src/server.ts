@@ -1,4 +1,4 @@
-import type { Elysia } from 'elysia'
+import type { AnyElysia, Elysia } from 'elysia'
 import type { DashboardAccountManagement } from './routes/dashboard/route'
 import { cors } from '@elysiajs/cors'
 import { enforceTargetGates } from '~/lib/target-gates'
@@ -45,6 +45,21 @@ export interface ServerOptions {
   logRequests?: boolean
   /** Port the dashboard should advertise for a target's base URL. */
   serverPort?: number
+}
+
+/**
+ * Routes exposed both at the root (clients that omit `/v1`) and under `/v1`.
+ * Both mounts go through this one list so the two aliases cannot drift.
+ */
+function useSharedApiRoutes(app: AnyElysia): AnyElysia {
+  return app
+    .use(createCompletionRoutes())
+    .use(createDecisionRoutes())
+    .use(createSystemOneRoutes())
+    .use(createModelRoutes())
+    .use(createEmbeddingRoutes())
+    .use(createImageRoutes())
+    .use(createResponsesRoutes())
 }
 
 /**
@@ -201,113 +216,98 @@ export function createServer(options?: ServerOptions) {
     )
   }
 
-  const app = createRuntimeApp({ idleTimeout: options?.idleTimeout })
-    .wrap(accountRoutingWrapper)
-    // Names the class for `code`-based observability classification only
-    // (`sanitizeObservedError`). The client response is built by
-    // `toErrorResponse`; nothing relies on Elysia serializing the error.
-    .error({ HTTP: HTTPError })
-    // Observation runs before the target gates so a refused request is still
-    // recorded: the gates answer 400/403/503 without reaching a route, and a
-    // request that was never started cannot be completed into the history.
-    // Block body, not a concise arrow: Elysia turns any non-undefined
-    // `onRequest` return into the response, and a WeakMap setter returns the
-    // WeakMap. `markRequestStart` is typed `: void` for the same reason.
-    .onRequest(({ request }) => {
-      const endpoint = classifyObservedEndpoint(request.url)
-      if (endpoint === undefined)
-        return
+  const app = useSharedApiRoutes(
+    createRuntimeApp({ idleTimeout: options?.idleTimeout })
+      .wrap(accountRoutingWrapper)
+      // Names the class for `code`-based observability classification only
+      // (`sanitizeObservedError`). The client response is built by
+      // `toErrorResponse`; nothing relies on Elysia serializing the error.
+      .error({ HTTP: HTTPError })
+      // Observation runs before the target gates so a refused request is still
+      // recorded: the gates answer 400/403/503 without reaching a route, and a
+      // request that was never started cannot be completed into the history.
+      // Block body, not a concise arrow: Elysia turns any non-undefined
+      // `onRequest` return into the response, and a WeakMap setter returns the
+      // WeakMap. `markRequestStart` is typed `: void` for the same reason.
+      .onRequest(({ request }) => {
+        const endpoint = classifyObservedEndpoint(request.url)
+        if (endpoint === undefined)
+          return
 
-      markRequestStart(request)
-      const { requestId } = getOrCreateRequestCorrelation(request)
-      runtimeStore.requests.start({
-        requestId,
-        accountName: getRequestAccountName(request),
-        method: request.method,
-        endpoint,
+        markRequestStart(request)
+        const { requestId } = getOrCreateRequestCorrelation(request)
+        runtimeStore.requests.start({
+          requestId,
+          accountName: getRequestAccountName(request),
+          method: request.method,
+          endpoint,
+        })
       })
-    })
-    .onRequest(async ({ request, server }) => {
-      const refusal = await enforceTargetGates(request, server)
-      if (refusal) {
-        // Elysia returns from onRequest without calling onAfterResponse; a
-        // Response's `.body` is a ReadableStream rather than an error body, so
-        // pass the known `invalid_request_error` category explicitly.
-        runtimeStore.requests.recordError(
-          getOrCreateRequestCorrelation(request).requestId,
-          sanitizeObservedError({ body: { error: { type: 'invalid_request_error' } } }, 'HTTP', refusal.status),
-        )
-        completeRequest(request, refusal.status)
-        return refusal
-      }
-    })
-    .use(cors())
-    .derive(({ request }) => ({
-      ...getOrCreateRequestCorrelation(request),
-    }))
-    .onBeforeHandle(({ body, request, responseRequestId, set }) => {
-      set.headers['x-request-id'] = responseRequestId
-      if (request.method !== 'POST')
-        return
-      const model = body && typeof body === 'object' && 'model' in body
-        ? (body as Record<string, unknown>).model
-        : undefined
-      if (typeof model === 'string') {
-        runtimeStore.requests.recordRequestedModel(
-          getOrCreateRequestCorrelation(request).requestId,
-          model,
-        )
-      }
-    })
-    .onAfterResponse(({ request, response, set }) => {
-      const status = response instanceof Response
-        ? response.status
-        : typeof set.status === 'number' ? set.status : 200
-      completeRequest(request, status)
-    })
-    .onError(({ code, error, request, set }) => {
-      const response = toErrorResponse({ code, error })
-      // Some error paths expose only set.status to onAfterResponse.
-      set.status = response.status
-      if (!isClientAbortError(error)) {
-        runtimeStore.requests.recordError(
-          getOrCreateRequestCorrelation(request).requestId,
-          sanitizeObservedError(error, code, response.status),
-        )
-      }
-      return response
-    })
-    .get('/', () => 'Server running')
-    .get('/health', () => ({
-      status: 'ok',
-      copilotToken: !!authStore.copilotToken,
-      modelsLoaded: !!modelCache.getModels(),
-      version: VERSION,
-    }))
-    .use(createDashboardRoutes({
-      accountManager: options?.accountManager,
-      serverPort: options?.serverPort,
-    }))
-    .use(createCompletionRoutes())
-    .use(createDecisionRoutes())
-    .use(createSystemOneRoutes())
-    .use(createModelRoutes())
-    .use(createEmbeddingRoutes())
-    .use(createImageRoutes())
-    .use(createResponsesRoutes())
+      .onRequest(async ({ request, server }) => {
+        const refusal = await enforceTargetGates(request, server)
+        if (refusal) {
+          // Elysia returns from onRequest without calling onAfterResponse; a
+          // Response's `.body` is a ReadableStream rather than an error body, so
+          // pass the known `invalid_request_error` category explicitly.
+          runtimeStore.requests.recordError(
+            getOrCreateRequestCorrelation(request).requestId,
+            sanitizeObservedError({ body: { error: { type: 'invalid_request_error' } } }, 'HTTP', refusal.status),
+          )
+          completeRequest(request, refusal.status)
+          return refusal
+        }
+      })
+      .use(cors())
+      .derive(({ request }) => ({
+        ...getOrCreateRequestCorrelation(request),
+      }))
+      .onBeforeHandle(({ body, request, responseRequestId, set }) => {
+        set.headers['x-request-id'] = responseRequestId
+        if (request.method !== 'POST')
+          return
+        const model = body && typeof body === 'object' && 'model' in body
+          ? (body as Record<string, unknown>).model
+          : undefined
+        if (typeof model === 'string') {
+          runtimeStore.requests.recordRequestedModel(
+            getOrCreateRequestCorrelation(request).requestId,
+            model,
+          )
+        }
+      })
+      .onAfterResponse(({ request, response, set }) => {
+        const status = response instanceof Response
+          ? response.status
+          : typeof set.status === 'number' ? set.status : 200
+        completeRequest(request, status)
+      })
+      .onError(({ code, error, request, set }) => {
+        const response = toErrorResponse({ code, error })
+        // Some error paths expose only set.status to onAfterResponse.
+        set.status = response.status
+        if (!isClientAbortError(error)) {
+          runtimeStore.requests.recordError(
+            getOrCreateRequestCorrelation(request).requestId,
+            sanitizeObservedError(error, code, response.status),
+          )
+        }
+        return response
+      })
+      .get('/', () => 'Server running')
+      .get('/health', () => ({
+        status: 'ok',
+        copilotToken: !!authStore.copilotToken,
+        modelsLoaded: !!modelCache.getModels(),
+        version: VERSION,
+      }))
+      .use(createDashboardRoutes({
+        accountManager: options?.accountManager,
+        serverPort: options?.serverPort,
+      })),
+  )
     .use(createTokenRoute())
     .use(createUsageRoute())
-    .group('/v1', (app) => {
-      return app
-        .use(createCompletionRoutes())
-        .use(createDecisionRoutes())
-        .use(createSystemOneRoutes())
-        .use(createModelRoutes())
-        .use(createEmbeddingRoutes())
-        .use(createImageRoutes())
-        .use(createResponsesRoutes())
-        .use(createMessageRoutes())
-    })
+    .group('/v1', v1 => useSharedApiRoutes(v1).use(createMessageRoutes()))
 
   return app
 }
