@@ -872,9 +872,7 @@ bun run dev:ui           # Vite dev server for the Dashboard; proxies /dashboard
 bun run lint             # ESLint (cached)
 bun run lint:all         # Full ESLint scan (what CI runs)
 bun run typecheck        # tsc --noEmit plus svelte-check for ui/
-bun test --path-ignore-patterns='**/token-file-removal.test.ts' --path-ignore-patterns='**/token-refresh-retry.test.ts' \
-  && bun test tests/token-file-removal.test.ts tests/token-refresh-retry.test.ts
-                         # Run tests, split as in CI (module mocks leak across files in one process)
+bun run test:coverage    # Run tests, split as in CI, then enforce the src/ coverage gate
 bun run test:ui          # Dashboard UI tests (Vitest + jsdom)
 bun run smoke:packaged   # Selfcheck the packaged CLI under Bun and Node (after bun run build; needs node and npm on PATH; no upstream quota)
 bun run matrix:live      # Real Copilot upstream compatibility matrix

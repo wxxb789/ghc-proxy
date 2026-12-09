@@ -89,6 +89,6 @@
     "pre-commit": "bunx lint-staged"
   },
   "lint-staged": {
-    "*.{js,mjs,cjs,ts,svelte}": "bun run lint --fix"
+    "*.{js,mjs,cjs,ts,svelte,json,jsonc,md,yml,yaml,toml}": "bun run lint --fix"
   }
 }
