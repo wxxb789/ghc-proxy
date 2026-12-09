@@ -68,7 +68,7 @@ function routingRows(targets: readonly RoutedAccountDescriptor[]): M365RoutingRo
   return targets.map(account => ({
     target: account.name,
     hostname: account.hostname,
-    kind: account.runtime.auth.upstream === 'm365' ? 'm365' : 'github',
+    kind: account.runtime.auth.upstream,
     isDefault: account.isDefault,
   }))
 }

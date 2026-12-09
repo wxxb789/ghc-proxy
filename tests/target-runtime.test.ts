@@ -40,17 +40,18 @@ describe('target runtime factory', () => {
     expect(getTargetAvailability(runtime)).toBeUndefined()
   })
 
-  test('builds an M365 target with its credential identity', () => {
+  test('prefers the explicit broker account over auth defaults', () => {
     const runtime = createTargetRuntime('m365', 'm365', {
-      mscAuthExe: 'C:/tools/msc-auth.exe',
       mscAuthAccount: 'home-account-id',
-      mscAuthUpn: 'operator@example.com',
+      auth: {
+        mscAuthAccount: 'cli-account',
+        mscAuthExe: 'C:/tools/msc-auth.exe',
+      },
     })
 
     expect(runtime.auth.upstream).toBe('m365')
-    expect(runtime.auth.mscAuthExe).toBe('C:/tools/msc-auth.exe')
     expect(runtime.auth.mscAuthAccount).toBe('home-account-id')
-    expect(runtime.auth.mscAuthUpn).toBe('operator@example.com')
+    expect(runtime.auth.mscAuthExe).toBe('C:/tools/msc-auth.exe')
   })
 
   test('keeps the M365 identity supplied through auth defaults', () => {

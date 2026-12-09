@@ -172,7 +172,7 @@ describe('getMscToken', () => {
 test('a forbidden catalog refresh keeps a cached M365 target unavailable', async () => {
   const exe = makeFile('unused')
   setMscHelperRunner(fakeRunner(payload()))
-  const runtime = createTargetRuntime('m365', 'm365', { mscAuthExe: exe })
+  const runtime = createTargetRuntime('m365', 'm365', { auth: { mscAuthExe: exe } })
   runtime.models.cacheModels(M365_MODELS)
   const client = new CopilotClient(runtime.auth, {
     upstream: 'm365',
@@ -193,7 +193,7 @@ test('a forbidden catalog refresh keeps a cached M365 target unavailable', async
 test('an M365 client records availability on the target it was built for', async () => {
   const exe = makeFile('unused')
   setMscHelperRunner(fakeRunner('', 3, '[msc-auth] broker unavailable'))
-  const target = createTargetRuntime('m365', 'm365', { mscAuthExe: exe })
+  const target = createTargetRuntime('m365', 'm365', { auth: { mscAuthExe: exe } })
   const ambient = createAccountRuntime('default')
   const client = runWithAccountRuntime(target, () => createCopilotClient())
 

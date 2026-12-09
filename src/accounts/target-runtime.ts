@@ -20,9 +20,7 @@ import { createAccountRuntime, setTargetAvailability } from '~/state/account-run
 
 export interface TargetRuntimeOptions {
   m365Endpoint?: string
-  mscAuthExe?: string
   mscAuthAccount?: string
-  mscAuthUpn?: string
   auth?: Partial<AuthStore>
 }
 
@@ -43,9 +41,8 @@ export function createTargetRuntime(
       ...auth,
       upstream: 'm365',
       m365Endpoint: options.m365Endpoint ?? auth.m365Endpoint ?? saved?.endpoint ?? M365_DEFAULT_ENDPOINT,
-      mscAuthExe: options.mscAuthExe ?? auth.mscAuthExe,
       mscAuthAccount: options.mscAuthAccount ?? auth.mscAuthAccount,
-      mscAuthUpn: options.mscAuthUpn ?? auth.mscAuthUpn ?? saved?.upn,
+      mscAuthUpn: auth.mscAuthUpn ?? saved?.upn,
     })
   }
 

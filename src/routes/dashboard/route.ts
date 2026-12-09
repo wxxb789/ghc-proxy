@@ -90,7 +90,6 @@ export interface DashboardAccountManagement {
   registerM365Target: (
     input: { account?: string | null, hostname?: string, endpoint?: string },
   ) => Promise<void>
-  removeM365Target: () => Promise<void>
   removeAccount: (accountName: string) => Promise<void>
   setDefaultAccount: (accountName: string) => Promise<void>
 }
@@ -178,20 +177,6 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
         return apiError('Invalid M365 target payload.', 400)
       try {
         await accountManager.registerM365Target(parsed.data)
-        return apiResponse(getM365DashboardState({
-          manager: accountManager,
-          serverPort: options.serverPort,
-        }))
-      }
-      catch (error) {
-        return accountManagementError(error)
-      }
-    })
-    .post('/dashboard/api/m365/remove', async () => {
-      if (!accountManager)
-        return accountManagementUnavailable()
-      try {
-        await accountManager.removeM365Target()
         return apiResponse(getM365DashboardState({
           manager: accountManager,
           serverPort: options.serverPort,

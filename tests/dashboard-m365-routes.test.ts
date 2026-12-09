@@ -59,7 +59,6 @@ function fakeManager(options: { mscAuthExe?: string } = {}) {
     }),
     configureM365Target: mock(async (_input: M365ConfigureInput) => {}),
     removeAccount: mock(async (_accountName: string) => {}),
-    removeM365Target: mock(async () => {}),
     beginAddAccount: mock(async () => {
       throw new Error('not used')
     }),

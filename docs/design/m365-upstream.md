@@ -210,8 +210,9 @@ planned for minting gateway tokens for an MSA.
   Other views never start it. Empty broker usernames retain
   their stable IDs and display as unavailable rather than shifting TSV columns.
 - `GET /dashboard/api/m365` reads the committed routing table, availability,
-  and selected/available gateway endpoints. `/register`, `/remove`, `/account`,
-  `/hostname`, and `/endpoint` mutations use the account manager.
+  and selected/available gateway endpoints. `/register`, `/account`,
+  `/hostname`, and `/endpoint` mutations use the account manager; removal goes
+  through `DELETE /dashboard/api/accounts/:accountName`.
   `POST /dashboard/api/m365/endpoint` accepts `{ "endpoint": "https://…",
   "endpoints": ["https://…"] }`; `endpoints` is optional. Endpoint settings
   are persisted through the account-management journal, preserving omitted
@@ -222,8 +223,9 @@ planned for minting gateway tokens for an MSA.
 - `DELETE /dashboard/api/accounts/:accountName` removes a non-default proxy
   account or target; the sole remaining target cannot be removed. Removing M365
   does not remove a Windows/WAM account.
-- The target name `m365` is reserved: routing rejects a GitHub account that
-  claims it, and credential creation refuses to write it.
+- The target name `m365` is reserved: adding an account rejects it before
+  device auth starts, routing rejects it, and credential creation refuses to
+  write it.
 - `msc-auth --accounts` lists `upn<TAB>homeAccountId<TAB>environment`.
   `msc-auth --account <homeAccountId-or-exact-email>` selects it from a shell;
   duplicate email matches require the home ID.

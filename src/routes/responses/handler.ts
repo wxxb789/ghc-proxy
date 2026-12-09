@@ -9,7 +9,6 @@ import { configStore, modelCache, RESPONSES_ENDPOINT, runtimeStore } from '~/sta
 
 import { getResponsesRequestOptions } from '~/transform/context-management'
 import { clampResponsesReasoningEffort } from '~/transform/parameter-filter'
-import { RESPONSES_INPUT_POLICY } from '~/transform/responses-input'
 import { createResponsesTerminalObservers, shapeResponsesUpstreamPayload } from '~/transform/responses-upstream'
 import { normalizeFunctionParametersSchemaForCopilotWithChangeMetadata } from '~/translator/responses/function-schema'
 import { translateResponsesToChat } from '~/translator/responses/responses-to-chat'
@@ -276,7 +275,7 @@ function applyResponsesInputPolicies(
  *   `function_call` in the same input array (orphaned outputs)
  */
 function stripUnresolvableInputItems(payload: ResponsesPayload): number {
-  if (!RESPONSES_INPUT_POLICY.filtersUnresolvableItems || !Array.isArray(payload.input)) {
+  if (!Array.isArray(payload.input)) {
     return 0
   }
 
@@ -325,8 +324,7 @@ function stripUnresolvableInputItems(payload: ResponsesPayload): number {
 
 function rejectUnsupportedRemoteImageUrls(payload: ResponsesPayload): void {
   if (
-    !RESPONSES_INPUT_POLICY.rejectsRemoteImageUrls
-    || !Array.isArray(payload.input)
+    !Array.isArray(payload.input)
     || !containsRemoteImageUrl(payload.input)
   ) {
     return

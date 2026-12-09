@@ -653,7 +653,6 @@ function accountManagerFixture(
   beginAddAccount: ReturnType<typeof mock>
   bootstrapAccountRouting: ReturnType<typeof mock>
   registerM365Target: ReturnType<typeof mock>
-  removeM365Target: ReturnType<typeof mock>
   removeAccount: Mock<(accountName: string) => Promise<void>>
   configureM365Target: ReturnType<typeof mock>
   setDefaultAccount: ReturnType<typeof mock>
@@ -676,7 +675,6 @@ function accountManagerFixture(
       }],
     }),
     registerM365Target: mock(async () => {}),
-    removeM365Target: mock(async () => {}),
     removeAccount: mock(async () => {}),
     configureM365Target: mock(async () => {}),
     beginAddAccount: mock(async () => ({

@@ -19,8 +19,9 @@ Tracked items for future work. Items are roughly ordered by priority.
   - Fixed 2026-12-07: `canUseNativeMessages` now requires `supportsOutputConfig` whenever a format is present, so such a request routes to Responses when possible and otherwise fails explicitly with `unsupported_output_config_format` instead of being silently unconstrained. The Dashboard projection follows the same predicate.
   - The deny list itself is from the 2026-03-14 `output-config` probe, while the 2026-07-26 `output-format` probe saw both models return 200 for a bare format. Real model metadata currently reports `structured_outputs: false` for them, so the routing gate is a consistency guard rather than a load-bearing rule. Re-probe and probably retire the list; see the item below.
 
-- [ ] **Device auth accepts the reserved account name `m365`**
+- [x] **Device auth accepts the reserved account name `m365`**
   - `AccountManager.startAccountAuthentication` does not reject `m365`; only `writeNewGitHubCredential` (`src/lib/credentials.ts`) refuses it at persist time. With a persistence double that writes no credential, a GitHub runtime ends up under the M365 kind. Validation gap, found 2026-11-09.
+  - Fixed 2026-12-09: `startAccountAuthentication` rejects the exact reserved name with a `409` `AccountManagementError` after parsing the name and before reserving a session or starting device auth. The check matches `compileAccountRouting` and `writeNewGitHubCredential`, which compare the same exact string; other spellings remain distinct account names.
 
 ## Upstream Probe Refresh
 
@@ -92,28 +93,35 @@ Tracked items for future work. Items are roughly ordered by priority.
 
 Recorded during other work; revalidate before removing.
 
-- [ ] **`POST /dashboard/api/m365/remove` has no client**
+- [x] **`POST /dashboard/api/m365/remove` has no client**
   - Handler: `src/routes/dashboard/route.ts` (`.post('/dashboard/api/m365/remove', …)`), calling `AccountManager.removeM365Target()`.
-  - Neither the pre-Svelte Dashboard (`src/routes/dashboard/assets.ts` at `e4551e7`) nor the Svelte UI in `ui/` calls it; the Svelte UI removes the M365 target through `DELETE /dashboard/api/accounts/m365`. No test or doc references the route.
-  - `removeM365Target()` itself stays in use (`src/accounts/manager.ts`, account removal path). Removal would only drop the route and must keep the Dashboard API contract tests green.
+  - Neither the pre-Svelte Dashboard (`src/routes/dashboard/assets.ts` at `e4551e7`) nor the Svelte UI in `ui/` calls it; the Svelte UI removes the M365 target through `DELETE /dashboard/api/accounts/m365`. No test called the route; the README route table was its only other reference.
+  - Removed 2026-12-09: the route and its `DashboardAccountManagement.removeM365Target` member are gone, and the README table no longer lists it. `AccountManager.removeM365Target()` still backs `removeAccount('m365')`.
 
-- [ ] **`RequestMeta.sessionId` is written but never read**
+- [x] **`RequestMeta.sessionId` is written but never read**
   - Written by `src/ingest/anthropic-messages.ts`, `src/ingest/openai-chat.ts`, and `src/ingest/responses.ts`; declared in `src/ingest/types.ts`. No reader in `src/`, `tests/`, `scripts/`, or `ui/` (verified 2026-11-08). The same value stays available as `requestContext.clientSessionId`.
+  - Removed 2026-12-09: the field and its three writers are gone; `requestContext.clientSessionId` is the only carrier.
 
-- [ ] **`IngestedRequest.protocol` is written but never read**
+- [x] **`IngestedRequest.protocol` is written but never read**
   - Written at `src/ingest/registry.ts` (`protocol: id`); the only caller of `ProtocolRegistry.ingest()` (`src/pipeline/runner.ts`) reads `meta` and `payload` and branches on `config.protocol`. `ProtocolId` itself stays in use.
+  - Removed 2026-12-09: `ProtocolRegistry.ingest()` returns payload and meta only; `ProtocolId` still types `PipelineConfig.protocol`.
 
-- [ ] **`RESPONSES_INPUT_POLICY` negated guards are unreachable**
+- [x] **`RESPONSES_INPUT_POLICY` negated guards are unreachable**
   - Both flags in `src/transform/responses-input.ts` are `as const` `true`, so the `!RESPONSES_INPUT_POLICY.filtersUnresolvableItems` and `!RESPONSES_INPUT_POLICY.rejectsRemoteImageUrls` early returns in `src/routes/responses/handler.ts` never fire. The flags are still read for display by the Dashboard behavior contract (`src/routes/dashboard/handler.ts`, `contract.ts`, `ui/src/views/behavior/rows.ts`), so removal must keep or redesign that projection; only the negated halves of the guards are dead.
+  - Removed 2026-12-09: both negated halves are gone from `src/routes/responses/handler.ts`; the flags stay exported because the Dashboard behavior contract still projects them.
 
-- [ ] **Identity `upstream → kind` ternaries in the Dashboard**
+- [x] **Identity `upstream → kind` ternaries in the Dashboard**
   - `upstream === 'm365' ? 'm365' : 'github'` in `src/routes/dashboard/handler.ts` (`upstreamOf`) and `src/routes/dashboard/m365.ts` returns its input, because `AuthStore.upstream` is already the `TargetKind` union (`src/state/auth.ts`, `src/lib/account-routing.ts`). Read `runtime.auth.upstream` directly.
+  - Removed 2026-12-09: `getDashboardModelCatalog` and the M365 routing rows read `runtime.auth.upstream` directly.
 
-- [ ] **Over-exported symbols reported by `knip`**
+- [x] **Over-exported symbols reported by `knip`**
   - `M365_ANTHROPIC_VERSION` and `M365_API_VERSION` (`src/clients/m365-upstream.ts`) are used only in their own file; the `ConfigStore` and `RuntimeStore` class exports are unused outside their singletons. Dropping `export` is enough.
+  - Removed 2026-12-09: the four symbols lost their `export` keyword; `knip` no longer lists them.
 
-- [ ] **`runWithAccountRuntime` wrappers around `initializeM365Target` are redundant**
+- [x] **`runWithAccountRuntime` wrappers around `initializeM365Target` are redundant**
   - Since `acquireM365Credential()` writes to the runtime it is given and the client receives its runtime explicitly, `initializeM365Target(runtime)` no longer reads the ambient request runtime (`fetchM365Models` takes the token and endpoint as arguments). The wrappers in `AccountManager.registerM365Target` / `configureM365Target` warm-up (`src/accounts/manager.ts`) and in the M365 startup path (`src/start.ts`) can likely be dropped; revalidate that nothing else under them reads `getCurrentAccountRuntime()` first.
+  - Removed 2026-12-09: both warm-ups and the `start.ts` routing loop call `initializeM365Target(runtime)` directly, matching the M365-only startup path. `acquireM365Credential`, `markM365Unavailable`, `setTargetAvailability`, and `fetchM365Models` take their runtime or explicit arguments and never read the ambient runtime.
 
-- [ ] **`TargetRuntimeOptions.mscAuthExe` / `mscAuthUpn` have no production caller**
+- [x] **`TargetRuntimeOptions.mscAuthExe` / `mscAuthUpn` have no production caller**
   - Since `createTargetRuntime` falls back to `auth` fields and defaults the UPN from config (`src/accounts/target-runtime.ts`), no `src/` caller passes these two options; only `tests/m365-endpoints.test.ts`, `tests/msc-auth.test.ts`, and `tests/target-runtime.test.ts` do. Dropping them means passing the values through `auth` in those tests.
+  - Removed 2026-12-09: the two options are gone; the tests pass `auth: { mscAuthExe }` instead, and `mscAuthUpn` resolves from `auth` or the saved config.

@@ -20,6 +20,6 @@ export class ProtocolRegistry {
     const payload = handler.parse(body) as TPayload
     const meta = handler.extractMeta(payload, headers)
 
-    return { protocol: id, payload, meta }
+    return { payload, meta }
   }
 }

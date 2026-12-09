@@ -423,6 +423,21 @@ describe('AccountManager', () => {
     expect(beginAuthentication).not.toHaveBeenCalled()
   })
 
+  test('rejects the reserved M365 account name before starting authentication', async () => {
+    const state = initialState()
+    const beginAuthentication = mock(dependencies().beginAuthentication)
+    const manager = new AccountManager(state, dependencies({ beginAuthentication }))
+
+    await expect(manager.beginAddAccount({
+      accountName: 'm365',
+      hostname: 'm365.localhost',
+    })).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('reserved for the Microsoft 365 gateway'),
+    })
+    expect(beginAuthentication).not.toHaveBeenCalled()
+  })
+
   test('does not replace a stored account that is not currently routed', async () => {
     const state = initialState()
     const beginAuthentication = mock(dependencies().beginAuthentication)

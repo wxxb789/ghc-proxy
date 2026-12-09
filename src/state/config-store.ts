@@ -12,7 +12,7 @@ import {
   getCachedConfig,
 } from '~/lib/config'
 
-export class ConfigStore {
+class ConfigStore {
   isResponsesChatCompletionsFallbackEnabled(): boolean {
     return getCachedConfig().responsesChatCompletionsFallback ?? false
   }
