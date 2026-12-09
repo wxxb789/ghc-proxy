@@ -283,7 +283,8 @@ bunx --bun ghc-proxy@latest auth --account work --ghe-domain company.ghe.com
 
 Account names are case-sensitive, 1-64 characters, and may contain ASCII
 letters, numbers, `.`, `_`, and `-`; the first character must be alphanumeric.
-The name `m365` is reserved for the Microsoft 365 gateway target: a GitHub
+The name `m365` is reserved for the Microsoft 365 gateway target: adding an
+account under it is rejected before device authorization starts and a GitHub
 credential cannot use it, but `accountRouting.defaultAccount` and `hostnames`
 values may select it without a `credentials.json` entry.
 
