@@ -486,16 +486,27 @@ describe('Anthropic extended content blocks', () => {
     })
   })
 
-  test('formatDocumentBlock labels non-text document sources instead of a bare token', () => {
+  test('formatDocumentBlock handles every document source variant and degrades unknown ones', () => {
     expect(formatDocumentBlock({ type: 'document', source: { type: 'url', url: 'https://example.com/a.pdf' } }))
       .toBe('[document: https://example.com/a.pdf]')
     expect(formatDocumentBlock({ type: 'document', source: { type: 'file', file_id: 'file_9' } }))
       .toBe('[document: file_9]')
     expect(formatDocumentBlock({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'x' } }))
       .toBe('[document: application/pdf]')
-    // text/content sources still inline their text unchanged.
     expect(formatDocumentBlock({ type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'hi' } }))
       .toBe('[document]\nhi')
+    expect(formatDocumentBlock({
+      type: 'document',
+      source: { type: 'content', content: [{ type: 'text', text: 'alpha' }, { type: 'text', text: 'beta' }] },
+    })).toBe('[document]\nalpha\nbeta')
+    expect(formatDocumentBlock({ type: 'document', source: { type: 'content', content: 'gamma' } }))
+      .toBe('[document]\ngamma')
+    // @ts-expect-error unknown document source types are not part of the Messages API
+    expect(formatDocumentBlock({ type: 'document', source: { type: 'video', url: 'https://example.com/a.mp4' } }))
+      .toBe('[document: https://example.com/a.mp4]')
+    // @ts-expect-error base64 document sources carry only application/pdf
+    expect(formatDocumentBlock({ type: 'document', source: { type: 'base64', media_type: 'image/png', data: 'x' } }))
+      .toBe('[document: image/png]')
   })
 
   test('fallback translator flattens tool_reference in tool_result to text', () => {

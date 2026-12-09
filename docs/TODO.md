@@ -77,14 +77,14 @@ Tracked items for future work. Items are roughly ordered by priority.
   - Current retained usage: `src/lib/tokenizer.ts` supplies Anthropic `count_tokens`, Responses official-emulator `input_tokens`, and packaged selfcheck probes.
   - The published bundle still includes lazy-loaded `o200k_base`, `cl100k_base`, `p50k_base`, `p50k_edit`, and `r50k_base` encodings, plus model-specific constants for tool/message token calculation.
   - The September 6, 2026 raw capability gate failed: the default account returned `404` for `gpt-5.5` `/responses/input_tokens`, and `claude-sonnet-5` was absent from its model inventory. Retain the local estimators until every required model and count surface has a verified replacement.
+  - Evaluation 2026-12-09 (no replacement adopted): the built `dist/` tokenizer payload is 4,790,694 bytes raw (`o200k_base` 2,432,629; `cl100k_base` 1,160,513; `p50k_base` 575,306 + 1,279; `r50k_base` 576,016; `p50k_edit` 1,345; shared `GptEncoding` core 43,606), within 21 bytes of the September 5 baseline.
+  - `js-tiktoken@1.0.21` ranks for the same five encodings total 5,053,381 bytes (5,066,131 with its core), 5.7% above the current payload; reusing its byte-identical `p50k_base` ranks for the duplicated `p50k_edit` file only reaches 4,520,266 (-5.6%), which is not meaningfully lighter. It also diverges from `gpt-tokenizer` on U+FEFF: over 518 texts (504 repo files plus Unicode/JSON cases) it matched every `p50k_base`/`p50k_edit`/`r50k_base` token but one text each for `o200k_base` and `cl100k_base`; for `'\uFEFF'` `gpt-tokenizer` yields `o200k_base` `[5416,123]` and `cl100k_base` `[171,3299]`, where `js-tiktoken` yields `[5574]` and `[3305]` under both Bun and Node.
+  - `@dqbd/tiktoken@1.0.22` ships a 5,593,287-byte WASM blob plus a 17 MB encoder directory and requires async initialization; `gpt-tokenizer@4.1.2` rank payloads are larger than 3.4.0's (4,740,580 vs 4,330,829 bytes across the four rank files). Keep `gpt-tokenizer` 3.4.0 with the existing lazy `encoding/*` subpath imports; only the upstream count-probe gate above can retire it.
 
-- [ ] **Evaluate a discriminated `AnthropicDocumentSource` union for `AnthropicDocumentBlock.source`**
-  - Surfaced by a simplify-pass review; anchored at `src/translator/anthropic/types.ts` (`AnthropicDocumentBlock`)
-  - Current: `source: Record<string, unknown>`; `formatDocumentBlock`, `describeDocumentBlock`, and `createDocumentContent` each narrow it at the point of use
-  - **UNVERIFIED — the finding may be wrong. Verify / evaluate / design before acting:**
-    - Confirm the exact set of Anthropic-supported document source variants and their fields against the current Messages API spec (`text | base64 | url | content | file` differ per type). A precise union that omits a real variant would 400 otherwise-valid requests.
-    - Check whether the loose `Record<string, unknown>` is deliberate forward-compat passthrough; the point-of-use narrowing may already make the leak acceptable.
-    - Weigh the type-design blast radius (this type feeds multiple translation paths) against the parse-don't-validate benefit before committing.
+- [x] **Evaluate a discriminated `AnthropicDocumentSource` union for `AnthropicDocumentBlock.source`**
+  - Verified 2026-12-09 against the Messages API `DocumentBlockParam`: source variants are `base64` (`application/pdf`), `text` (`text/plain`), `content` (string or `text`/`image` parts), `url`, and `file`. The block also carries `cache_control`/`citations`/`context`/`title`, none of which `AnthropicDocumentBlock` models.
+  - Implemented the five-variant `AnthropicDocumentSource` union; `formatDocumentBlock`, `documentSourceRef`, and `describeDocumentBlock` narrow on the variant instead of probing `Record<string, unknown>` fields. `content` sources with a string payload now inline their text (previously a bare `[document]`).
+  - Ingest validation deliberately keeps `source: jsonObjectSchema`, so a source variant newer than this union still parses and degrades to a placeholder instead of returning 400. `@ts-expect-error` cases pin unknown variants and wrong base64 media types as non-representable; `tests/validation.test.ts` pins the forward-compat ingest path.
 
 ## Dead-Code Candidates
 
