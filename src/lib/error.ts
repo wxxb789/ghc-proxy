@@ -220,16 +220,37 @@ function getDiagnosticHeaders(response: Response): Record<string, string> | unde
 
 export async function throwUpstreamError(message: string, response: Response): Promise<never> {
   let rawText = ''
-  let body: HTTPErrorBody
   try {
     rawText = await response.text()
-    const json = JSON.parse(rawText)
-    body = isStructuredErrorPayload(json)
-      ? json as HTTPErrorBody
-      : createFallbackUpstreamError(message, response, rawText)
   }
-  catch {
+  catch (error) {
+    consola.debug('Upstream error body could not be read', {
+      status: response.status,
+      url: response.url,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+
+  let body: HTTPErrorBody
+  if (!rawText) {
     body = createFallbackUpstreamError(message, response, rawText)
+  }
+  else {
+    try {
+      const json = JSON.parse(rawText)
+      body = isStructuredErrorPayload(json)
+        ? json as HTTPErrorBody
+        : createFallbackUpstreamError(message, response, rawText)
+    }
+    catch (error) {
+      consola.debug('Upstream error body is not valid JSON', {
+        status: response.status,
+        url: response.url,
+        error: error instanceof Error ? error.message : String(error),
+        rawBody: previewBody(rawText),
+      })
+      body = createFallbackUpstreamError(message, response, rawText)
+    }
   }
   consola.error('Upstream error:', {
     status: response.status,

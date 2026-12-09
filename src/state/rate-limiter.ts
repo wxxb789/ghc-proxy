@@ -4,6 +4,11 @@ import { sleep } from '~/util/sleep'
 
 export class RateLimiter {
   private nextAvailableAt = 0
+  private readonly wait: (ms: number) => Promise<void>
+
+  constructor(wait: (ms: number) => Promise<void> = sleep) {
+    this.wait = wait
+  }
 
   reset(): void {
     this.nextAvailableAt = 0
@@ -42,7 +47,7 @@ export class RateLimiter {
     consola.warn(
       `Rate limit reached. Waiting ${waitTimeSeconds} seconds before proceeding...`,
     )
-    await sleep(waitMs)
+    await this.wait(waitMs)
 
     consola.debug('Rate limit wait completed, proceeding with request')
   }
