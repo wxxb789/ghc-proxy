@@ -11,7 +11,6 @@ export type ProtocolId
     | 'systemone'
 
 export interface RequestMeta {
-  sessionId?: string
   betaHeaders?: string[]
   requestContext?: Partial<CapiRequestContext>
 }
@@ -22,7 +21,6 @@ export interface ProtocolHandler<TPayload = unknown> {
 }
 
 export interface IngestedRequest<TPayload = unknown> {
-  protocol: ProtocolId
   payload: TPayload
   meta: RequestMeta
 }

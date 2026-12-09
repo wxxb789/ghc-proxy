@@ -188,7 +188,7 @@ describe('M365 endpoint transport', () => {
       stderr: '',
       code: 0,
     }))
-    const runtime = createTargetRuntime('m365', 'm365', { m365Endpoint: endpoint, mscAuthExe: helperExe })
+    const runtime = createTargetRuntime('m365', 'm365', { m365Endpoint: endpoint, auth: { mscAuthExe: helperExe } })
     const requests: Array<{ url: string, method: string, authorization: string | null }> = []
     await runWithAccountRuntime(runtime, async () => {
       const client = new CopilotClient(runtime.auth, getClientConfig(), {

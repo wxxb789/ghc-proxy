@@ -10,7 +10,6 @@ function extractResponsesMeta(
 ): RequestMeta {
   const requestContext = normalizeResponsesRequestContext(payload, headers)
   return {
-    sessionId: requestContext.clientSessionId,
     requestContext,
   }
 }

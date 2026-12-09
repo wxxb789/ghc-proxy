@@ -171,18 +171,17 @@ export function getDashboardModelCatalog(
     : views.find(view => view.name === targetName)?.runtime
   if (!runtime)
     return undefined
-  const upstreamOf = (target: AccountRuntime) => target.auth.upstream === 'm365' ? 'm365' as const : 'github' as const
   return {
     target: {
       name: runtime.name,
       hostname: views.find(view => view.name === runtime.name)?.hostname,
-      upstream: upstreamOf(runtime),
+      upstream: runtime.auth.upstream,
       current: runtime.name === current.name,
     },
     targets: views.map(view => ({
       name: view.name,
       hostname: view.hostname,
-      upstream: upstreamOf(view.runtime),
+      upstream: view.runtime.auth.upstream,
       isDefault: view.isDefault,
     })),
     models: runWithAccountRuntime(runtime, getDashboardModels),

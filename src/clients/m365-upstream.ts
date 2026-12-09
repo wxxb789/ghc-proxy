@@ -14,8 +14,8 @@ import { HTTPError } from '~/lib/error'
 import { M365_DEFAULT_ENDPOINT } from '~/lib/m365-endpoints'
 import { MESSAGES_ENDPOINT, RESPONSES_ENDPOINT } from '~/state/model-cache'
 
-export const M365_ANTHROPIC_VERSION = '2023-06-01'
-export const M365_API_VERSION = '2026-10-16'
+const M365_ANTHROPIC_VERSION = '2023-06-01'
+const M365_API_VERSION = '2026-10-16'
 
 /**
  * Measured on 2026-10-31: `max_tokens: 128000` returns 200, `128001` returns

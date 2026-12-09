@@ -15,7 +15,6 @@ function extractAnthropicMeta(
     : undefined
 
   return {
-    sessionId: requestContext.clientSessionId,
     requestContext,
     betaHeaders,
   }

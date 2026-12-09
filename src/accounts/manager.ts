@@ -25,7 +25,7 @@ import {
   RESERVED_M365_TARGET,
 } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
-import { configureAccountRuntimes, disableAccountRouting, runWithAccountRuntime } from '~/state'
+import { configureAccountRuntimes, disableAccountRouting } from '~/state'
 import { beginAccountDeviceAuthentication } from './device-auth'
 import {
   AccountManagementError,
@@ -404,7 +404,7 @@ export class AccountManager {
         {
           publish: 'after-commit',
           failureMessage: 'Could not register the M365 target.',
-          warmUp: () => runWithAccountRuntime(runtime, () => initializeM365Target(runtime)),
+          warmUp: () => initializeM365Target(runtime),
         },
       )
     })
@@ -514,7 +514,7 @@ export class AccountManager {
             if (accountChanged)
               resetMscTokenCache()
             if (runtimeChanged) {
-              await runWithAccountRuntime(runtime, () => initializeM365Target(runtime))
+              await initializeM365Target(runtime)
             }
           },
         },
@@ -578,6 +578,12 @@ export class AccountManager {
     const accountName = parseAccountName(input.accountName)
     const hostname = parseHostname(input.hostname)
     const gheDomain = parseGheDomain(input.gheDomain)
+    if (accountName === RESERVED_M365_TARGET) {
+      throw new AccountManagementError(
+        `The account name ${JSON.stringify(RESERVED_M365_TARGET)} is reserved for the Microsoft 365 gateway.`,
+        409,
+      )
+    }
     if (hostname === this.routing.baseHostname) {
       throw new AccountManagementError(
         'A dedicated account hostname must differ from the base hostname.',

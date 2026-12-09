@@ -11,7 +11,6 @@ export const openaiChatProtocol: ProtocolHandler<ChatCompletionsPayload> = {
   extractMeta(payload: ChatCompletionsPayload, headers: Headers): RequestMeta {
     const requestContext = normalizeChatRequestContext(payload, headers)
     return {
-      sessionId: requestContext.clientSessionId,
       requestContext,
     }
   },

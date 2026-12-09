@@ -283,7 +283,8 @@ bunx --bun ghc-proxy@latest auth --account work --ghe-domain company.ghe.com
 
 Account names are case-sensitive, 1-64 characters, and may contain ASCII
 letters, numbers, `.`, `_`, and `-`; the first character must be alphanumeric.
-The name `m365` is reserved for the Microsoft 365 gateway target: a GitHub
+The name `m365` is reserved for the Microsoft 365 gateway target: adding an
+account under it is rejected before device authorization starts and a GitHub
 credential cannot use it, but `accountRouting.defaultAccount` and `hostnames`
 values may select it without a `credentials.json` entry.
 
@@ -616,7 +617,6 @@ This keeps the existing chat pipeline stable while allowing newer Copilot models
 | `POST` | `/dashboard/api/m365/probe` | Check platform and `msc-auth` helper readiness, and list Windows broker (WAM) accounts |
 | `POST` | `/dashboard/api/m365/sign-in` | Sign in another M365 account through WAM (returns the account identity, never a token) |
 | `POST` | `/dashboard/api/m365/register` | Register the M365 target (account, hostname, gateway endpoint) |
-| `POST` | `/dashboard/api/m365/remove` | Remove the M365 proxy target (not the Windows broker account) |
 | `POST` | `/dashboard/api/m365/account` | Select the M365 broker account |
 | `POST` | `/dashboard/api/m365/hostname` | Change the M365 target hostname |
 | `POST` | `/dashboard/api/m365/endpoint` | Select the M365 gateway endpoint and optionally save the list of endpoint choices |

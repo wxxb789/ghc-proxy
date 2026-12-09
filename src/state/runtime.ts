@@ -1,6 +1,6 @@
 import { RequestActivityStore, sanitizeObservedError } from '~/observability/request-store'
 
-export class RuntimeStore {
+class RuntimeStore {
   dumpFailedPayloads = false
   readonly startedAt = new Date().toISOString()
   readonly requests = new RequestActivityStore()

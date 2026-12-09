@@ -472,7 +472,7 @@ async function setupRoutedAccounts(
   try {
     for (const runtime of runtimes) {
       if (compiled.kinds.get(runtime.name) === 'm365') {
-        await runWithAccountRuntime(runtime, () => initializeM365Target(runtime))
+        await initializeM365Target(runtime)
         const availability = getTargetAvailability(runtime)
         if (availability?.status === 'ready') {
           consola.debug(`M365 target ${JSON.stringify(runtime.name)} ready`)
