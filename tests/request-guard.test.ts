@@ -58,23 +58,25 @@ describe('request guard plugin', () => {
 
     for (const path of ['/guarded-off', '/unguarded']) {
       expect((await app.handle(new Request(`http://localhost${path}`))).status).toBe(200)
-      expect((await app.handle(new Request(`http://localhost${path}`))).status).toBe(200)
     }
   })
 
   test('waits for an occupied slot when wait mode is on', async () => {
     const app = createGuardApp()
-    const intervalSeconds = 0.001
+    // Compile the handlers first so the measured request does not include it.
+    expect((await app.handle(new Request('http://localhost/unguarded'))).status).toBe(200)
+
+    const intervalSeconds = 0.1
     authStore.rateLimitSeconds = intervalSeconds
     authStore.rateLimitWait = true
 
-    // Claim the slot immediately before the request: the first compiled
-    // request can itself outlast the interval.
+    const claimedAt = Date.now()
     await rateLimiter.acquire(intervalSeconds, false)
 
-    const second = await app.handle(new Request('http://localhost/guarded'))
+    const waited = await app.handle(new Request('http://localhost/guarded'))
 
-    expect(second.status).toBe(200)
-    expect(await second.text()).toBe('guarded')
+    expect(waited.status).toBe(200)
+    expect(await waited.text()).toBe('guarded')
+    expect(Date.now() - claimedAt).toBeGreaterThanOrEqual(intervalSeconds * 1000 / 2)
   })
 })

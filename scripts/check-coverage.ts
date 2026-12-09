@@ -39,8 +39,8 @@ export function readSourceCoverage(lcov: string): Totals {
   return totals
 }
 
-function formatPercent(found: number, total: number): string {
-  return total === 0 ? 'n/a' : `${(found / total * 100).toFixed(2)}%`
+function formatRatio(ratio: number): string {
+  return `${(ratio * 100).toFixed(2)}%`
 }
 
 if (import.meta.main) {
@@ -57,14 +57,11 @@ if (import.meta.main) {
 
   const linesRatio = totals.linesFound / totals.linesTotal
   const functionsRatio = totals.functionsFound / totals.functionsTotal
-  console.log(
-    `Coverage (src/): ${formatPercent(totals.linesFound, totals.linesTotal)} lines, `
-    + `${formatPercent(totals.functionsFound, totals.functionsTotal)} functions`,
-  )
+  console.log(`Coverage (src/): ${formatRatio(linesRatio)} lines, ${formatRatio(functionsRatio)} functions`)
 
   if (linesRatio < MIN_LINES || functionsRatio < MIN_FUNCTIONS) {
     console.error(
-      `Coverage below threshold: need ${MIN_LINES * 100}% lines and ${MIN_FUNCTIONS * 100}% functions.`,
+      `Coverage below threshold: need ${formatRatio(MIN_LINES)} lines and ${formatRatio(MIN_FUNCTIONS)} functions.`,
     )
     process.exit(1)
   }

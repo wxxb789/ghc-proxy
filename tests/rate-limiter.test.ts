@@ -59,7 +59,9 @@ describe('RateLimiter', () => {
   })
 
   test('wait mode claims the occupied slot and sleeps for the remaining time', async () => {
-    const intervalSeconds = 0.05
+    // The injected wait never sleeps, so a wide interval keeps the slot
+    // occupied no matter how long the test process stalls.
+    const intervalSeconds = 3600
     await limiter.acquire(intervalSeconds, false)
 
     await limiter.acquire(intervalSeconds, true)
@@ -70,7 +72,7 @@ describe('RateLimiter', () => {
   })
 
   test('concurrent waiters claim distinct slots instead of sleeping the same span', async () => {
-    const intervalSeconds = 0.05
+    const intervalSeconds = 3600
     const intervalMs = intervalSeconds * 1000
     await limiter.acquire(intervalSeconds, false)
 
