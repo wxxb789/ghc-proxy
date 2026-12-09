@@ -22,6 +22,12 @@ function documentSourceRef(source: AnthropicDocumentBlock['source']): string {
   return ''
 }
 
+/** `[document]` with the trimmed text inlined, or a bare token when the text is blank. */
+function formatDocumentText(text: string): string {
+  const trimmed = text.trim()
+  return trimmed ? `[document]\n${trimmed}` : '[document]'
+}
+
 /**
  * Flatten an Anthropic `document` content block to plain text for translation
  * paths that cannot carry an attachment (Chat Completions, and the native
@@ -35,14 +41,12 @@ export function formatDocumentBlock(block: AnthropicDocumentBlock): string {
   const source = block.source
 
   if (source.type === 'text' && typeof source.data === 'string') {
-    const text = source.data.trim()
-    return text ? `[document]\n${text}` : '[document]'
+    return formatDocumentText(source.data)
   }
 
   if (source.type === 'content') {
     if (typeof source.content === 'string') {
-      const text = source.content.trim()
-      return text ? `[document]\n${text}` : '[document]'
+      return formatDocumentText(source.content)
     }
 
     if (Array.isArray(source.content)) {
