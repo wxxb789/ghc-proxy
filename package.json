@@ -47,7 +47,7 @@
     "start": "NODE_ENV=production bun scripts/build-msc-auth.mjs --start",
     "test:coverage": "bun test --coverage --path-ignore-patterns='**/token-file-removal.test.ts' --path-ignore-patterns='**/token-refresh-retry.test.ts' && bun test tests/token-file-removal.test.ts tests/token-refresh-retry.test.ts && bun run coverage:check",
     "test:ui": "vitest run --root ui",
-    "typecheck": "npx tsc --project tsconfig.json && svelte-check --workspace ui --tsconfig ./tsconfig.json --fail-on-warnings"
+    "typecheck": "tsc --project tsconfig.json && svelte-check --workspace ui --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
     "@elysiajs/cors": "^1.4.2",
