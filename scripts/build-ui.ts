@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { build } from 'vite'
 import { DASHBOARD_UI_INDEX_PATH, EMBEDDED_UI_PATHS } from '../src/routes/dashboard/embedded-ui'
+import { assertHtmlPolicy, assertJavaScriptPolicy, assertPolicySelfTest } from './lib/ui-policy'
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url))
 const outputDirectory = join(repoRoot, 'ui/dist')
@@ -28,49 +29,6 @@ const JS_HARD_BUDGET = 60_500
 const CSS_SOFT_BUDGET = 12_000
 const CSS_HARD_BUDGET = 20_000
 
-const HTML_SCRIPT_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi
-const HTML_SCRIPT_SOURCE_RE = /\bsrc\s*=\s*["'][^"']+["']/i
-const HTML_STYLE_ELEMENT_RE = /<style\b/i
-const HTML_STYLE_ATTRIBUTE_RE = /<[^>]*\sstyle\s*=/i
-// Compiled Svelte templates are HTML strings (fragments 'html') or element
-// arrays (fragments 'tree'); the minifier may quote any literal with ', " or `.
-// A template style attribute or <style> element is blocked by style-src 'self'.
-const TEMPLATE_STYLE_ATTRIBUTE_RE = /<[a-z][\w-]*\s[^<>]*\bstyle=/i
-const TEMPLATE_STYLE_ELEMENT_RE = /<style[\s>]/i
-const TREE_STYLE_ATTRIBUTE_RE = /[{,]\s*["'`]?style["'`]?\s*:/
-// A 'style' string anywhere else is a runtime <style> element (tree entries,
-// createElement, Svelte's injected CSS) or a style attribute (setAttribute).
-// Svelte's own `Symbol('style')` key is the one allowed use.
-const STYLE_LITERAL_RE = /(?<!Symbol\(\s*)["'`]style["'`]/
-const JAVASCRIPT_POLICY: Array<[RegExp, string]> = [
-  [/\beval\s*\(/, 'eval()'],
-  [/\bnew\s+Function\s*\(/, 'new Function()'],
-  [TEMPLATE_STYLE_ATTRIBUTE_RE, 'an inline style attribute in a template'],
-  [TEMPLATE_STYLE_ELEMENT_RE, 'a <style> element in a template'],
-  [TREE_STYLE_ATTRIBUTE_RE, 'an inline style attribute in a template tree'],
-  [STYLE_LITERAL_RE, 'a runtime <style> element or style attribute'],
-]
-
-// Minified shapes the scan must keep catching, and clean ones it must pass.
-const POLICY_VIOLATIONS = [
-  '$.from_html(`<div class="a" style="color:red">`)',
-  '$.from_html(`<div><style>a{color:red}</style></div>`)',
-  '[[`div`,{class:`a`,style:`color:red`}]]',
-  '[[`div`,null,[`style`,null,`a{color:red}`]]]',
-  'document.createElement(`style`)',
-  'document.createElement("style")',
-  'e.setAttribute(`style`,t)',
-]
-const POLICY_CLEAN = ['pe=Symbol(`style`)', '[[`div`,{class:`styled`,"aria-label":`Style`}]]', 'e.style.setProperty(`--pct`,t)']
-
-function assertPolicySelfTest(): void {
-  const violates = (sample: string) => JAVASCRIPT_POLICY.some(([pattern]) => pattern.test(sample))
-  const missed = POLICY_VIOLATIONS.filter(sample => !violates(sample))
-  const flagged = POLICY_CLEAN.filter(violates)
-  if (missed.length || flagged.length)
-    throw new Error(`CSP scan self-test failed. Missed: ${missed.join(' | ') || 'none'}. Flagged: ${flagged.join(' | ') || 'none'}.`)
-}
-
 async function listFiles(directory: string, prefix = ''): Promise<string[]> {
   const files: string[] = []
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -83,24 +41,6 @@ async function listFiles(directory: string, prefix = ''): Promise<string[]> {
       throw new Error(`Unsupported UI output: ${relativePath}`)
   }
   return files
-}
-
-function assertHtmlPolicy(html: string): void {
-  for (const match of html.matchAll(HTML_SCRIPT_RE)) {
-    if (!HTML_SCRIPT_SOURCE_RE.test(match[1] ?? '') || match[2]?.trim())
-      throw new Error('UI output contains an inline script')
-  }
-  if (HTML_STYLE_ELEMENT_RE.test(html))
-    throw new Error('UI output contains an inline style element')
-  if (HTML_STYLE_ATTRIBUTE_RE.test(html))
-    throw new Error('UI output contains an inline style attribute')
-}
-
-function assertJavaScriptPolicy(path: string, content: string): void {
-  for (const [pattern, description] of JAVASCRIPT_POLICY) {
-    if (pattern.test(content))
-      throw new Error(`UI output contains ${description}: ${path}`)
-  }
 }
 
 function formatSize(bytes: number): string {
