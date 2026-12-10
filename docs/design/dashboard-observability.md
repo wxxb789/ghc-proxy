@@ -352,9 +352,13 @@ other load failure is a real error. The `/dashboard/api/` routes do not depend
 on the bundle.
 
 `scripts/build-ui.ts` fails the build rather than emit output the CSP would
-block. It rejects inline scripts, `<style>` elements, and inline style
-attributes in the HTML shell. In the compiled JavaScript it rejects `eval`,
-`new Function`, template style attributes, and runtime `<style>` elements. It
+block. Parsing the shell with jsdom, it rejects inline scripts (including
+blank, `javascript:` and `data:` sources), inline event-handler attributes,
+`<style>` elements, and inline style attributes, including inside `<template>`
+contents. It parses the compiled JavaScript with the TypeScript compiler and
+rejects `eval` and `new Function` (direct, indirect, and `call`/`apply` forms),
+static `style` element or attribute names (literal, concatenated, escaped, or
+case-folded), and template markup containing style elements or attributes. It
 also enforces gzip size budgets for JavaScript and CSS: exceeding a hard budget
 fails the build, and exceeding a soft budget prints a warning.
 
