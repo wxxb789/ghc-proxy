@@ -105,6 +105,9 @@ export function refreshCopilotTokenOnDemand(
   auth: CopilotTokenTarget,
   config: ClientConfig,
 ): Promise<boolean> {
+  if (!auth.githubToken)
+    return Promise.resolve(false)
+
   const pending = inFlightRefreshes.get(auth)
   if (pending)
     return pending
@@ -113,7 +116,6 @@ export function refreshCopilotTokenOnDemand(
   if (attemptedAt !== undefined && Date.now() - attemptedAt < ON_DEMAND_REFRESH_COOLDOWN_MS) {
     return Promise.resolve(auth.copilotTokenLastRefreshSucceeded === true)
   }
-  lastRefreshAttempts.set(auth, Date.now())
 
   const refresh = (async () => {
     try {
@@ -129,6 +131,9 @@ export function refreshCopilotTokenOnDemand(
       return false
     }
     finally {
+      // Start the cooldown when the attempt finishes, not when it starts: a
+      // retrying refresh can run longer than the cooldown itself.
+      lastRefreshAttempts.set(auth, Date.now())
       inFlightRefreshes.delete(auth)
     }
   })()

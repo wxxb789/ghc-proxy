@@ -158,15 +158,15 @@ describe('Dashboard CSRF guard', () => {
     expect(response.status).toBe(403)
   })
 
-  test('rejects a cross-site Sec-Fetch-Site and accepts same-origin', async () => {
+  test('rejects a cross-site Sec-Fetch-Site and accepts same-origin regardless of casing', async () => {
     const server = createServer()
     const crossSite = await server.handle(new Request('http://localhost/dashboard/api/overview', {
-      headers: { 'sec-fetch-site': 'cross-site' },
+      headers: { 'sec-fetch-site': 'Cross-Site' },
     }))
     expect(crossSite.status).toBe(403)
 
     const sameOrigin = await server.handle(new Request('http://localhost/dashboard/api/overview', {
-      headers: { 'sec-fetch-site': 'same-origin' },
+      headers: { 'sec-fetch-site': ' Same-Origin ' },
     }))
     expect(sameOrigin.status).toBe(200)
   })
@@ -200,6 +200,30 @@ describe('Dashboard CSRF guard', () => {
       method: 'DELETE',
     }))
     expect(removal.status).not.toBe(403)
+  })
+
+  test('rejects a non-JSON content type on bodyless Dashboard mutations', async () => {
+    const server = createServer()
+    const simpleRequestBodies = [
+      'text/plain',
+      'application/x-www-form-urlencoded',
+      'multipart/form-data; boundary=----x',
+    ]
+    for (const contentType of simpleRequestBodies) {
+      for (const pathname of ['/dashboard/api/m365/probe', '/dashboard/api/refresh']) {
+        const response = await server.handle(new Request(`http://localhost${pathname}`, {
+          method: 'POST',
+          headers: { 'content-type': contentType },
+        }))
+        expect(response.status).toBe(403)
+      }
+    }
+
+    const removal = await server.handle(new Request('http://localhost/dashboard/api/accounts/work', {
+      method: 'DELETE',
+      headers: { 'content-type': 'text/plain' },
+    }))
+    expect(removal.status).toBe(403)
   })
 
   test('does not answer OPTIONS /dashboard with a permissive preflight', async () => {

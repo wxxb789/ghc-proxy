@@ -122,6 +122,7 @@ export class CopilotClient {
       // An already-expired token guarantees a 401; refresh once here so the
       // dispatch that follows is the only upstream attempt.
       await refreshCopilotTokenOnDemand(this.auth, this.config)
+      this.syncCopilotApiBase()
     }
 
     const headers = options.extraHeaders
@@ -159,6 +160,7 @@ export class CopilotClient {
       // GitHub can revoke the token before its reported expiry. Retry the
       // request once with a refreshed token; concurrent 401s share one refresh.
       if (await refreshCopilotTokenOnDemand(this.auth, this.config)) {
+        this.syncCopilotApiBase()
         await response.body?.cancel().catch(() => {})
         queuedResponse.release()
         return this.request(path, errorMessage, {
@@ -190,6 +192,15 @@ export class CopilotClient {
     }
 
     return queuedResponse
+  }
+
+  /**
+   * A refresh can rotate `endpoints.api`; the client config was built at
+   * construction, so the retry would otherwise keep the old base URL.
+   */
+  private syncCopilotApiBase(): void {
+    if (this.auth.copilotApiBase)
+      this.config.copilotApiBase = this.auth.copilotApiBase
   }
 
   /** Fetch and parse JSON response */

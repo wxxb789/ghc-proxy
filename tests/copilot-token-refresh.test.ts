@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 
 import { CopilotClient } from '~/clients'
 import {
@@ -6,6 +6,7 @@ import {
   copilotRefreshDelayMs,
   MIN_COPILOT_REFRESH_DELAY_MS,
   nextCopilotRefreshDelayMs,
+  refreshCopilotTokenOnDemand,
 } from '~/clients/copilot-token'
 
 const TOKEN_RESPONSE = {
@@ -20,11 +21,11 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-function stubGitHubTokenFetch(onToken?: () => void) {
+function stubGitHubTokenFetch(onToken?: () => void, tokenResponse: object = TOKEN_RESPONSE) {
   globalThis.fetch = (async (input: string | URL | Request) => {
     if (String(input).endsWith('/copilot_internal/v2/token')) {
       onToken?.()
-      return Response.json(TOKEN_RESPONSE)
+      return Response.json(tokenResponse)
     }
     throw new Error(`Unexpected fetch: ${String(input)}`)
   }) as typeof fetch
@@ -121,5 +122,89 @@ describe('on-demand copilot token refresh', () => {
     expect(tokenFetches).toBe(1)
     expect(authorizations.filter(value => value === 'Bearer stale-token')).toHaveLength(2)
     expect(authorizations.filter(value => value === 'Bearer fresh-token')).toHaveLength(2)
+  })
+
+  test('retries a 401 against a rotated Copilot API base', async () => {
+    stubGitHubTokenFetch(undefined, {
+      ...TOKEN_RESPONSE,
+      endpoints: { api: 'https://rotated.example.test/' },
+    })
+    const urls: string[] = []
+    const auth = {
+      githubToken: 'github-token',
+      copilotToken: 'stale-token',
+      copilotTokenExpiresAt: Date.now() + 60_000,
+    }
+    const client = new CopilotClient(
+      auth,
+      {
+        accountType: 'individual',
+        vsCodeVersion: '1.99.0',
+        copilotApiBase: 'https://original.example.test',
+      },
+      {
+        fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+          urls.push(String(input))
+          return new Headers(init?.headers).get('authorization') === 'Bearer stale-token'
+            ? new Response('unauthorized', { status: 401 })
+            : Response.json(completion)
+        }) as typeof fetch,
+      },
+    )
+
+    await client.createChatCompletions(payload)
+
+    expect(urls).toEqual([
+      'https://original.example.test/chat/completions',
+      'https://rotated.example.test/chat/completions',
+    ])
+  })
+
+  test('does not contact GitHub when the auth object has no GitHub token', async () => {
+    let tokenFetches = 0
+    globalThis.fetch = (async () => {
+      tokenFetches++
+      return Response.json(TOKEN_RESPONSE)
+    }) as unknown as typeof fetch
+
+    const refreshed = await refreshCopilotTokenOnDemand(
+      { copilotToken: 'stale-token' },
+      { accountType: 'individual' },
+    )
+
+    expect(refreshed).toBe(false)
+    expect(tokenFetches).toBe(0)
+  })
+
+  test('starts the cooldown when the refresh finishes, not when it starts', async () => {
+    jest.useFakeTimers()
+    try {
+      jest.setSystemTime(1_000)
+      const gate = Promise.withResolvers<void>()
+      let tokenFetches = 0
+      globalThis.fetch = (async () => {
+        tokenFetches++
+        await gate.promise
+        return Response.json(TOKEN_RESPONSE)
+      }) as unknown as typeof fetch
+      const auth = {
+        githubToken: 'github-token',
+        copilotToken: 'stale-token',
+      }
+      const config = { accountType: 'individual' as const }
+
+      const first = refreshCopilotTokenOnDemand(auth, config)
+      // The refresh is still running long after the 5s cooldown would have
+      // expired had it been recorded at the start.
+      jest.setSystemTime(60_000)
+      gate.resolve()
+      expect(await first).toBe(true)
+
+      expect(await refreshCopilotTokenOnDemand(auth, config)).toBe(true)
+      expect(tokenFetches).toBe(1)
+    }
+    finally {
+      jest.useRealTimers()
+    }
   })
 })

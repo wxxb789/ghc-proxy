@@ -59,7 +59,9 @@ const BASE_HEADERS = {
  * type is rejected here before the handler sees it.
  *
  * Bodyless mutations (`probe`, `refresh`, the DELETE route) are absent on
- * purpose: the Dashboard UI sends them without a content type.
+ * purpose: the Dashboard UI sends them without a content type. Every mutating
+ * `/dashboard/api/*` request still rejects any Content-Type it does send that
+ * is not JSON, which blocks form and multipart simple-request CSRF.
  */
 const DASHBOARD_JSON_BODY_PATHS: Record<string, true> = {
   '/dashboard/api/accounts': true,
@@ -387,7 +389,7 @@ function rejectDashboardAccess(
   // `same-origin` is a Dashboard fetch; `none` is the address-bar navigation
   // that loads the shell. Any other value is a cross-site page driving the
   // API, and a missing header (curl, older agents) keeps the peer/host guard.
-  const fetchSite = request.headers.get('sec-fetch-site')
+  const fetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase()
   if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')
     return dashboardAccessDenied()
 
@@ -397,8 +399,13 @@ function rejectDashboardAccess(
 
   if (DASHBOARD_MUTATION_METHODS[request.method] === true) {
     const pathname = normalizeRequestPathname(requestUrl.pathname)
-    if (DASHBOARD_JSON_BODY_PATHS[pathname] === true && !isJsonContentType(request.headers.get('content-type')))
-      return dashboardAccessDenied()
+    if (pathname.startsWith('/dashboard/api/')) {
+      const contentType = request.headers.get('content-type')
+      if (contentType !== null && !isJsonContentType(contentType))
+        return dashboardAccessDenied()
+      if (DASHBOARD_JSON_BODY_PATHS[pathname] === true && contentType === null)
+        return dashboardAccessDenied()
+    }
   }
 }
 

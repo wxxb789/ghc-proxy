@@ -379,11 +379,13 @@ address to be loopback. The URL hostname must be `localhost`, any
 `*.localhost` name, or an explicit loopback IPv4/IPv6 address; `0.0.0.0` is
 rejected so the "0.0.0.0 Day" browser bypass cannot reach the Dashboard.
 Browser requests with a cross-origin `Origin` header receive 403, a present
-`Sec-Fetch-Site` must be `same-origin` or `none`, and mutating API routes that
-parse a JSON body require `Content-Type: application/json` (a charset suffix is
-allowed) so a cross-site form or `no-cors` fetch cannot drive them without a
-preflight. The peer check means a remote client cannot cross the boundary by
-claiming one of those Host values. CORS never answers Dashboard preflights:
+`Sec-Fetch-Site` must be `same-origin` or `none` (compared case-insensitively).
+Mutating API routes reject any `Content-Type` that is not `application/json`
+(a charset suffix is allowed), and routes that parse a body also require one,
+so a cross-site form or `no-cors` fetch cannot drive them without a preflight;
+bodyless mutations may omit the header. The peer check means a remote client
+cannot cross the boundary by claiming one of those Host values. CORS never
+answers Dashboard preflights:
 `OPTIONS /dashboard*` receives no `Access-Control-Allow-Origin`, so a foreign
 page cannot read anything even before the guard runs.
 
