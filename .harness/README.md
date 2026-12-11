@@ -19,59 +19,51 @@ never restates individual check commands.
 
 | Group | Checks |
 |-------|--------|
-| `lint` | `eslint`, `engines-node`, `eol`, `ci-parity` |
+| `lint` | `eslint`, `engines-node`, `eol`, `lockfile`, `secrets`, `ci-parity` |
 | `typecheck` | `typecheck` |
 | `test` | `unit-tests`, `ui-tests`, `harness-tests` |
 | `build` | `build`, `package-contents`, `packaged-smoke` |
 | `node-current` | `build`, `package-contents`, `packaged-smoke` |
 | `windows-bun-floor` | `build`, `package-contents`, `packaged-smoke` |
 
-Groups map 1:1 to the non-Docker jobs in `.github/workflows/ci.yml`; the
-`docker` job stays separate. `node-current` and `windows-bun-floor` run the
-same checks under their CI runtime matrix.
+Groups map 1:1 to non-Docker jobs in `.github/workflows/ci.yml`; the `docker`
+job stays separate. `node-current` and `windows-bun-floor` run the same build
+and packaged-smoke checks under their CI runtime matrix.
 
 ## Statuses and verdict
 
 Four statuses: `PASS`, `FAIL`, `SKIP`, `BOUNDARY`. Every check is required
-except `engines-node`, which is optional locally because a non-LTS Node cannot
-judge the latest-LTS baseline; under `CI=true` that condition is `FAIL` (fail
-closed). A non-`PASS` status on a required check is rewritten to `FAIL` before
-reporting and counting. Zero executed checks is a failure. Exit codes: `0`
-pass, `1` check failure, `2` bad invocation. A partial gate prints
-`GATE: PASS (partial: <ids>)`, never a bare pass.
+except `engines-node` and `secrets`, which may `SKIP` locally when non-LTS
+Node or `gitleaks` is absent; under `CI=true` both fail closed (`FAIL`). Any
+non-`PASS` status on a required check is rewritten to `FAIL`. Zero executed
+checks (including all-`SKIP`/`BOUNDARY`) is `FAIL`. Exit codes: `0` pass,
+`1` failure, `2` bad invocation. Partial passes print `GATE: PASS (partial: <ids>)`.
 
-`--json` emits one object with `schema_version: 1`, `ok`, `partial`, and
-`checks` (`id`, `status`, `detail`, `ms`). Human output is suppressed.
+`--json` emits `{"schema_version": 1, "ok", "partial", "checks": [{"id", "status", "detail", "ms"}]}`.
 
 ## CI wiring
 
-`.github/workflows/ci.yml` calls `bun run check --group <job>` once per
-non-Docker job. The `ci-parity` check parses `ci.yml` and every `release*.yml`
-with `Bun.YAML.parse` and fails if a job restates a check command, skips a
-declared group, disables a job/step, or sets `continue-on-error`; every release
-workflow must invoke the same alias, with an optional declared group.
+`.github/workflows/ci.yml` runs `bun run check --group <job>` once per
+non-Docker job with pinned `bun-version: 1.4.5` (`windows-bun-floor` pins
+`1.4.0`). `ci-parity` parses `ci.yml` and every `release*.yml` with
+`Bun.YAML.parse` and fails on restated commands, missing groups, disabled
+jobs/steps, or `continue-on-error`.
 
 ## Runtime and platform limits
 
-Harness code runs on Bun's native TypeScript runtime and uses only Bun/Node
-built-ins; it adds no dependency or lockfile. `lib/process.ts` resolves
-executables through case-insensitive `Path`/`PATHEXT` (never a bare
-extensionless shim before `PATHEXT` on Windows), refuses shell metacharacters
-for `.cmd`/`.bat` shims, redirects child output to temp files, and kills a
-timed-out process tree with `taskkill /PID <pid> /T /F` on Windows. Tracked
-text must be LF (`git ls-files --eol`).
+Harness code runs on Bun's native TypeScript runtime using only Bun/Node
+built-ins (no extra dependency or lockfile) and is typechecked by `tsc --noEmit`
+via root `tsconfig.json`. `lib/process.ts` uses `Bun.which` + `Bun.spawn`,
+refuses batch metacharacters for `.cmd`/`.bat` shims, captures stdio via temp
+files (`Bun.file().slice()`), and kills timed-out trees with `taskkill /T /F`
+on Windows. Tracked text must be LF (`git ls-files --eol`); `bun.lock` must be
+registry-neutral with no `sha1-` entries; `package-contents` verifies `.harness`
+is excluded from the npm tarball.
 
-`package-contents` runs `npm pack --dry-run` and fails if the tarball lists a
-`.harness` entry; `package.json` `files` stays an allowlist for `dist/`.
-
-Linux CI is not Windows evidence for runtime-specific changes; the
-`windows-bun-floor` job is.
+Linux CI is not Windows evidence; `windows-bun-floor` is.
 
 ## Not in the gate
 
 `scripts/probes/`, `scripts/matrix/live-compat-matrix.ts`, and
-`bun run matrix:live` need live Copilot credentials and spend upstream quota;
-no check invokes them. Docker image validation stays in the separate `docker`
-CI job.
-
-Waivers: none. Optional checks are declared in runner metadata.
+`bun run matrix:live` need live Copilot credentials and spend quota. Docker
+validation stays in the `docker` job. Waivers: none.

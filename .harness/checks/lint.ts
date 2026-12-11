@@ -1,13 +1,11 @@
 import type { CheckResult, CheckSpec } from '../lib/types'
 import fs from 'node:fs'
 import path from 'node:path'
-
 import process from 'node:process'
 import { verifyCiParity, verifyReleaseParity } from '../lib/ci-parity'
-import { CI_GROUPS, EXEMPT_CI_JOBS } from '../lib/groups'
-import { isRecord } from '../lib/guards'
 import { errorMessage, normalizeOutput, resolveExecutable, runCommand } from '../lib/process'
-import { commandResult, failureLines } from '../lib/result'
+import { commandResult, failureLines } from '../lib/runner'
+import { CI_GROUPS, EXEMPT_CI_JOBS, isRecord } from '../lib/types'
 
 export interface NodeProbe {
   major: number
@@ -24,6 +22,15 @@ const NON_LF_INDEX_MODES: Record<string, true> = { 'i/crlf': true, 'i/mixed': tr
 const ENGINES_NODE_PATTERN = /^>=\d+$/
 const WHITESPACE = /\s+/
 const RELEASE_WORKFLOW_PATTERN = /^release.*\.ya?ml$/
+const LOCKFILE_FORBIDDEN_PATTERNS: ReadonlyArray<{ label: string, pattern: RegExp }> = [
+  { label: 'corporate mirror URL (visualstudio.com)', pattern: /visualstudio\.com/i },
+  { label: 'corporate mirror URL (pkgs.dev.azure.com)', pattern: /pkgs\.dev\.azure\.com/i },
+  { label: 'corporate mirror URL (dev.azure.com)', pattern: /dev\.azure\.com/i },
+  { label: 'corporate mirror URL (packagefeedproxy)', pattern: /packagefeedproxy/i },
+  { label: 'internal tarball override', pattern: /\btarball:\s*["']?https?:\/\/(?!registry\.npmjs\.org\/)/i },
+  { label: 'non-neutral registry URL', pattern: /https?:\/\//i },
+  { label: 'SHA-1 integrity hash', pattern: /\bsha1-[A-Za-z0-9+/=]+/ },
+]
 
 export function parseNodeProbe(output: string): NodeProbe | undefined {
   try {
@@ -66,11 +73,8 @@ export function evaluateEnginesNode(enginesNode: unknown, probe: NodeProbe, ci =
 }
 
 function readNodeEngine(root: string): unknown {
-  const raw = fs.readFileSync(path.join(root, 'package.json'), 'utf8')
-  const packageJson: unknown = JSON.parse(raw)
-  if (!isRecord(packageJson) || !isRecord(packageJson.engines))
-    return undefined
-  return packageJson.engines.node
+  const packageJson: unknown = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+  return isRecord(packageJson) && isRecord(packageJson.engines) ? packageJson.engines.node : undefined
 }
 
 export function parseEolOutput(output: string): EolEntry[] {
@@ -92,17 +96,24 @@ export function eolViolations(entries: readonly EolEntry[]): EolEntry[] {
   return entries.filter(entry => Object.hasOwn(NON_LF_INDEX_MODES, entry.indexMode))
 }
 
-export const eslintCheck: CheckSpec = {
-  id: 'eslint',
-  title: 'Run ESLint over tracked sources',
-  groups: ['lint'],
-  async run(ctx) {
-    const result = await runCommand([process.execPath, 'run', 'lint:all'], {
-      cwd: ctx.root,
-      timeoutMs: 300_000,
-    })
-    return commandResult(result, 'ESLint passed')
-  },
+export function inspectLockfile(content: string, filename = 'bun.lock'): string[] {
+  const violations: string[] = []
+  const lines = normalizeOutput(content).split('\n')
+  for (const [index, line] of lines.entries()) {
+    for (const rule of LOCKFILE_FORBIDDEN_PATTERNS) {
+      if (rule.pattern.test(line)) {
+        violations.push(`${filename}:${index + 1}: ${rule.label}`)
+        break
+      }
+    }
+  }
+  return violations
+}
+
+export function gitleaksUnavailable(detail: string, ci: boolean): CheckResult {
+  return ci
+    ? { status: 'FAIL', detail: `${detail} (CI requires gitleaks secret scanning)` }
+    : { status: 'SKIP', detail }
 }
 
 export const enginesNodeCheck: CheckSpec = {
@@ -174,17 +185,70 @@ export const eolCheck: CheckSpec = {
   },
 }
 
+export const lockfileCheck: CheckSpec = {
+  id: 'lockfile',
+  title: 'Verify bun.lock has no corporate mirrors or SHA-1 hashes',
+  groups: ['lint'],
+  run(ctx) {
+    const lockfilePath = path.join(ctx.root, 'bun.lock')
+    let content: string
+    try {
+      content = fs.readFileSync(lockfilePath, 'utf8')
+    }
+    catch (error) {
+      return { status: 'FAIL', detail: `cannot read bun.lock: ${errorMessage(error)}` }
+    }
+
+    if (content.trim().length === 0)
+      return { status: 'FAIL', detail: 'bun.lock is empty' }
+
+    const violations = inspectLockfile(content)
+    if (violations.length === 0)
+      return { status: 'PASS', detail: 'bun.lock is registry-neutral with no SHA-1 entries' }
+
+    return {
+      status: 'FAIL',
+      detail: `${violations.length} lockfile hygiene violation(s)`,
+      lines: violations,
+    }
+  },
+}
+
+export const secretsCheck: CheckSpec = {
+  id: 'secrets',
+  title: 'Scan tracked files for leaked secrets with gitleaks',
+  groups: ['lint'],
+  optional: true,
+  async run(ctx) {
+    const ci = process.env.CI === 'true'
+    const gitleaks = resolveExecutable('gitleaks')
+    if (!gitleaks)
+      return gitleaksUnavailable('gitleaks is not on PATH', ci)
+
+    const configPath = path.join(ctx.root, '.gitleaks.toml')
+    if (!fs.existsSync(configPath))
+      return { status: 'FAIL', detail: '.gitleaks.toml is missing' }
+
+    const result = await runCommand(
+      [gitleaks, 'dir', '--no-banner', '--redact', '--config', configPath, ctx.root],
+      { cwd: ctx.root, timeoutMs: 120_000 },
+    )
+    if (result.setupError)
+      return gitleaksUnavailable(result.setupError, ci)
+    return commandResult(result, 'gitleaks found no secrets')
+  },
+}
+
 export const ciParityCheck: CheckSpec = {
   id: 'ci-parity',
   title: 'Verify CI jobs delegate to harness groups',
   groups: ['lint'],
   async run(ctx) {
-    const workflowPath = path.join(ctx.root, '.github', 'workflows', 'ci.yml')
+    const workflowsDirectory = path.join(ctx.root, '.github', 'workflows')
     let workflow: string
     let releaseWorkflows: Array<{ name: string, yaml: string }>
     try {
-      workflow = fs.readFileSync(workflowPath, 'utf8')
-      const workflowsDirectory = path.join(ctx.root, '.github', 'workflows')
+      workflow = fs.readFileSync(path.join(workflowsDirectory, 'ci.yml'), 'utf8')
       releaseWorkflows = fs.readdirSync(workflowsDirectory)
         .filter(name => RELEASE_WORKFLOW_PATTERN.test(name))
         .sort()

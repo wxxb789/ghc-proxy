@@ -50,6 +50,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Install gitleaks
+        run: bun run .harness/lib/install-gitleaks.ts
+
       - name: Run release validation gate
         run: bun run check
 

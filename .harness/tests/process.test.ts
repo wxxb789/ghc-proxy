@@ -14,22 +14,20 @@ import {
 
 const tempDirectories: string[] = []
 
-function makeTempDirectory(): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ghc-harness-process-'))
+function makeTempDirectory(prefix = 'ghc-harness-process-'): string {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   tempDirectories.push(directory)
   return directory
 }
 
-function envWithPath(directory: string, pathext = '.CMD'): Record<string, string | undefined> {
+function envWithPath(directory: string): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = {}
   for (const [key, value] of Object.entries(process.env)) {
-    const upper = key.toUpperCase()
-    if (upper === 'PATH' || upper === 'PATHEXT')
+    if (key.toUpperCase() === 'PATH')
       continue
     env[key] = value
   }
   env.PATH = directory
-  env.PATHEXT = pathext
   return env
 }
 
@@ -43,116 +41,55 @@ describe('line endings and executables', () => {
     expect(normalizeOutput('a\r\nb\rc')).toBe('a\nb\nc')
   })
 
-  test('honors PATHEXT order and never falls back to an extensionless shim', () => {
+  test('resolves executables from quoted PATH and ignores extensionless shims on Windows', () => {
     const directory = makeTempDirectory()
-    fs.writeFileSync(path.join(directory, 'tool.cmd'), '')
-    fs.writeFileSync(path.join(directory, 'tool.exe'), '')
-    fs.writeFileSync(path.join(directory, 'tool'), '')
+    if (process.platform === 'win32') {
+      fs.writeFileSync(path.join(directory, 'tool.cmd'), '')
+      fs.writeFileSync(path.join(directory, 'tool'), '')
 
-    const options = {
-      platform: 'win32' as const,
-      env: { Path: `"${directory}"`, PATHEXT: '.cmd;.exe' },
+      expect(resolveExecutable('tool', { env: { Path: `"${directory}"` } }))
+        .toBe(path.join(directory, 'tool.cmd'))
+
+      fs.rmSync(path.join(directory, 'tool.cmd'))
+      expect(resolveExecutable('tool', { env: { Path: `"${directory}"` } })).toBeUndefined()
     }
-    expect(resolveExecutable('tool', options)).toBe(path.join(directory, 'tool.cmd'))
-
-    fs.rmSync(path.join(directory, 'tool.cmd'))
-    expect(resolveExecutable('tool', options)).toBe(path.join(directory, 'tool.exe'))
-
-    fs.rmSync(path.join(directory, 'tool.exe'))
-    expect(resolveExecutable('tool', options)).toBeUndefined()
+    else {
+      const tool = path.join(directory, 'tool')
+      fs.writeFileSync(tool, '#!/bin/sh\nexit 0\n')
+      fs.chmodSync(tool, 0o755)
+      expect(resolveExecutable('tool', { env: { PATH: directory } })).toBe(tool)
+    }
   })
 
-  test('handles case-insensitive PATH and PATHEXT keys', () => {
-    const directory = makeTempDirectory()
-    fs.writeFileSync(path.join(directory, 'tool.exe'), '')
-    expect(resolveExecutable('tool', {
-      platform: 'win32',
-      env: { PATH: directory, pathext: '.exe' },
-    })?.toLowerCase()).toBe(path.join(directory, 'tool.exe').toLowerCase())
-  })
-
-  test('preserves PATHEXT casing instead of inventing lowercase variants', () => {
-    const directory = makeTempDirectory()
-    const tool = path.join(directory, 'tool.exe')
-    const isFile = (candidate: string) => candidate === tool
-
-    expect(resolveExecutable('tool', {
-      platform: 'win32',
-      env: { PATH: directory, PATHEXT: '.EXE' },
-      isFile,
-    })).toBeUndefined()
-    expect(resolveExecutable('tool', {
-      platform: 'win32',
-      env: { PATH: directory, PATHEXT: '.exe' },
-      isFile,
-    })).toBe(tool)
-  })
-
-  test('prefers the exact-case PATH over a conflicting Path', () => {
+  test('prefers exact-case PATH over a conflicting Path key', () => {
     const other = makeTempDirectory()
     const custom = makeTempDirectory()
-    fs.writeFileSync(path.join(custom, 'tool.cmd'), '')
+    const filename = process.platform === 'win32' ? 'tool.cmd' : 'tool'
+    const filePath = path.join(custom, filename)
+    fs.writeFileSync(filePath, process.platform === 'win32' ? '' : '#!/bin/sh\n')
+    if (process.platform !== 'win32')
+      fs.chmodSync(filePath, 0o755)
 
-    expect(resolveExecutable('tool', {
-      platform: 'win32',
-      env: { Path: other, PATH: custom, PATHEXT: '.cmd' },
-    })).toBe(path.join(custom, 'tool.cmd'))
-
-    expect(resolveExecutable('tool', {
-      platform: 'win32',
-      env: { Path: other, path: custom, PATHEXT: '.cmd' },
-    })).toBe(path.join(custom, 'tool.cmd'))
+    expect(resolveExecutable('tool', { env: { Path: other, PATH: custom } })).toBe(filePath)
   })
 
-  test('probes PATHEXT for dotted executable names', () => {
+  test('does not fall back to process.cwd() for relative paths when cwd is omitted', () => {
     const directory = makeTempDirectory()
     const bin = path.join(directory, 'bin')
     fs.mkdirSync(bin)
-    fs.writeFileSync(path.join(bin, 'my.tool.cmd'), '')
-    fs.writeFileSync(path.join(directory, 'python3.12.exe'), '')
+    const filename = process.platform === 'win32' ? 'reltool.cmd' : 'reltool'
+    const filePath = path.join(bin, filename)
+    fs.writeFileSync(filePath, process.platform === 'win32' ? '' : '#!/bin/sh\n')
+    if (process.platform !== 'win32')
+      fs.chmodSync(filePath, 0o755)
 
-    expect(resolveExecutable('./bin/my.tool', {
-      platform: 'win32',
-      env: { PATH: '', PATHEXT: '.cmd' },
-      cwd: directory,
-    })).toBe(path.join(bin, 'my.tool.cmd'))
-
-    expect(resolveExecutable('python3.12', {
-      platform: 'win32',
-      env: { PATH: directory, PATHEXT: '.exe' },
-    })).toBe(path.join(directory, 'python3.12.exe'))
-  })
-
-  test('does not apply PATHEXT on POSIX', () => {
-    const directory = makeTempDirectory()
-    fs.writeFileSync(path.join(directory, 'tool.exe'), '')
-    expect(resolveExecutable('tool', { platform: 'linux', env: { PATH: directory } })).toBeUndefined()
+    expect(resolveExecutable('./bin/reltool', { env: { PATH: '' } })).toBeUndefined()
+    expect(resolveExecutable('./bin/reltool', { env: { PATH: '' }, cwd: directory })).toBe(filePath)
   })
 
   test('returns undefined for a missing executable', () => {
-    const directory = makeTempDirectory()
-    expect(resolveExecutable('missing-tool', {
-      platform: 'win32',
-      env: { PATH: directory, PATHEXT: '.EXE' },
-    })).toBeUndefined()
-  })
-
-  test('resolves path-qualified Windows commands through PATHEXT', () => {
-    const directory = makeTempDirectory()
-    const bin = path.join(directory, 'bin')
-    fs.mkdirSync(bin)
-    fs.writeFileSync(path.join(bin, 'eslint.cmd'), '')
-    fs.writeFileSync(path.join(bin, 'eslint'), '')
-
-    const options = {
-      platform: 'win32' as const,
-      env: { PATH: '', PATHEXT: '.cmd' },
-      cwd: directory,
-    }
-    expect(resolveExecutable('./bin/eslint', options)).toBe(path.join(bin, 'eslint.cmd'))
-
-    fs.rmSync(path.join(bin, 'eslint.cmd'))
-    expect(resolveExecutable('./bin/eslint', options)).toBeUndefined()
+    expect(resolveExecutable('ghc-harness-definitely-missing', { env: { PATH: makeTempDirectory() } }))
+      .toBeUndefined()
   })
 })
 
@@ -184,8 +121,7 @@ describe('subprocess plumbing', () => {
   })
 
   test('kills a timed-out child and reports the timeout', async () => {
-    // Real clock is the subject: this exercises the subprocess deadline and
-    // process-tree kill, which fake timers cannot drive across a child process.
+    // Real clock is required: subprocess deadline and OS process-tree kill cannot use fake timers.
     const started = performance.now()
     const result = await runCommand(
       [process.execPath, '-e', 'setTimeout(() => {}, 60000)'],
@@ -223,5 +159,21 @@ describe('subprocess plumbing', () => {
     })
     expect(result.exitCode).toBe(0)
     expect(result.stdout.trim()).toBe('env-ok')
+  })
+
+  test('runs a .cmd shim with spaces in both path and arguments on Windows', async () => {
+    if (process.platform !== 'win32')
+      return
+    const directory = makeTempDirectory('ghc harness space ')
+    const shim = path.join(directory, 'echo args.cmd')
+    fs.writeFileSync(shim, '@echo off\r\necho arg1=[%~1] arg2=[%~2]\r\n')
+
+    const result = await runCommand([shim, 'hello world', 'second arg'], {
+      cwd: directory,
+      timeoutMs: 30_000,
+    })
+    expect(result.setupError).toBeUndefined()
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.trim()).toBe('arg1=[hello world] arg2=[second arg]')
   })
 })
