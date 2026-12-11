@@ -121,7 +121,10 @@ export class CopilotClient {
     ) {
       // An already-expired token guarantees a 401; refresh once here so the
       // dispatch that follows is the only upstream attempt.
-      await refreshCopilotTokenOnDemand(this.auth, this.config)
+      await waitForRefresh(
+        refreshCopilotTokenOnDemand(this.auth, this.config),
+        options.signal,
+      )
       this.syncCopilotApiBase()
     }
 
@@ -157,12 +160,26 @@ export class CopilotClient {
       && !options.retriedAfterUnauthorized
       && !options.signal?.aborted
     ) {
+      // The upstream exchange already ended, so free the slot before a shared
+      // refresh that can retry for 75s; the caller's abort must not wait on it.
+      queuedResponse.release()
+      let refreshed: boolean
+      try {
+        refreshed = await waitForRefresh(
+          refreshCopilotTokenOnDemand(this.auth, this.config),
+          options.signal,
+        )
+      }
+      catch (error) {
+        await response.body?.cancel().catch(() => {})
+        throw error
+      }
+
       // GitHub can revoke the token before its reported expiry. Retry the
       // request once with a refreshed token; concurrent 401s share one refresh.
-      if (await refreshCopilotTokenOnDemand(this.auth, this.config)) {
+      if (refreshed) {
         this.syncCopilotApiBase()
         await response.body?.cancel().catch(() => {})
-        queuedResponse.release()
         return this.request(path, errorMessage, {
           ...options,
           retriedAfterUnauthorized: true,
@@ -609,6 +626,32 @@ export function isNonStreamingResponse(
   response: Awaited<ReturnType<CopilotClient['createChatCompletions']>>,
 ): response is CapiChatCompletionResponse {
   return Object.hasOwn(response, 'choices')
+}
+
+/**
+ * Wait for the shared on-demand refresh without making this request
+ * uncancellable. The refresh keeps running for other waiters; only this
+ * request's wait ends when its signal aborts.
+ */
+async function waitForRefresh(
+  pending: Promise<boolean>,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (!signal)
+    return pending
+
+  signal.throwIfAborted()
+  const aborted = Promise.withResolvers<never>()
+  const onAbort = () => aborted.reject(signal.reason)
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    // Re-check after registering: an abort in between would not fire the listener.
+    signal.throwIfAborted()
+    return await Promise.race([pending, aborted.promise])
+  }
+  finally {
+    signal.removeEventListener('abort', onAbort)
+  }
 }
 
 function withRelease<T>(

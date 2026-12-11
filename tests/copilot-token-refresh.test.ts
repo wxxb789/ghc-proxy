@@ -8,6 +8,7 @@ import {
   nextCopilotRefreshDelayMs,
   refreshCopilotTokenOnDemand,
 } from '~/clients/copilot-token'
+import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 
 const TOKEN_RESPONSE = {
   token: 'fresh-token',
@@ -206,5 +207,74 @@ describe('on-demand copilot token refresh', () => {
     finally {
       jest.useRealTimers()
     }
+  })
+})
+
+describe('abortable on-demand refresh', () => {
+  function stubSlowTokenFetch() {
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      if (String(input).endsWith('/copilot_internal/v2/token')) {
+        started.resolve()
+        await release.promise
+        return Response.json(TOKEN_RESPONSE)
+      }
+      throw new Error(`Unexpected fetch: ${String(input)}`)
+    }) as unknown as typeof fetch
+    return { started: started.promise, release: release.resolve }
+  }
+
+  test('cancels a 401 wait on a slow refresh and frees the queue slot', async () => {
+    const refresh = stubSlowTokenFetch()
+    const requestQueue = new UpstreamRequestQueue({ concurrency: 1, maxRetries: 0 })
+    const controller = new AbortController()
+    const client = new CopilotClient(
+      {
+        githubToken: 'github-token',
+        copilotToken: 'stale-token',
+        copilotTokenExpiresAt: Date.now() + 60_000,
+      },
+      { accountType: 'individual', vsCodeVersion: '1.99.0' },
+      {
+        requestQueue,
+        fetch: (async () => new Response('unauthorized', { status: 401 })) as unknown as typeof fetch,
+      },
+    )
+
+    const pending = client.createChatCompletions(payload, { signal: controller.signal })
+    await refresh.started
+    expect(requestQueue.snapshot().active).toBe(0)
+
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    refresh.release()
+  })
+
+  test('cancels an expired-token refresh before dispatch', async () => {
+    const refresh = stubSlowTokenFetch()
+    let upstreamCalls = 0
+    const controller = new AbortController()
+    const client = new CopilotClient(
+      {
+        githubToken: 'github-token',
+        copilotToken: 'expired-token',
+        copilotTokenExpiresAt: Date.now() - 1,
+      },
+      { accountType: 'individual', vsCodeVersion: '1.99.0' },
+      {
+        fetch: (async () => {
+          upstreamCalls++
+          return Response.json(completion)
+        }) as unknown as typeof fetch,
+      },
+    )
+
+    const pending = client.createChatCompletions(payload, { signal: controller.signal })
+    await refresh.started
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(upstreamCalls).toBe(0)
+    refresh.release()
   })
 })
