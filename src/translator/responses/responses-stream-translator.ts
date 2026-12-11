@@ -18,11 +18,17 @@ import type {
 } from '~/types'
 import {
   FunctionCallArgumentsValidationError,
+  MAX_STRING_WHITESPACE,
+  MAX_STRUCTURAL_WHITESPACE,
   updateWhitespaceRunState,
 } from './function-call-stream-guard'
 import { THINKING_TEXT } from './response-items'
 import { translateResponsesToAnthropic } from './responses-to-anthropic'
 import { SignatureCodec } from './signature-codec'
+
+function summaryPartKey(outputIndex: number, summaryIndex: number): string {
+  return `${outputIndex}:${summaryIndex}`
+}
 
 export class ResponsesStreamTranslator {
   private readonly state: ResponsesStreamState = {
@@ -32,6 +38,7 @@ export class ResponsesStreamTranslator {
     activeScalarBlockKey: null,
     activeScalarBlockIndex: null,
     blockHasDelta: new Set(),
+    summaryPartHasDelta: new Set(),
     functionCallStateByOutputIndex: new Map(),
   }
 
@@ -289,6 +296,7 @@ export class ResponsesStreamTranslator {
       },
     })
     this.state.blockHasDelta.add(blockIndex)
+    this.state.summaryPartHasDelta.add(summaryPartKey(rawEvent.output_index, rawEvent.summary_index))
     return events
   }
 
@@ -301,7 +309,10 @@ export class ResponsesStreamTranslator {
 
     const events: Array<AnthropicStreamEventData> = []
     const blockIndex = this.openThinkingBlock(rawEvent.output_index, events)
-    if (!this.state.blockHasDelta.has(blockIndex)) {
+    // Per part, not per block: `summary_index > 0` may arrive only as `.done`
+    // while the block already has deltas from an earlier summary part.
+    const partKey = summaryPartKey(rawEvent.output_index, rawEvent.summary_index)
+    if (!this.state.summaryPartHasDelta.has(partKey)) {
       events.push({
         type: 'content_block_delta',
         index: blockIndex,
@@ -310,8 +321,13 @@ export class ResponsesStreamTranslator {
           thinking: rawEvent.text,
         },
       })
+      this.state.summaryPartHasDelta.add(partKey)
+      this.state.blockHasDelta.add(blockIndex)
     }
-    this.closeScalarBlock(`thinking:${rawEvent.output_index}`, events)
+    // The block stays open until `response.output_item.done` attaches the
+    // encrypted signature. Closing here split one reasoning item into an
+    // unsigned thinking block plus an empty signed one, so a replayed history
+    // lost the summary (non-streaming translation emits a single block).
     return events
   }
 
@@ -340,16 +356,13 @@ export class ResponsesStreamTranslator {
       )
     }
 
-    const { nextCount, exceeded } = updateWhitespaceRunState(
-      functionCallState.consecutiveWhitespaceCount,
-      rawEvent.delta,
-    )
-    if (exceeded) {
+    if (updateWhitespaceRunState(functionCallState.whitespace, rawEvent.delta)) {
       return this.handleFunctionCallArgumentsValidationError(
-        new FunctionCallArgumentsValidationError('Received function call arguments delta containing more than 20 consecutive whitespace characters.'),
+        new FunctionCallArgumentsValidationError(
+          `Received function call arguments delta containing more than ${MAX_STRUCTURAL_WHITESPACE} consecutive whitespace characters outside a JSON string, or more than ${MAX_STRING_WHITESPACE} inside one.`,
+        ),
       )
     }
-    functionCallState.consecutiveWhitespaceCount = nextCount
 
     events.push({
       type: 'content_block_delta',
@@ -477,7 +490,7 @@ export class ResponsesStreamTranslator {
         blockIndex,
         toolCallId: params.toolCallId ?? `tool_call_${blockIndex}`,
         name: params.name ?? 'function',
-        consecutiveWhitespaceCount: 0,
+        whitespace: { consecutiveWhitespaceCount: 0, inString: false, escaped: false },
         started: false,
         closed: false,
       }

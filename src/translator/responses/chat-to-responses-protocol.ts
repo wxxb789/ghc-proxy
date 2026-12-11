@@ -15,6 +15,7 @@ import type {
 
 import { randomUUID } from 'node:crypto'
 import { TranslationFailure } from '~/translator/anthropic/translation-issue'
+import { isRecord } from '~/util/record'
 
 export type RecordValue = Record<string, unknown>
 
@@ -58,10 +59,6 @@ interface FinishStatusMapping {
   incompleteDetails: ResponseIncompleteDetails | null
   message?: string
   errorKind?: string
-}
-
-export function isRecord(value: unknown): value is RecordValue {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export function makeResponseId(prefix: string): string {

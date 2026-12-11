@@ -295,6 +295,13 @@ Client Response
 Any error escaping the above with its own plausible status (400-599) keeps that
 status; everything else becomes 500.
 
+`toErrorResponse()` also owns the wire dialect: when it receives the failing
+request and the path is `/v1/messages` or `/v1/messages/count_tokens`, it wraps
+the body as `{ "type": "error", "error": { ... } }`. That is the same envelope
+`handleMessagesCore` used to apply locally, so parse failures and
+`count_tokens` rejections answer in the dialect their surface promises instead
+of leaking the OpenAI one.
+
 ## Health Check
 
 `GET /health` returns a lightweight status object for operational monitoring:
@@ -338,8 +345,8 @@ The Responses emulator state store enforces a hard cap of **10,000 total entries
 
 The server registers `SIGTERM` and `SIGINT` handlers in `src/start.ts`. On either signal, the shutdown sequence:
 
-1. Cleans up account resources and Copilot token refresh timers
-2. Awaits the runtime listener's `close()` to drain the HTTP server on either Bun or Node
+1. Awaits the runtime listener's `close()` to stop accepting requests and drain the HTTP server on either Bun or Node
+2. Cleans up account resources and Copilot token refresh timers
 3. Exits with code 0
 
 This ensures no orphaned timers or dangling connections survive a clean shutdown.

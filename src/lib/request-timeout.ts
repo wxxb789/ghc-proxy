@@ -10,7 +10,3 @@ export function disableIdleTimeout(
     server.timeout(request, 0)
   }
 }
-
-export function hasStreamingResponsesQuery(request: Pick<Request, 'url'>): boolean {
-  return new URL(request.url).searchParams.get('stream') === 'true'
-}

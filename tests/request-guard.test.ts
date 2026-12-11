@@ -9,7 +9,7 @@ import { authStore, rateLimiter } from '~/state'
 function createGuardApp() {
   return new Elysia()
     .error({ HTTP: HTTPError })
-    .onError(({ code, error }) => toErrorResponse({ code, error }))
+    .onError(({ code, error, request }) => toErrorResponse({ code, error, request }))
     .use(requestGuardPlugin)
     .get('/guarded', () => 'guarded', { guarded: true })
     .get('/guarded-off', () => 'off', { guarded: false })

@@ -8,6 +8,7 @@ import type { Model } from '~/types'
 
 import consola from 'consola'
 import { StrategyRegistry } from '~/dispatch'
+import { debugJson } from '~/lib/debug-log'
 import { throwInvalidRequestError, withTranslationErrors } from '~/lib/error'
 import { runStrategy } from '~/lib/execution-strategy'
 import { appendModelStepInPlace } from '~/lib/request-logger'
@@ -196,12 +197,7 @@ const chatCompletionsEntry: StrategyEntry<StrategyContext> = {
       '-> Copilot model:',
       plan.resolvedModel,
     )
-    if (consola.level >= 4) {
-      consola.debug(
-        'Planned Copilot request payload:',
-        JSON.stringify(plan.payload),
-      )
-    }
+    debugJson('Planned Copilot request payload:', plan.payload)
 
     const strategy = createMessagesViaChatCompletionsStrategy(
       ctx.copilotClient,

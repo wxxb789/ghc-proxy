@@ -22,6 +22,7 @@ import type {
 } from '~/types'
 
 import { TranslationFailure } from '~/translator/anthropic/translation-issue'
+import { isRecord } from '~/util/record'
 import {
   buildMessageItem,
   buildOutputItems,
@@ -29,7 +30,6 @@ import {
   buildTextBlock,
   buildToolItem,
   invalidUpstream,
-  isRecord,
   makeResponseId,
   mapFinishStatus,
   parseUpstreamUsage,

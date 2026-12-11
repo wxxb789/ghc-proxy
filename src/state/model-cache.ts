@@ -43,14 +43,32 @@ const MODELS_BLOCKING_NATIVE_STRUCTURED_OUTPUT = new Set([
 
 export class ModelCache {
   private models?: ModelsResponse
+  private byId?: ReadonlyMap<string, Model>
+  private byNormalizedId?: ReadonlyMap<string, string>
+  private idSet?: ReadonlySet<string>
   private vsCodeVersion?: string
 
   cacheModels(models: ModelsResponse): void {
     this.models = models
+    const byId = new Map<string, Model>()
+    const byNormalizedId = new Map<string, string>()
+    for (const model of models.data) {
+      byId.set(model.id, model)
+      const normalized = model.id.replaceAll('.', '-')
+      if (!byNormalizedId.has(normalized)) {
+        byNormalizedId.set(normalized, model.id)
+      }
+    }
+    this.byId = byId
+    this.byNormalizedId = byNormalizedId
+    this.idSet = new Set(byId.keys())
   }
 
   clearModels(): void {
     this.models = undefined
+    this.byId = undefined
+    this.byNormalizedId = undefined
+    this.idSet = undefined
   }
 
   getModels(): ModelsResponse | undefined {
@@ -70,11 +88,28 @@ export class ModelCache {
   }
 
   findById(modelId: string): Model | undefined {
-    return this.models?.data.find(model => model.id === modelId)
+    return this.byId?.get(modelId)
+  }
+
+  /**
+   * Resolve a model ID with dash/dot equivalence, e.g. the catalog's
+   * `claude-sonnet-4.5` for a client-sent `claude-sonnet-4-5`.
+   * Returns the exact request when it already names a cached model.
+   */
+  findByNormalizedId(modelId: string): string | undefined {
+    if (!this.models)
+      return undefined
+    if (this.byId?.has(modelId))
+      return modelId
+    return this.byNormalizedId?.get(modelId.replaceAll('.', '-'))
   }
 
   getModelIds(): Array<string> {
     return this.models?.data.map(model => model.id) ?? []
+  }
+
+  getModelIdSet(): ReadonlySet<string> | undefined {
+    return this.idSet
   }
 
   supportsEndpoint(model: Model | undefined, endpoint: string): boolean {

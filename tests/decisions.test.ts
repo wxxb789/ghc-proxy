@@ -62,7 +62,7 @@ const validResponse = {
 function createDecisionsApp() {
   return new Elysia()
     .error({ HTTP: HTTPError })
-    .onError(({ code, error }) => toErrorResponse({ code, error }))
+    .onError(({ code, error, request }) => toErrorResponse({ code, error, request }))
     .use(createDecisionRoutes())
     .group('/v1', app => app.use(createDecisionRoutes()))
 }

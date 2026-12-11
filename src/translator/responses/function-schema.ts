@@ -1,6 +1,4 @@
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isRecord } from '~/util/record'
 
 const COPILOT_UNSUPPORTED_SCHEMA_ANNOTATIONS = new Set([
   '$schema',

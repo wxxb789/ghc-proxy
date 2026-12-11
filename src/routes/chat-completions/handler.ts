@@ -2,7 +2,7 @@ import type { ChatCompletionsStrategyContext } from './strategy-registry'
 import type { PipelineResult } from '~/pipeline/runner'
 import type { ChatCompletionsPayload } from '~/types'
 
-import consola from 'consola'
+import { debugJson } from '~/lib/debug-log'
 import { throwInvalidRequestError } from '~/lib/error'
 import { runPipeline } from '~/pipeline/runner'
 import { modelCache, runtimeStore } from '~/state'
@@ -31,7 +31,7 @@ export async function handleCompletionCore(
       strategyRegistry: chatCompletionsStrategyRegistry,
       checkFallbackTarget: checkChatCompletionsFallbackTarget,
       afterIngest({ payload }) {
-        consola.debug('Request payload:', JSON.stringify(payload).slice(-400))
+        debugJson('Request payload:', payload, { tail: 400 })
         // Side-effect-only hook: forward the ingested payload unchanged (the
         // runner requires a returned payload; this is the no-substitution case).
         return payload
@@ -41,7 +41,7 @@ export async function handleCompletionCore(
           throwInvalidRequestError('This model only supports Images. Use /v1/images/generations or /v1/images/edits.', 'model')
         if (payload.max_tokens == null) {
           payload.max_tokens = selectedModel?.capabilities.limits.max_output_tokens
-          consola.debug('Set max_tokens to:', JSON.stringify(payload.max_tokens))
+          debugJson('Set max_tokens to:', payload.max_tokens)
           if (payload.max_tokens != null)
             runtimeStore.requests.recordEffect(requestId, 'chat.max_tokens_defaulted')
         }

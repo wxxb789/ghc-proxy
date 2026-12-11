@@ -273,7 +273,7 @@ describe('onEvent — thinking streaming', () => {
     expect((blockDelta.delta as { type: 'thinking_delta', thinking: string }).thinking).toBe('Let me think')
   })
 
-  test('reasoning_summary_text.done after deltas skips re-append', () => {
+  test('reasoning_summary_text.done after deltas skips re-append and keeps the block open', () => {
     const translator = new ResponsesStreamTranslator()
     translator.onEvent(createdEvent())
     translator.onEvent(thinkingDeltaEvent('thinking content'))
@@ -283,8 +283,10 @@ describe('onEvent — thinking streaming', () => {
     const deltas = events.filter(e => e.type === 'content_block_delta')
     expect(deltas).toHaveLength(0)
 
+    // The signature arrives with `response.output_item.done`; closing here
+    // split the item into two thinking blocks.
     const stops = events.filter(e => e.type === 'content_block_stop')
-    expect(stops).toHaveLength(1)
+    expect(stops).toHaveLength(0)
   })
 
   test('reasoning_summary_text.done without prior delta appends text', () => {

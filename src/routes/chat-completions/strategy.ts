@@ -3,8 +3,8 @@ import type { CopilotClient } from '~/clients'
 import type { CapiChatCompletionChunk, CapiExecutionPlan } from '~/core/capi'
 import type { ExecutionStrategy, SSEStreamChunk } from '~/lib/execution-strategy'
 
-import consola from 'consola'
 import { isNonStreamingResponse } from '~/clients'
+import { debugJson } from '~/lib/debug-log'
 import { passthroughSSEChunk } from '~/lib/execution-strategy'
 
 type ChatCompletionsResult = Awaited<ReturnType<CopilotClient['createChatCompletions']>>
@@ -29,12 +29,12 @@ export function createChatCompletionsStrategy(
     },
 
     translateResult(result) {
-      consola.debug('Non-streaming response:', JSON.stringify(result))
+      debugJson('Non-streaming response:', result)
       return adapter.fromCapiResponse(result as Exclude<ChatCompletionsResult, AsyncIterable<SSEStreamChunk>>)
     },
 
     translateStreamChunk(chunk) {
-      consola.debug('Streaming chunk:', JSON.stringify(chunk))
+      debugJson('Streaming chunk:', chunk)
       if (chunk.data === '[DONE]') {
         return passthroughSSEChunk(chunk, chunk.data)
       }

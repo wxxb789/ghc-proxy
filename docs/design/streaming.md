@@ -166,10 +166,18 @@ but has no protocol error hook; the public Responses path preserves malformed
 non-terminal event data rather than validating every frame.
 
 Within the Responses-to-Anthropic translator, completed function-call blocks
-cannot be reopened, and more than 20 consecutive whitespace characters in an
-arguments delta terminate translation with an Anthropic `error` event. A
-terminal upstream `response.failed` event is also translated to an Anthropic
-error and marks the observed request failed.
+cannot be reopened. The whitespace guard is JSON-string aware: more than 20
+consecutive structural whitespace characters (outside a JSON string) or more
+than 256 inside one terminate translation with an Anthropic `error` event, so
+indented code, YAML, and tables inside `bash`/`edit`/`write` arguments stream
+normally while a runaway whitespace loop still aborts. A terminal upstream
+`response.failed` event is also translated to an Anthropic error and marks the
+observed request failed.
+
+Reasoning summaries keep their `thinking` block open through
+`response.reasoning_summary_text.done`; `response.output_item.done` attaches the
+encrypted signature and closes it, matching the non-streaming translator and
+keeping multiple `summary_index` parts in one signed block.
 
 Client cancellation is a delivery outcome. `runStrategy()` suppresses both the
 stream-error observer and strategy `onStreamError()` when the client signal is

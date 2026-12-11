@@ -1,8 +1,10 @@
+import type { WhitespaceRunState } from './function-call-stream-guard'
+
 export interface FunctionCallStreamState {
   blockIndex: number
   toolCallId: string
   name: string
-  consecutiveWhitespaceCount: number
+  whitespace: WhitespaceRunState
   started: boolean
   closed: boolean
 }
@@ -14,5 +16,7 @@ export interface ResponsesStreamState {
   activeScalarBlockKey: string | null
   activeScalarBlockIndex: number | null
   blockHasDelta: Set<number>
+  /** `"${output_index}:${summary_index}"` parts that already streamed a delta. */
+  summaryPartHasDelta: Set<string>
   functionCallStateByOutputIndex: Map<number, FunctionCallStreamState>
 }

@@ -370,6 +370,8 @@ export interface AnthropicStreamToolCallState {
   id?: string
   name?: string
   anthropicBlockIndex?: number
+  /** Arguments that arrived before `id` and `name` opened the block. */
+  bufferedArguments?: string
   started: boolean
   closed: boolean
 }
