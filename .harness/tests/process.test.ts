@@ -5,6 +5,7 @@ import process from 'node:process'
 import { afterEach, describe, expect, test } from 'bun:test'
 
 import {
+  buildSpawnArgs,
   hasBatchMetacharacters,
   normalizeOutput,
   resolveExecutable,
@@ -100,11 +101,24 @@ describe('Windows batch shims', () => {
 
     expect(validateInvocation(cmd, ['safe argument'], 'win32')).toBeUndefined()
     expect(validateInvocation(cmd, ['a&b'], 'win32')).toContain('metacharacters')
+    expect(validateInvocation(path.join('C:', 'bad&dir', 'tool.cmd'), ['ok'], 'win32')).toContain('shim path')
+    expect(validateInvocation(path.join('C:', 'bad&dir', 'tool.exe'), ['ok'], 'win32')).toBeUndefined()
     expect(validateInvocation(exe, ['a&b'], 'win32')).toBeUndefined()
     expect(validateInvocation(cmd, ['a&b'], 'linux')).toBeUndefined()
 
     expect(hasBatchMetacharacters(['a|b'])).toBe(true)
     expect(hasBatchMetacharacters(['a b'])).toBe(false)
+  })
+
+  test('quotes cmd.exe token separators (whitespace, comma, semicolon, equals) for .cmd shims', () => {
+    const cmd = 'C:\\tools\\echo-args.cmd'
+    const wrapped = buildSpawnArgs(cmd, ['plain', 'a b', 'a,b', 'c;d', 'k=v', ''], { ComSpec: 'C:\\Windows\\System32\\cmd.exe' }, 'win32')
+    expect(wrapped.verbatim).toBe(true)
+    expect(wrapped.argv.slice(0, 4)).toEqual(['C:\\Windows\\System32\\cmd.exe', '/d', '/s', '/c'])
+    expect(wrapped.argv[4]).toBe('"C:\\tools\\echo-args.cmd plain "a b" "a,b" "c;d" "k=v" """')
+
+    const direct = buildSpawnArgs('C:\\tools\\tool.exe', ['a,b'], {}, 'win32')
+    expect(direct).toEqual({ argv: ['C:\\tools\\tool.exe', 'a,b'], verbatim: false })
   })
 })
 
@@ -166,14 +180,14 @@ describe('subprocess plumbing', () => {
       return
     const directory = makeTempDirectory('ghc harness space ')
     const shim = path.join(directory, 'echo args.cmd')
-    fs.writeFileSync(shim, '@echo off\r\necho arg1=[%~1] arg2=[%~2]\r\n')
+    fs.writeFileSync(shim, '@echo off\r\necho arg1=[%~1] arg2=[%~2] arg3=[%~3] arg4=[%~4] arg5=[%~5]\r\n')
 
-    const result = await runCommand([shim, 'hello world', 'second arg'], {
+    const result = await runCommand([shim, 'hello world', 'second arg', 'a,b', 'c;d', 'k=v'], {
       cwd: directory,
       timeoutMs: 30_000,
     })
     expect(result.setupError).toBeUndefined()
     expect(result.exitCode).toBe(0)
-    expect(result.stdout.trim()).toBe('arg1=[hello world] arg2=[second arg]')
+    expect(result.stdout.trim()).toBe('arg1=[hello world] arg2=[second arg] arg3=[a,b] arg4=[c;d] arg5=[k=v]')
   })
 })

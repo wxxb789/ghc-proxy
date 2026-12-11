@@ -1,5 +1,6 @@
 import type { CheckResult, CheckSpec } from '../lib/types'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
 import { verifyCiParity, verifyReleaseParity } from '../lib/ci-parity'
@@ -24,10 +25,9 @@ const WHITESPACE = /\s+/
 const RELEASE_WORKFLOW_PATTERN = /^release.*\.ya?ml$/
 const LOCKFILE_FORBIDDEN_PATTERNS: ReadonlyArray<{ label: string, pattern: RegExp }> = [
   { label: 'corporate mirror URL (visualstudio.com)', pattern: /visualstudio\.com/i },
-  { label: 'corporate mirror URL (pkgs.dev.azure.com)', pattern: /pkgs\.dev\.azure\.com/i },
-  { label: 'corporate mirror URL (dev.azure.com)', pattern: /dev\.azure\.com/i },
   { label: 'corporate mirror URL (packagefeedproxy)', pattern: /packagefeedproxy/i },
-  { label: 'internal tarball override', pattern: /\btarball:\s*["']?https?:\/\/(?!registry\.npmjs\.org\/)/i },
+  { label: 'corporate mirror URL (dev.azure.com)', pattern: /dev\.azure\.com/i },
+  { label: 'internal tarball override', pattern: /\btarball:\s*["']?(?!https?:\/\/registry\.npmjs\.org\/)\S+/i },
   { label: 'non-neutral registry URL', pattern: /https?:\/\//i },
   { label: 'SHA-1 integrity hash', pattern: /\bsha1-[A-Za-z0-9+/=]+/ },
 ]
@@ -114,6 +114,36 @@ export function gitleaksUnavailable(detail: string, ci: boolean): CheckResult {
   return ci
     ? { status: 'FAIL', detail: `${detail} (CI requires gitleaks secret scanning)` }
     : { status: 'SKIP', detail }
+}
+
+export function parseNullDelimitedPaths(output: string): string[] {
+  return output.split('\0').filter(entry => entry.length > 0)
+}
+
+export function stageWorkingTreeFiles(root: string, files: readonly string[], destination: string): number {
+  let staged = 0
+  for (const relativePath of files) {
+    const sourcePath = path.resolve(root, relativePath)
+    let stat: fs.Stats
+    try {
+      stat = fs.lstatSync(sourcePath)
+    }
+    catch {
+      continue
+    }
+    if (!stat.isFile())
+      continue
+    const targetPath = path.join(destination, relativePath)
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+    try {
+      fs.linkSync(sourcePath, targetPath)
+    }
+    catch {
+      fs.copyFileSync(sourcePath, targetPath)
+    }
+    staged += 1
+  }
+  return staged
 }
 
 export const enginesNodeCheck: CheckSpec = {
@@ -216,7 +246,7 @@ export const lockfileCheck: CheckSpec = {
 
 export const secretsCheck: CheckSpec = {
   id: 'secrets',
-  title: 'Scan tracked files for leaked secrets with gitleaks',
+  title: 'Scan working-tree files for leaked secrets with gitleaks',
   groups: ['lint'],
   optional: true,
   async run(ctx) {
@@ -229,13 +259,42 @@ export const secretsCheck: CheckSpec = {
     if (!fs.existsSync(configPath))
       return { status: 'FAIL', detail: '.gitleaks.toml is missing' }
 
-    const result = await runCommand(
-      [gitleaks, 'dir', '--no-banner', '--redact', '--config', configPath, ctx.root],
-      { cwd: ctx.root, timeoutMs: 120_000 },
+    const git = resolveExecutable('git')
+    if (!git)
+      return gitleaksUnavailable('git is not on PATH', ci)
+
+    const listed = await runCommand(
+      [git, 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+      { cwd: ctx.root, timeoutMs: 60_000 },
     )
-    if (result.setupError)
-      return gitleaksUnavailable(result.setupError, ci)
-    return commandResult(result, 'gitleaks found no secrets')
+    if (listed.setupError)
+      return gitleaksUnavailable(listed.setupError, ci)
+    if (listed.timedOut)
+      return { status: 'FAIL', detail: 'git ls-files timed out', lines: failureLines(listed) }
+    if (listed.exitCode !== 0)
+      return { status: 'FAIL', detail: `git ls-files exited ${listed.exitCode ?? 'unknown'}`, lines: failureLines(listed) }
+
+    const files = parseNullDelimitedPaths(listed.stdout)
+    if (files.length === 0)
+      return { status: 'FAIL', detail: 'git ls-files returned no working-tree files' }
+
+    const stagingDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ghc-harness-secrets-'))
+    try {
+      const staged = stageWorkingTreeFiles(ctx.root, files, stagingDirectory)
+      if (staged === 0)
+        return { status: 'FAIL', detail: 'no readable working-tree files to scan' }
+
+      const result = await runCommand(
+        [gitleaks, 'dir', '--no-banner', '--redact', '--config', configPath, stagingDirectory],
+        { cwd: ctx.root, timeoutMs: 120_000 },
+      )
+      if (result.setupError)
+        return gitleaksUnavailable(result.setupError, ci)
+      return commandResult(result, `gitleaks scanned ${staged} working-tree files, no secrets found`)
+    }
+    finally {
+      fs.rmSync(stagingDirectory, { recursive: true, force: true })
+    }
   },
 }
 

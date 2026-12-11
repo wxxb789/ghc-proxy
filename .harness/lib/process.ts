@@ -7,7 +7,7 @@ const DEFAULT_TIMEOUT_MS = 300_000
 const MAX_OUTPUT_BYTES = 1024 * 1024
 const BATCH_METACHARACTERS = /[&|<>^%!"()\r\n\0]/
 const BATCH_EXTENSION = /\.(?:cmd|bat)$/i
-const WHITESPACE = /\s/
+const CMD_TOKEN_SEPARATOR = /[\s,;=]/
 
 export interface RunOptions {
   cwd: string
@@ -45,8 +45,12 @@ export function validateInvocation(
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  if (platform === 'win32' && BATCH_EXTENSION.test(executable) && hasBatchMetacharacters(args))
-    return `refusing shell metacharacters for Windows batch shim ${executable}`
+  if (platform === 'win32' && BATCH_EXTENSION.test(executable)) {
+    if (BATCH_METACHARACTERS.test(executable))
+      return `refusing shell metacharacters in Windows batch shim path ${executable}`
+    if (hasBatchMetacharacters(args))
+      return `refusing shell metacharacters for Windows batch shim ${executable}`
+  }
   return undefined
 }
 
@@ -79,10 +83,15 @@ export function resolveExecutable(name: string, options: ResolveOptions = {}): s
   }) ?? undefined
 }
 
-function buildSpawnArgs(executable: string, args: readonly string[], env: NodeJS.ProcessEnv) {
-  if (process.platform === 'win32' && BATCH_EXTENSION.test(executable) && WHITESPACE.test(executable)) {
+export function buildSpawnArgs(
+  executable: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): { argv: string[], verbatim: boolean } {
+  if (platform === 'win32' && BATCH_EXTENSION.test(executable)) {
     const comspec = env.ComSpec || env.COMSPEC || Bun.which('cmd.exe') || 'cmd.exe'
-    const quote = (value: string) => (value.length === 0 || WHITESPACE.test(value) ? `"${value}"` : value)
+    const quote = (value: string) => (value.length === 0 || CMD_TOKEN_SEPARATOR.test(value) ? `"${value}"` : value)
     return { argv: [comspec, '/d', '/s', '/c', `"${[executable, ...args].map(quote).join(' ')}"`], verbatim: true }
   }
   return { argv: [executable, ...args], verbatim: false }
