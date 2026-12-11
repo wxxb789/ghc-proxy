@@ -132,6 +132,16 @@ request.
 Active requests are separate from the completed ring so high concurrency does
 not overwrite an entry that still needs lifecycle updates.
 
+Elysia fires `onAfterResponse` when the response headers are sent; for SSE that
+is TTFB, not the end of the response body. A streamed delivery is therefore
+marked stream-owned: the header-time callback only records the observed status,
+and the terminal record (status, real duration, error summary, access log) is
+written from the response stream's `finally`. The request signal is a backstop
+for a stream the runtime drops before pulling its first chunk, where an async
+generator's `finally` never runs. This keeps `active` accurate for the whole
+stream and preserves mid-stream `recordStreamError` / terminal-observation
+failures in Dashboard totals and the recent ring.
+
 Active requests use `in_flight` and `streaming` states. Terminal requests use
 `completed`, `failed`, or `aborted`. Client cancellation is recorded as
 `aborted` without synthesizing a protocol error. A real failure remains
@@ -366,10 +376,16 @@ Dashboard responses use `Cache-Control: no-store`, a strict self-only Content
 Security Policy, `nosniff`, `no-referrer`, same-origin resource policy, and
 frame denial. On a live server, dashboard routes require the actual peer socket
 address to be loopback. The URL hostname must be `localhost`, any
-`*.localhost` name, `0.0.0.0`, or an explicit loopback IPv4/IPv6 address;
-browser requests with a cross-origin `Origin` header receive 403. The peer
-check means a remote client cannot cross the boundary by claiming one of those
-Host values.
+`*.localhost` name, or an explicit loopback IPv4/IPv6 address; `0.0.0.0` is
+rejected so the "0.0.0.0 Day" browser bypass cannot reach the Dashboard.
+Browser requests with a cross-origin `Origin` header receive 403, a present
+`Sec-Fetch-Site` must be `same-origin` or `none`, and mutating API routes that
+parse a JSON body require `Content-Type: application/json` (a charset suffix is
+allowed) so a cross-site form or `no-cors` fetch cannot drive them without a
+preflight. The peer check means a remote client cannot cross the boundary by
+claiming one of those Host values. CORS never answers Dashboard preflights:
+`OPTIONS /dashboard*` receives no `Access-Control-Allow-Origin`, so a foreign
+page cannot read anything even before the guard runs.
 
 The CSP is the same strict policy with no `unsafe-inline`, which is why the
 theme bootstrap is the external `theme-init.js` script. The UI inserts runtime

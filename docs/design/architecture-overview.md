@@ -163,14 +163,21 @@ Root OpenAI-compatible routes are mirrored under `/v1`. Anthropic Messages is
 | `POST /decisions`, `POST /v1/decisions` | OpenAI | Decisions passed through to Copilot `/v1/decisions` or translated to `/v1/systemone`, per model; capacity-only retry and no strategy fallback |
 | `POST /systemone`, `POST /v1/systemone` | System One | Keyed JSON requests and responses for models advertising Copilot `/v1/systemone`; unavailable on M365 targets |
 | `GET /models`, `GET /v1/models` | OpenAI | List available models |
-| `GET /token` | Proxy | Return the current Copilot token state |
-| `GET /usage` | Proxy | Fetch Copilot quota/usage statistics |
+| `GET /token` | Proxy | Return the current Copilot token state (loopback peer only) |
+| `GET /usage` | Proxy | Fetch Copilot quota/usage statistics (loopback peer only) |
 | `GET /health` | Proxy | Health state (`status`, `copilotToken`, `modelsLoaded`, `version`) |
 | `GET /dashboard`, `/dashboard/assets/{app.js,app.css}`, and `/dashboard/theme-init.js` | Proxy UI | Loopback-guarded operational Dashboard shell and embedded assets |
 | `GET /dashboard/api/{overview,models,behavior,requests}` | Proxy UI | Sanitized Dashboard data projections |
 
 `GET /` is a minimal liveness response. Dashboard routes do not run through the
 model execution pipeline described below.
+
+Public CORS is limited to loopback origins and never advertises credentials;
+`/dashboard*`, `/token`, and `/usage` are outside the policy, so their
+preflights receive no `Access-Control-Allow-Origin`. An `OPTIONS` preflight the
+policy answers never enters request observability (Elysia does not fire
+`onAfterResponse` for it), and a streamed response completes its Dashboard
+record when the stream ends rather than at TTFB.
 
 ## Pipeline Runner
 

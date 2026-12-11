@@ -25,6 +25,7 @@ import {
 } from '~/lib/config'
 import { inspectGitHubCredential, readGitHubCredentials } from '~/lib/credentials'
 import { ensurePaths } from '~/lib/paths'
+import { isLoopbackHostname } from '~/lib/peer'
 import { listenRuntimeServer } from '~/lib/server-runtime'
 import { setupAuthTokens, setupRuntimeOverrideTokens } from '~/lib/token'
 import { createServer } from '~/server'
@@ -41,6 +42,8 @@ import { getTargetAvailability, isM365OnlyRouting } from '~/state/account-runtim
 
 interface RunServerOptions {
   port: number
+  /** Bind address for the listener; defaults to loopback. */
+  host?: string
   verbose: boolean
   accountType: string
   manual: boolean
@@ -249,9 +252,15 @@ async function runServer(options: RunServerOptions): Promise<void> {
   }
 
   const loopbackOnly = isM365OnlyRouting()
+  const bindHostname = resolveBindHostname(options.host, loopbackOnly)
+  if (loopbackOnly && options.host && !isLoopbackHostname(options.host.trim())) {
+    consola.warn(
+      `Ignoring --host ${JSON.stringify(options.host)}: an M365-only target listens on 127.0.0.1 because its credential is bound to this machine.`,
+    )
+  }
   const serverHostname = loopbackOnly
     ? '127.0.0.1'
-    : accountSetup.accountManager?.getRoutingSummary().baseHostname ?? 'localhost'
+    : accountSetup.accountManager?.getRoutingSummary().baseHostname ?? bindHostname
   const serverUrl = `http://${serverHostname}:${options.port}`
 
   try {
@@ -273,11 +282,13 @@ async function runServer(options: RunServerOptions): Promise<void> {
       idleTimeout: options.idleTimeoutSeconds,
       serverPort: options.port,
     })
-    // The M365 upstream authenticates with the user's own Microsoft credential,
-    // so it must not be reachable from the network by default.
+    // Loopback is the default because every credential this proxy holds is
+    // usable without further auth; LAN exposure is a deliberate `--host` opt-in.
+    // An M365-only target can never opt in: its credential is the user's own
+    // Microsoft account.
     const listener = await listenRuntimeServer(app, {
       port: options.port,
-      ...(loopbackOnly ? { hostname: '127.0.0.1' } : {}),
+      hostname: bindHostname,
     })
     printStartupBanner(`http://${serverHostname}:${listener.port}`)
 
@@ -564,6 +575,19 @@ export function parseIntArg(
   return n
 }
 
+/**
+ * The listener address for this run. Loopback is the default: the proxy's
+ * routes authenticate with the stored Copilot/M365 credential, so binding all
+ * interfaces would hand every LAN peer the same authority as the local user.
+ * An M365-only process cannot leave loopback at all.
+ */
+export function resolveBindHostname(host: string | undefined, loopbackOnly: boolean): string {
+  if (loopbackOnly)
+    return '127.0.0.1'
+  const trimmed = host?.trim()
+  return trimmed || '127.0.0.1'
+}
+
 function secondsToMs(seconds: number | undefined): number | undefined {
   return seconds === undefined ? undefined : seconds * 1000
 }
@@ -590,6 +614,11 @@ export const start = defineCommand({
       type: 'string',
       default: '4141',
       description: 'Port to listen on',
+    },
+    'host': {
+      type: 'string',
+      default: '127.0.0.1',
+      description: 'Address to bind (default: 127.0.0.1; use 0.0.0.0 to expose the LAN)',
     },
     'verbose': {
       alias: 'v',
@@ -716,6 +745,7 @@ export const start = defineCommand({
 
     return runServer({
       port,
+      host: args.host,
       verbose: args.verbose,
       accountType: args['account-type'],
       manual: args.manual,

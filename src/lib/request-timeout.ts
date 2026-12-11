@@ -11,14 +11,6 @@ export function disableIdleTimeout(
   }
 }
 
-export function hasStreamingFlag(body: unknown): boolean {
-  if (!body || typeof body !== 'object') {
-    return false
-  }
-
-  return (body as Record<string, unknown>).stream === true
-}
-
 export function hasStreamingResponsesQuery(request: Pick<Request, 'url'>): boolean {
   return new URL(request.url).searchParams.get('stream') === 'true'
 }

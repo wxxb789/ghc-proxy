@@ -151,15 +151,15 @@ describe('config module', () => {
     await fs.writeFile(tempConfigPath, JSON.stringify({
       m365: {
         account: 'home-account',
-        endpoint: ' https://gateway.example.test/api/ ',
-        endpoints: ['https://gateway.example.test/api/', 'https://gateway.example.test/api'],
+        endpoint: ' https://loki.delve.office.com/api/ ',
+        endpoints: ['https://loki.delve.office.com/api/', 'https://loki.delve.office.com/api'],
       },
     }))
 
     expect((await readConfig()).m365).toEqual({
       account: 'home-account',
-      endpoint: 'https://gateway.example.test/api',
-      endpoints: ['https://gateway.example.test/api'],
+      endpoint: 'https://loki.delve.office.com/api',
+      endpoints: ['https://loki.delve.office.com/api'],
     })
   })
 

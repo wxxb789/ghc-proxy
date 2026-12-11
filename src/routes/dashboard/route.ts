@@ -12,8 +12,9 @@ import { Elysia } from 'elysia'
 import { z } from 'zod'
 import { AccountManagementError } from '~/accounts/manager'
 import { signInMscAccount } from '~/clients/msc-auth'
+import { normalizeRequestPathname } from '~/lib/error-dialect'
 import { m365EndpointSchema } from '~/lib/m365-endpoints'
-import { isLoopbackAddress, resolveRequestPeer } from '~/lib/peer'
+import { isLoopbackAddress, isLoopbackHostname, resolveRequestPeer } from '~/lib/peer'
 import { RECENT_REQUEST_LIMIT } from '~/observability/request-store'
 import { DASHBOARD_UI_ASSET_PATHS, DASHBOARD_UI_INDEX_PATH, loadEmbeddedUi } from './embedded-ui'
 
@@ -49,6 +50,32 @@ const BASE_HEADERS = {
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
+}
+
+/**
+ * Dashboard API routes that parse a JSON request body. A cross-site HTML form
+ * or `fetch(..., { mode: 'no-cors' })` can send those bodies with a
+ * "simple" content type and no preflight, so a missing `application/json`
+ * type is rejected here before the handler sees it.
+ *
+ * Bodyless mutations (`probe`, `refresh`, the DELETE route) are absent on
+ * purpose: the Dashboard UI sends them without a content type.
+ */
+const DASHBOARD_JSON_BODY_PATHS: Record<string, true> = {
+  '/dashboard/api/accounts': true,
+  '/dashboard/api/accounts/bootstrap': true,
+  '/dashboard/api/accounts/default': true,
+  '/dashboard/api/m365/account': true,
+  '/dashboard/api/m365/endpoint': true,
+  '/dashboard/api/m365/hostname': true,
+  '/dashboard/api/m365/register': true,
+  '/dashboard/api/m365/sign-in': true,
+}
+const DASHBOARD_MUTATION_METHODS: Record<string, true> = {
+  POST: true,
+  PUT: true,
+  PATCH: true,
+  DELETE: true,
 }
 
 const addAccountSchema = z.object({
@@ -225,7 +252,7 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
         return accountManagementUnavailable()
       const parsed = configureM365EndpointSchema.safeParse(body)
       if (!parsed.success)
-        return apiError('Invalid M365 endpoint payload. Use an HTTPS URL without credentials, query, or fragment.', 400)
+        return apiError('Invalid M365 endpoint payload. Use an HTTPS URL on a Microsoft host without credentials, query, or fragment.', 400)
       try {
         await accountManager.configureM365Target(parsed.data)
         return apiResponse(getM365DashboardState({
@@ -357,9 +384,26 @@ function rejectDashboardAccess(
     return dashboardAccessDenied()
   }
 
+  // `same-origin` is a Dashboard fetch; `none` is the address-bar navigation
+  // that loads the shell. Any other value is a cross-site page driving the
+  // API, and a missing header (curl, older agents) keeps the peer/host guard.
+  const fetchSite = request.headers.get('sec-fetch-site')
+  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')
+    return dashboardAccessDenied()
+
   const origin = request.headers.get('origin')
   if (origin && origin !== requestUrl.origin)
     return dashboardAccessDenied()
+
+  if (DASHBOARD_MUTATION_METHODS[request.method] === true) {
+    const pathname = normalizeRequestPathname(requestUrl.pathname)
+    if (DASHBOARD_JSON_BODY_PATHS[pathname] === true && !isJsonContentType(request.headers.get('content-type')))
+      return dashboardAccessDenied()
+  }
+}
+
+function isJsonContentType(contentType: string | null): boolean {
+  return contentType?.split(';', 1)[0]?.trim().toLowerCase() === 'application/json'
 }
 
 function dashboardAccessDenied(): Response {
@@ -372,14 +416,6 @@ function dashboardAccessDenied(): Response {
     },
     { status: 403, headers: BASE_HEADERS },
   )
-}
-
-function isLoopbackHostname(hostname: string): boolean {
-  const normalized = hostname.toLowerCase()
-  return normalized === 'localhost'
-    || normalized.endsWith('.localhost')
-    || normalized === '0.0.0.0'
-    || isLoopbackAddress(normalized)
 }
 
 function assetResponse(

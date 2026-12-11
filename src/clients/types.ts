@@ -7,6 +7,11 @@ export type UpstreamKind = 'github' | 'm365'
 export interface ClientAuth {
   githubToken?: string
   copilotToken?: string
+  /**
+   * Epoch millis reported by GitHub for the Copilot token. Optional because
+   * hand-built clients (tests, M365) never fetch one.
+   */
+  copilotTokenExpiresAt?: number
 }
 
 export interface ClientConfig {

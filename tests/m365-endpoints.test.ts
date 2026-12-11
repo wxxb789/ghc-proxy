@@ -19,7 +19,7 @@ import { createAccountRuntime, resetAccountRuntimes, resolveRequestAccountRuntim
 
 import { clearConfig } from './helpers'
 
-const CUSTOM_ENDPOINT = 'https://gateway.example.test/api/v1/llmapi'
+const CUSTOM_ENDPOINT = 'https://custom.delve.office.com/api/v1/llmapi'
 const MSIT_ENDPOINT = 'https://msit.loki.delve.office.com/api/v1/llmapi'
 let savedConfig: ConfigFile
 let helperDirectory: string
@@ -117,11 +117,15 @@ describe('M365 endpoint configuration boundary', () => {
   })
 
   test.each([
-    { name: 'HTTP', endpoint: 'http://gateway.example.test/api' },
-    { name: 'embedded credential', endpoint: 'https://user:password@gateway.example.test/api' },
-    { name: 'query', endpoint: 'https://gateway.example.test/api?token=value' },
-    { name: 'fragment', endpoint: 'https://gateway.example.test/api#fragment' },
+    { name: 'HTTP', endpoint: 'http://loki.delve.office.com/api' },
+    { name: 'embedded credential', endpoint: 'https://user:password@loki.delve.office.com/api' },
+    { name: 'query', endpoint: 'https://loki.delve.office.com/api?token=value' },
+    { name: 'fragment', endpoint: 'https://loki.delve.office.com/api#fragment' },
     { name: 'malformed URL', endpoint: 'not-a-url' },
+    { name: 'arbitrary host', endpoint: 'https://gateway.example.test/api' },
+    { name: 'lookalike suffix', endpoint: 'https://office.com.attacker.example/api' },
+    { name: 'loopback IP', endpoint: 'https://127.0.0.1:8443/api' },
+    { name: 'link-local IP', endpoint: 'https://169.254.169.254/latest/meta-data' },
   ])('rejects $name without changing saved configuration', async ({ endpoint }) => {
     const { directory, paths, manager, post } = await fixture()
     try {
@@ -157,7 +161,7 @@ describe('M365 endpoint configuration boundary', () => {
     const originalPath = PATHS.CONFIG_PATH
     try {
       PATHS.CONFIG_PATH = paths.CONFIG_PATH
-      expect((await post({ endpoint: CUSTOM_ENDPOINT, endpoints: [CUSTOM_ENDPOINT, 'https://saved.example.test/api'] })).status).toBe(200)
+      expect((await post({ endpoint: CUSTOM_ENDPOINT, endpoints: [CUSTOM_ENDPOINT, 'https://saved.loki.delve.office.com/api'] })).status).toBe(200)
       await manager.registerM365Target({})
       const committedConfig = structuredClone(getCachedConfig())
       const original = resolveRequestAccountRuntime(new Request('http://m365.localhost/v1/messages'))

@@ -37,19 +37,33 @@ export async function runStrategy<TResult, TChunk>(
   },
   observer?: { onStreamError?: (error: unknown) => void },
 ): Promise<ExecutionResult> {
+  let cleanedUp = false
+  const cleanup = () => {
+    if (cleanedUp)
+      return
+    cleanedUp = true
+    signal.cleanup()
+  }
+
   let result: TResult
   try {
     result = await strategy.execute()
   }
   catch (error) {
-    signal.cleanup()
+    cleanup()
     throw error
   }
 
   if (!strategy.isStream(result)) {
-    signal.cleanup()
+    cleanup()
     return { kind: 'json', data: strategy.translateResult(result) }
   }
+
+  // The returned generator's body does not run until the framework pulls the
+  // first chunk. If the client aborts or the upstream deadline fires in that
+  // window, the 30-minute timer would otherwise keep running until process
+  // exit; the finally below is the only other caller.
+  const unlinkAbort = linkStreamCleanup(signal, cleanup)
 
   async function* generateSSE(): AsyncGenerator<SSEOutput> {
     try {
@@ -80,11 +94,34 @@ export async function runStrategy<TResult, TChunk>(
       }
     }
     finally {
-      signal.cleanup()
+      unlinkAbort()
+      cleanup()
     }
   }
 
   return { kind: 'stream', generator: generateSSE() }
+}
+
+function linkStreamCleanup(
+  signal: { signal: AbortSignal, clientSignal?: AbortSignal },
+  cleanup: () => void,
+): () => void {
+  const signals = [signal.signal, signal.clientSignal]
+    .filter((candidate): candidate is AbortSignal => candidate !== undefined)
+  const listening = signals.filter(candidate => !candidate.aborted)
+
+  if (listening.length !== signals.length) {
+    cleanup()
+    return () => {}
+  }
+
+  for (const candidate of listening)
+    candidate.addEventListener('abort', cleanup, { once: true })
+
+  return () => {
+    for (const candidate of listening)
+      candidate.removeEventListener('abort', cleanup)
+  }
 }
 
 function normalizeOutputs(value: SSEOutput | SSEOutput[] | null): SSEOutput[] {

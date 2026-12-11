@@ -205,11 +205,11 @@
             </form>
             <div class='callout tone-warn'>
               <Icon name='triangle' />
-              <p id='m365-endpoint-warning' class='callout-text'>Your Microsoft access token is sent to the selected upstream endpoint. Only use endpoints you trust.</p>
+              <p id='m365-endpoint-warning' class='callout-text'>Your Microsoft access token is sent to the selected upstream endpoint. Only HTTPS endpoints on Microsoft-owned hosts (`*.delve.office.com`, `*.office.com`, `*.microsoft.com`) are accepted.</p>
             </div>
             <form id='m365-custom-endpoint-form' class='m365-form' onsubmit={submit(() => saveM365Endpoint(true))}>
               <label class='field'>Custom HTTPS endpoint
-                <input id='m365-custom-endpoint' type='url' required autocomplete='off' class='mono' placeholder='https://your-endpoint.example/api/v1/llmapi'
+                <input id='m365-custom-endpoint' type='url' required autocomplete='off' class='mono' placeholder='https://custom.delve.office.com/api/v1/llmapi'
                        disabled={locked} aria-describedby='m365-endpoint-warning' value={m365.drafts.custom} oninput={event => m365.drafts.custom = event.currentTarget.value}>
               </label>
               <button id='m365-custom-endpoint-save' type='submit' class='btn secondary' aria-busy={m365TargetAction.current === 'custom' || undefined} disabled={locked}>Add and use endpoint</button>
