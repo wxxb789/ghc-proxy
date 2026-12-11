@@ -33,11 +33,12 @@ same checks under their CI runtime matrix.
 ## Statuses and verdict
 
 Four statuses: `PASS`, `FAIL`, `SKIP`, `BOUNDARY`. Every check is required
-except `engines-node`, which is optional because a non-LTS local Node cannot
-judge the latest-LTS baseline. A non-`PASS` status on a required check is
-rewritten to `FAIL` before reporting and counting. Zero executed checks is a
-failure. Exit codes: `0` pass, `1` check failure, `2` bad invocation. A
-partial gate prints `GATE: PASS (partial: <ids>)`, never a bare pass.
+except `engines-node`, which is optional locally because a non-LTS Node cannot
+judge the latest-LTS baseline; under `CI=true` that condition is `FAIL` (fail
+closed). A non-`PASS` status on a required check is rewritten to `FAIL` before
+reporting and counting. Zero executed checks is a failure. Exit codes: `0`
+pass, `1` check failure, `2` bad invocation. A partial gate prints
+`GATE: PASS (partial: <ids>)`, never a bare pass.
 
 `--json` emits one object with `schema_version: 1`, `ok`, `partial`, and
 `checks` (`id`, `status`, `detail`, `ms`). Human output is suppressed.
@@ -45,10 +46,10 @@ partial gate prints `GATE: PASS (partial: <ids>)`, never a bare pass.
 ## CI wiring
 
 `.github/workflows/ci.yml` calls `bun run check --group <job>` once per
-non-Docker job. The `ci-parity` check parses the workflow with
-`Bun.YAML.parse` and fails if a job restates a check command, skips a declared
-group, disables a job/step, or sets `continue-on-error`. Release workflows call
-the same alias and groups.
+non-Docker job. The `ci-parity` check parses `ci.yml` and every `release*.yml`
+with `Bun.YAML.parse` and fails if a job restates a check command, skips a
+declared group, disables a job/step, or sets `continue-on-error`; every release
+workflow must invoke the same alias, with an optional declared group.
 
 ## Runtime and platform limits
 

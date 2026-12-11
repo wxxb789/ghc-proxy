@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import process from 'node:process'
-import { verifyCiParity } from '../lib/ci-parity'
+import { verifyCiParity, verifyReleaseParity } from '../lib/ci-parity'
 import { CI_GROUPS, EXEMPT_CI_JOBS } from '../lib/groups'
 import { isRecord } from '../lib/guards'
 import { errorMessage, normalizeOutput, resolveExecutable, runCommand } from '../lib/process'
@@ -23,6 +23,7 @@ export interface EolEntry {
 const NON_LF_INDEX_MODES: Record<string, true> = { 'i/crlf': true, 'i/mixed': true }
 const ENGINES_NODE_PATTERN = /^>=\d+$/
 const WHITESPACE = /\s+/
+const RELEASE_WORKFLOW_PATTERN = /^release.*\.ya?ml$/
 
 export function parseNodeProbe(output: string): NodeProbe | undefined {
   try {
@@ -41,13 +42,23 @@ export function parseNodeProbe(output: string): NodeProbe | undefined {
   }
 }
 
-export function evaluateEnginesNode(enginesNode: unknown, probe: NodeProbe): CheckResult {
+export function enginesNodeUnavailable(detail: string, ci: boolean): CheckResult {
+  return ci
+    ? { status: 'FAIL', detail: `${detail} (CI requires engines.node validation)` }
+    : { status: 'SKIP', detail }
+}
+
+export function evaluateEnginesNode(enginesNode: unknown, probe: NodeProbe, ci = false): CheckResult {
   if (typeof enginesNode !== 'string' || enginesNode.length === 0)
     return { status: 'FAIL', detail: 'package.json is missing engines.node' }
   if (!ENGINES_NODE_PATTERN.test(enginesNode))
     return { status: 'FAIL', detail: `engines.node must use the >=<major> form, found ${JSON.stringify(enginesNode)}` }
-  if (probe.lts === null)
-    return { status: 'SKIP', detail: `Node ${probe.version} is not an LTS release; the baseline is checked on latest LTS` }
+  if (probe.lts === null) {
+    return enginesNodeUnavailable(
+      `Node ${probe.version} is not an LTS release; the baseline is checked on latest LTS`,
+      ci,
+    )
+  }
   const expected = `>=${probe.major}`
   if (enginesNode !== expected)
     return { status: 'FAIL', detail: `engines.node must be ${expected} for the latest Node.js LTS, found ${enginesNode}` }
@@ -85,7 +96,6 @@ export const eslintCheck: CheckSpec = {
   id: 'eslint',
   title: 'Run ESLint over tracked sources',
   groups: ['lint'],
-  timeoutMs: 300_000,
   async run(ctx) {
     const result = await runCommand([process.execPath, 'run', 'lint:all'], {
       cwd: ctx.root,
@@ -100,27 +110,27 @@ export const enginesNodeCheck: CheckSpec = {
   title: 'Verify engines.node tracks the latest Node.js LTS',
   groups: ['lint'],
   optional: true,
-  timeoutMs: 30_000,
   async run(ctx) {
+    const ci = process.env.CI === 'true'
     const node = resolveExecutable('node')
     if (!node)
-      return { status: 'SKIP', detail: 'node is not on PATH' }
+      return enginesNodeUnavailable('node is not on PATH', ci)
 
     const result = await runCommand(
       [node, '-p', 'JSON.stringify({ version: process.versions.node, lts: process.release.lts })'],
       { cwd: ctx.root, timeoutMs: 30_000 },
     )
     if (result.setupError)
-      return { status: 'SKIP', detail: result.setupError }
+      return enginesNodeUnavailable(result.setupError, ci)
     if (result.timedOut || result.exitCode !== 0)
-      return { status: 'SKIP', detail: 'could not query the node version probe' }
+      return enginesNodeUnavailable('could not query the node version probe', ci)
 
     const probe = parseNodeProbe(result.stdout)
     if (!probe)
-      return { status: 'SKIP', detail: 'could not parse the node version probe' }
+      return enginesNodeUnavailable('could not parse the node version probe', ci)
 
     try {
-      return evaluateEnginesNode(readNodeEngine(ctx.root), probe)
+      return evaluateEnginesNode(readNodeEngine(ctx.root), probe, ci)
     }
     catch (error) {
       return { status: 'FAIL', detail: `cannot read package.json engines.node: ${errorMessage(error)}` }
@@ -132,7 +142,6 @@ export const eolCheck: CheckSpec = {
   id: 'eol',
   title: 'Verify tracked text files use LF',
   groups: ['lint'],
-  timeoutMs: 60_000,
   async run(ctx) {
     const git = resolveExecutable('git')
     if (!git)
@@ -169,28 +178,42 @@ export const ciParityCheck: CheckSpec = {
   id: 'ci-parity',
   title: 'Verify CI jobs delegate to harness groups',
   groups: ['lint'],
-  timeoutMs: 30_000,
   async run(ctx) {
     const workflowPath = path.join(ctx.root, '.github', 'workflows', 'ci.yml')
     let workflow: string
+    let releaseWorkflows: Array<{ name: string, yaml: string }>
     try {
       workflow = fs.readFileSync(workflowPath, 'utf8')
+      const workflowsDirectory = path.join(ctx.root, '.github', 'workflows')
+      releaseWorkflows = fs.readdirSync(workflowsDirectory)
+        .filter(name => RELEASE_WORKFLOW_PATTERN.test(name))
+        .sort()
+        .map(name => ({
+          name,
+          yaml: fs.readFileSync(path.join(workflowsDirectory, name), 'utf8'),
+        }))
     }
     catch (error) {
-      return { status: 'FAIL', detail: `cannot read .github/workflows/ci.yml: ${errorMessage(error)}` }
+      return { status: 'FAIL', detail: `cannot read workflow files: ${errorMessage(error)}` }
     }
 
-    const result = verifyCiParity(workflow, {
+    const ciResult = verifyCiParity(workflow, {
       groups: CI_GROUPS,
       exemptJobs: EXEMPT_CI_JOBS,
     })
-    if (result.ok)
-      return { status: 'PASS', detail: `${result.groups.length} CI groups wired across ${result.jobs.length} jobs` }
+    const releaseResult = verifyReleaseParity(releaseWorkflows, { groups: CI_GROUPS })
+    const errors = [...ciResult.errors, ...releaseResult.errors]
+    if (errors.length === 0) {
+      return {
+        status: 'PASS',
+        detail: `${ciResult.groups.length} CI groups wired across ${ciResult.jobs.length} jobs; ${releaseWorkflows.length} release workflows gated`,
+      }
+    }
 
     return {
       status: 'FAIL',
-      detail: `${result.errors.length} CI parity error(s)`,
-      lines: result.errors,
+      detail: `${errors.length} CI parity error(s)`,
+      lines: errors,
     }
   },
 }

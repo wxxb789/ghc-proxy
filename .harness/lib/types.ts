@@ -15,7 +15,6 @@ export interface CheckSpec {
   title: string
   groups: readonly string[]
   optional?: boolean
-  timeoutMs?: number
   run: (ctx: CheckContext) => Promise<CheckResult> | CheckResult
 }
 

@@ -25,6 +25,7 @@ export interface RunResult {
 export interface ResolveOptions {
   platform?: NodeJS.Platform
   env?: NodeJS.ProcessEnv
+  cwd?: string
   isFile?: (candidate: string) => boolean
 }
 
@@ -84,15 +85,21 @@ function extensionSuffixes(extensions: readonly string[]): string[] {
   const suffixes: string[] = []
   const seen = new Set<string>()
   for (const extension of extensions) {
-    for (const suffix of [extension, extension.toLowerCase()]) {
-      const key = suffix.toLowerCase()
-      if (seen.has(key))
-        continue
-      seen.add(key)
-      suffixes.push(suffix)
-    }
+    const key = extension.toLowerCase()
+    if (seen.has(key))
+      continue
+    seen.add(key)
+    suffixes.push(extension)
   }
   return suffixes
+}
+
+function executableExtensions(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
+  if (platform !== 'win32')
+    return []
+  const extensions = splitPathList(envValue(env, 'PATHEXT'), ';')
+    .filter(extension => extension.startsWith('.'))
+  return extensionSuffixes(extensions.length > 0 ? extensions : DEFAULT_PATHEXT)
 }
 
 function defaultIsFile(candidate: string): boolean {
@@ -110,8 +117,15 @@ export function resolveExecutable(name: string, options: ResolveOptions = {}): s
   const isFile = options.isFile ?? defaultIsFile
 
   if (path.isAbsolute(name) || name.includes('/') || name.includes('\\')) {
-    const candidate = path.isAbsolute(name) ? name : path.resolve(name)
-    return isFile(candidate) ? candidate : undefined
+    const base = path.isAbsolute(name) ? name : path.resolve(options.cwd ?? process.cwd(), name)
+    if (platform !== 'win32')
+      return isFile(base) ? base : undefined
+    for (const suffix of path.extname(name).length > 0 ? [''] : executableExtensions(env, platform)) {
+      const candidate = `${base}${suffix}`
+      if (isFile(candidate))
+        return candidate
+    }
+    return undefined
   }
 
   const directories = splitPathList(envValue(env, 'PATH'), platform === 'win32' ? ';' : ':')
@@ -127,10 +141,7 @@ export function resolveExecutable(name: string, options: ResolveOptions = {}): s
     return undefined
   }
 
-  const extensions = splitPathList(envValue(env, 'PATHEXT'), ';')
-    .filter(extension => extension.startsWith('.'))
-  const knownExtension = extensions.some(extension => name.toLowerCase().endsWith(extension.toLowerCase()))
-  const suffixes = knownExtension ? [''] : extensionSuffixes(extensions.length > 0 ? extensions : DEFAULT_PATHEXT)
+  const suffixes = path.extname(name).length > 0 ? [''] : executableExtensions(env, platform)
 
   for (const directory of directories) {
     for (const suffix of suffixes) {
@@ -138,12 +149,6 @@ export function resolveExecutable(name: string, options: ResolveOptions = {}): s
       if (isFile(candidate))
         return candidate
     }
-  }
-
-  for (const directory of directories) {
-    const candidate = path.join(directory, name)
-    if (isFile(candidate))
-      return candidate
   }
   return undefined
 }
@@ -223,7 +228,7 @@ export async function runCommand(argv: readonly string[], options: RunOptions): 
   if (argv.length === 0)
     return setupErrorResult('empty command')
 
-  const executable = resolveExecutable(argv[0])
+  const executable = resolveExecutable(argv[0], { cwd: options.cwd, env: options.env })
   if (!executable)
     return setupErrorResult(`executable not found on PATH: ${argv[0]}`)
 

@@ -30,23 +30,23 @@ describe('line endings and executables', () => {
     expect(normalizeOutput('a\r\nb\rc')).toBe('a\nb\nc')
   })
 
-  test('prefers PATHEXT candidates over extensionless POSIX shims on Windows', () => {
+  test('honors PATHEXT order and never falls back to an extensionless shim', () => {
     const directory = makeTempDirectory()
-    fs.writeFileSync(path.join(directory, 'tool.exe'), '')
     fs.writeFileSync(path.join(directory, 'tool.cmd'), '')
+    fs.writeFileSync(path.join(directory, 'tool.exe'), '')
     fs.writeFileSync(path.join(directory, 'tool'), '')
 
     const options = {
       platform: 'win32' as const,
-      env: { Path: `"${directory}"`, PATHEXT: '.EXE;.CMD' },
+      env: { Path: `"${directory}"`, PATHEXT: '.cmd;.exe' },
     }
-    expect(resolveExecutable('tool', options)?.toLowerCase()).toBe(path.join(directory, 'tool.exe').toLowerCase())
-
-    fs.rmSync(path.join(directory, 'tool.exe'))
-    expect(resolveExecutable('tool', options)?.toLowerCase()).toBe(path.join(directory, 'tool.cmd').toLowerCase())
+    expect(resolveExecutable('tool', options)).toBe(path.join(directory, 'tool.cmd'))
 
     fs.rmSync(path.join(directory, 'tool.cmd'))
-    expect(resolveExecutable('tool', options)?.toLowerCase()).toBe(path.join(directory, 'tool').toLowerCase())
+    expect(resolveExecutable('tool', options)).toBe(path.join(directory, 'tool.exe'))
+
+    fs.rmSync(path.join(directory, 'tool.exe'))
+    expect(resolveExecutable('tool', options)).toBeUndefined()
   })
 
   test('handles case-insensitive PATH and PATHEXT keys', () => {
@@ -56,6 +56,23 @@ describe('line endings and executables', () => {
       platform: 'win32',
       env: { PATH: directory, pathext: '.exe' },
     })?.toLowerCase()).toBe(path.join(directory, 'tool.exe').toLowerCase())
+  })
+
+  test('preserves PATHEXT casing instead of inventing lowercase variants', () => {
+    const directory = makeTempDirectory()
+    const tool = path.join(directory, 'tool.exe')
+    const isFile = (candidate: string) => candidate === tool
+
+    expect(resolveExecutable('tool', {
+      platform: 'win32',
+      env: { PATH: directory, PATHEXT: '.EXE' },
+      isFile,
+    })).toBeUndefined()
+    expect(resolveExecutable('tool', {
+      platform: 'win32',
+      env: { PATH: directory, PATHEXT: '.exe' },
+      isFile,
+    })).toBe(tool)
   })
 
   test('does not apply PATHEXT on POSIX', () => {
@@ -70,6 +87,24 @@ describe('line endings and executables', () => {
       platform: 'win32',
       env: { PATH: directory, PATHEXT: '.EXE' },
     })).toBeUndefined()
+  })
+
+  test('resolves path-qualified Windows commands through PATHEXT', () => {
+    const directory = makeTempDirectory()
+    const bin = path.join(directory, 'bin')
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, 'eslint.cmd'), '')
+    fs.writeFileSync(path.join(bin, 'eslint'), '')
+
+    const options = {
+      platform: 'win32' as const,
+      env: { PATH: '', PATHEXT: '.cmd' },
+      cwd: directory,
+    }
+    expect(resolveExecutable('./bin/eslint', options)).toBe(path.join(bin, 'eslint.cmd'))
+
+    fs.rmSync(path.join(bin, 'eslint.cmd'))
+    expect(resolveExecutable('./bin/eslint', options)).toBeUndefined()
   })
 })
 
@@ -120,5 +155,25 @@ describe('subprocess plumbing', () => {
     })
     expect(result.setupError).toContain('not found')
     expect(result.exitCode).toBeNull()
+  })
+
+  test('resolves executables from options.env PATH', async () => {
+    const directory = makeTempDirectory()
+    if (process.platform === 'win32') {
+      fs.writeFileSync(path.join(directory, 'env-tool.cmd'), '@echo env-ok\r\n')
+    }
+    else {
+      const tool = path.join(directory, 'env-tool')
+      fs.writeFileSync(tool, '#!/bin/sh\necho env-ok\n')
+      fs.chmodSync(tool, 0o755)
+    }
+
+    const result = await runCommand(['env-tool'], {
+      cwd: directory,
+      env: { ...process.env, PATH: directory, PATHEXT: '.CMD' },
+      timeoutMs: 30_000,
+    })
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.trim()).toBe('env-ok')
   })
 })

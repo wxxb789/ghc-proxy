@@ -84,32 +84,28 @@ jobs:
       - name: Verify npm pack lifecycle (prepack -> tsdown)
         run: npm pack --dry-run
 
-      - name: Verify tarball ships no source maps
+      - name: Verify tarball contents
         run: |
           # tsdown (prepack) logs to stdout, so parse the file listing npm
           # prints to stderr rather than --json. Fail if any .map is packed;
           # trimming lives in package.json "files": dist/**/*.mjs.
-          MAPS="$(npm pack --dry-run 2>&1 >/dev/null | grep -oE 'dist/[^ ]+\.map' || true)"
+          LISTING="$(npm pack --dry-run 2>&1 >/dev/null)"
+          MAPS="$(printf '%s' "$LISTING" | grep -oE 'dist/[^ ]+\.map' || true)"
           if [ -n "$MAPS" ]; then
             echo "Source maps must not ship to npm (files should stay dist/**/*.mjs):"
             echo "$MAPS"
             exit 1
           fi
-          echo "OK: no .map files in tarball"
-
-      - name: Verify tarball ships the Windows helper
-        run: |
           # The helper is built by the msc-auth job and copied into dist/ by
           # scripts/build-msc-auth.mjs during prepack. A missing payload would
           # silently publish a package whose Windows provider cannot work.
-          LISTING="$(npm pack --dry-run 2>&1 >/dev/null)"
           for FILE in dist/msc-auth/msc-auth.exe dist/msc-auth/msalruntime.dll; do
             if ! printf '%s' "$LISTING" | grep -q "$FILE"; then
               echo "Missing $FILE in the tarball (MSC_AUTH_DIR=$MSC_AUTH_DIR)"
               exit 1
             fi
           done
-          echo "OK: Windows helper is packed"
+          echo "OK: no .map files; Windows helper is packed"
 
       - name: Validate release tag matches package version
         run: |

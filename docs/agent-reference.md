@@ -33,8 +33,9 @@ compatibility, and a Docker image smoke as independent jobs with no cross-job
 execution order:
 
 Every non-Docker job calls `bun run check --group <job>`; the harness maps
-groups 1:1 and its `ci-parity` check parses `ci.yml` with `Bun.YAML.parse`,
-rejecting restated commands, disabled jobs/steps, and `continue-on-error`. See
+groups 1:1 and its `ci-parity` check parses `ci.yml` plus every `release*.yml`
+with `Bun.YAML.parse`, rejecting restated commands, disabled jobs/steps, and
+`continue-on-error`; release workflows must invoke the same alias. See
 [.harness/README.md](../.harness/README.md).
 
 - `test` runs `bun run test:coverage` (the main suite, then

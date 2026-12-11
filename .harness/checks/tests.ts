@@ -8,7 +8,6 @@ export const unitTestsCheck: CheckSpec = {
   id: 'unit-tests',
   title: 'Run the split Bun suite and coverage gate',
   groups: ['test'],
-  timeoutMs: 900_000,
   async run(ctx) {
     const result = await runCommand([process.execPath, 'run', 'test:coverage'], {
       cwd: ctx.root,
@@ -22,7 +21,6 @@ export const uiTestsCheck: CheckSpec = {
   id: 'ui-tests',
   title: 'Run Dashboard UI tests',
   groups: ['test'],
-  timeoutMs: 300_000,
   async run(ctx) {
     const result = await runCommand([process.execPath, 'run', 'test:ui'], {
       cwd: ctx.root,
@@ -36,7 +34,6 @@ export const harnessTestsCheck: CheckSpec = {
   id: 'harness-tests',
   title: 'Run harness self-tests',
   groups: ['test'],
-  timeoutMs: 300_000,
   async run(ctx) {
     const result = await runCommand([process.execPath, 'test', './.harness/tests/'], {
       cwd: ctx.root,

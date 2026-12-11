@@ -3,11 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { describe, expect, test } from 'bun:test'
-import { verifyCiParity } from '../lib/ci-parity'
+import { verifyCiParity, verifyReleaseParity } from '../lib/ci-parity'
 import { CI_GROUPS, EXEMPT_CI_JOBS } from '../lib/groups'
 import { REPO_ROOT } from '../lib/paths'
 
 const WORKFLOW_PATH = path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml')
+const WORKFLOW_DIRECTORY = path.join(REPO_ROOT, '.github', 'workflows')
+const RELEASE_WORKFLOWS = ['release.yml', 'release-docker.yml', 'release-npm.yml']
 const DISABLED_EXPRESSION = '$' + '{{ false }}'
 
 interface MutableJob {
@@ -17,17 +19,28 @@ interface MutableJob {
   [key: string]: unknown
 }
 
-function loadWorkflow(): Record<string, unknown> {
-  const parsed: unknown = Bun.YAML.parse(fs.readFileSync(WORKFLOW_PATH, 'utf8'))
+function parseDocument(yaml: string): Record<string, unknown> {
+  const parsed: unknown = Bun.YAML.parse(yaml)
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-    throw new Error('ci.yml is not a mapping')
+    throw new Error('workflow is not a mapping')
   return parsed as Record<string, unknown>
+}
+
+function loadWorkflow(): Record<string, unknown> {
+  return parseDocument(fs.readFileSync(WORKFLOW_PATH, 'utf8'))
+}
+
+function loadReleaseWorkflows() {
+  return RELEASE_WORKFLOWS.map(name => ({
+    name,
+    yaml: fs.readFileSync(path.join(WORKFLOW_DIRECTORY, name), 'utf8'),
+  }))
 }
 
 function jobsOf(document: Record<string, unknown>): Record<string, MutableJob> {
   const jobs = document.jobs
   if (typeof jobs !== 'object' || jobs === null || Array.isArray(jobs))
-    throw new Error('ci.yml has no jobs mapping')
+    throw new Error('workflow has no jobs mapping')
   return jobs as Record<string, MutableJob>
 }
 
@@ -67,6 +80,18 @@ function mutation(change: (jobs: Record<string, MutableJob>) => void): CiParityR
   return verify(document)
 }
 
+function releaseMutation(
+  name: string,
+  change: (jobs: Record<string, MutableJob>) => void,
+): CiParityResult {
+  const workflow = loadReleaseWorkflows().find(candidate => candidate.name === name)
+  if (!workflow)
+    throw new Error(`missing release workflow ${name}`)
+  const document = parseDocument(workflow.yaml)
+  change(jobsOf(document))
+  return verifyReleaseParity([{ name, yaml: Bun.YAML.stringify(document) }], { groups: CI_GROUPS })
+}
+
 function expectFailure(result: CiParityResult, fragment: string): void {
   expect(result.ok).toBe(false)
   expect(result.errors.some(error => error.includes(fragment))).toBe(true)
@@ -83,6 +108,13 @@ describe('CI parity against the real workflow', () => {
   test('rejects a restated check command', () => {
     const result = mutation((jobs) => {
       stepsOf(jobs, 'lint').push({ name: 'Restated lint', run: 'bun run lint:all' })
+    })
+    expectFailure(result, 'restates a check command')
+  })
+
+  test('rejects a bare check alias without bun run', () => {
+    const result = mutation((jobs) => {
+      aliasStep(jobs, 'lint').run = 'check --group lint'
     })
     expectFailure(result, 'restates a check command')
   })
@@ -158,5 +190,47 @@ describe('CI parity against the real workflow', () => {
       }
     })
     expectFailure(result, 'unexpected non-exempt CI job: extra')
+  })
+})
+
+describe('release workflow parity', () => {
+  test('accepts the checked-in release workflows', () => {
+    const result = verifyReleaseParity(loadReleaseWorkflows(), { groups: CI_GROUPS })
+    expect(result.errors).toEqual([])
+    expect(result.ok).toBe(true)
+  })
+
+  test('rejects a restated check command', () => {
+    const result = releaseMutation('release.yml', (jobs) => {
+      stepsOf(jobs, 'gate').push({ name: 'Restated lint', run: 'bun run lint:all' })
+    })
+    expectFailure(result, 'restates a check command')
+  })
+
+  test('rejects a release workflow without the alias', () => {
+    const result = releaseMutation('release-docker.yml', (jobs) => {
+      const gate = stepsOf(jobs, 'build').find(step => step.run === 'bun run check')
+      if (!gate)
+        throw new Error('release-docker gate step is missing')
+      gate.run = 'echo skipped'
+    })
+    expectFailure(result, 'must invoke the harness alias')
+  })
+
+  test('rejects an unknown release group', () => {
+    const result = releaseMutation('release-npm.yml', (jobs) => {
+      const gate = stepsOf(jobs, 'publish').find(step => step.run === 'bun run check --group build')
+      if (!gate)
+        throw new Error('release-npm build gate step is missing')
+      gate.run = 'bun run check --group unknown'
+    })
+    expectFailure(result, 'unknown group: unknown')
+  })
+
+  test('rejects a disabled release step', () => {
+    const result = releaseMutation('release.yml', (jobs) => {
+      stepsOf(jobs, 'gate')[0].if = false
+    })
+    expectFailure(result, 'disabled by if')
   })
 })

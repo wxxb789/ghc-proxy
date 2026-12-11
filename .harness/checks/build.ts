@@ -33,7 +33,6 @@ export const buildCheck: CheckSpec = {
   id: 'build',
   title: 'Build the Dashboard UI, bundle, and Windows helper',
   groups: ['build', 'node-current', 'windows-bun-floor'],
-  timeoutMs: 900_000,
   async run(ctx) {
     const result = await runCommand([process.execPath, 'run', 'build'], {
       cwd: ctx.root,
@@ -47,7 +46,6 @@ export const packageContentsCheck: CheckSpec = {
   id: 'package-contents',
   title: 'Verify the npm tarball excludes .harness',
   groups: ['build', 'node-current', 'windows-bun-floor'],
-  timeoutMs: 120_000,
   async run(ctx) {
     const npm = resolveExecutable('npm')
     if (!npm)
@@ -82,7 +80,6 @@ export const packagedSmokeCheck: CheckSpec = {
   id: 'packaged-smoke',
   title: 'Selfcheck the packaged CLI under Bun and Node',
   groups: ['build', 'node-current', 'windows-bun-floor'],
-  timeoutMs: 900_000,
   async run(ctx) {
     const result = await runCommand([process.execPath, 'run', 'smoke:packaged'], {
       cwd: ctx.root,

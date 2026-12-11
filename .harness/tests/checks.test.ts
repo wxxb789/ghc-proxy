@@ -2,7 +2,7 @@ import type { NodeProbe } from '../checks/lint'
 
 import { describe, expect, test } from 'bun:test'
 import { harnessEntries, packagedFiles } from '../checks/build'
-import { eolViolations, evaluateEnginesNode, parseEolOutput, parseNodeProbe } from '../checks/lint'
+import { enginesNodeUnavailable, eolViolations, evaluateEnginesNode, parseEolOutput, parseNodeProbe } from '../checks/lint'
 
 const ltsProbe: NodeProbe = { major: 26, version: '26.15.0', lts: 'Krypton' }
 
@@ -63,6 +63,12 @@ describe('engines.node check', () => {
     const result = evaluateEnginesNode('>=26', { ...ltsProbe, lts: null })
     expect(result.status).toBe('SKIP')
     expect(result.detail).toContain('not an LTS')
+  })
+
+  test('fails closed for a non-LTS Node release in CI', () => {
+    expect(evaluateEnginesNode('>=26', { ...ltsProbe, lts: null }, true).status).toBe('FAIL')
+    expect(enginesNodeUnavailable('node is not on PATH', true).status).toBe('FAIL')
+    expect(enginesNodeUnavailable('node is not on PATH', false).status).toBe('SKIP')
   })
 
   test('parses the node probe payload', () => {

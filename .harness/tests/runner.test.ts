@@ -146,6 +146,13 @@ describe('verdict contract', () => {
     expect(gateLine(verdict)).toBe('GATE: PASS (partial: boundary)')
   })
 
+  test('fails the gate when an optional check returns FAIL', () => {
+    const verdict = finalize([fakeCheck(fakeSpec('engines-node', true), 'FAIL')])
+    expect(verdict.ok).toBe(false)
+    expect(verdict.failed).toBe(1)
+    expect(gateLine(verdict)).toBe('GATE: FAIL')
+  })
+
   test('fails when zero checks executed', () => {
     const verdict = finalize([])
     expect(verdict.ok).toBe(false)
