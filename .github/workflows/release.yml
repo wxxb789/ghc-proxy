@@ -46,13 +46,6 @@ jobs:
           node-version: 'lts/*'
           check-latest: true
 
-      - name: Verify Node support baseline matches latest LTS
-        run: >-
-          node -e "const { engines } = require('./package.json');
-          const expected = '>=' + process.versions.node.split('.')[0];
-          if (engines.node !== expected)
-          throw new Error('package.json engines.node must be ' + expected + ' for the latest Node.js LTS');"
-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: latest
@@ -75,14 +68,7 @@ jobs:
 
       # Nothing reaches origin unless the bumped tree passes the full gate.
       - name: Run release validation gate
-        run: |
-          bun run lint:all
-          bun run typecheck
-          bun test --path-ignore-patterns='**/token-file-removal.test.ts' --path-ignore-patterns='**/token-refresh-retry.test.ts'
-          bun test tests/token-file-removal.test.ts tests/token-refresh-retry.test.ts
-          bun run test:ui
-          bun run build
-          bun run smoke:packaged
+        run: bun run check
 
   # Holds the write token; installs and runs no repository dependencies.
   tag:

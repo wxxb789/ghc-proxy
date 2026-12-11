@@ -32,12 +32,17 @@ adding routes, CI job topology, and release automation.
 compatibility, and a Docker image smoke as independent jobs with no cross-job
 execution order:
 
+Every non-Docker job calls `bun run check --group <job>`; the harness maps
+groups 1:1 and its `ci-parity` check parses `ci.yml` with `Bun.YAML.parse`,
+rejecting restated commands, disabled jobs/steps, and `continue-on-error`. See
+[.harness/README.md](../.harness/README.md).
+
 - `test` runs `bun run test:coverage` (the main suite, then
   `tests/token-file-removal.test.ts` and `tests/token-refresh-retry.test.ts`
   in a separate Bun process because their `mock.module()` stubs leak, then
-  `scripts/check-coverage.ts`) and `bun run test:ui`. The job uploads
-  `coverage/lcov.info` and enforces 85% lines / 90% functions across `src/`.
-  All three release workflows run `test:ui` in their gates too.
+  `scripts/check-coverage.ts`), the Dashboard UI tests, and harness self-tests.
+  The job uploads `coverage/lcov.info` and enforces 85% lines / 90% functions
+  across `src/`.
 - The runtime jobs (`build`, `node-current`, `windows-bun-floor`) build and run
   `bun run smoke:packaged`.
 - The `docker` job builds the image and exercises its non-root CLI entrypoint.
