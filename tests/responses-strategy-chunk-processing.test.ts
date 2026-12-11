@@ -135,6 +135,24 @@ describe('responses passthrough chunk processing', () => {
     expect(output).toBe('[DONE]')
   })
 
+  test('valid non-object JSON passes through unchanged', () => {
+    let terminalCalls = 0
+    const strategy = createStrategy({
+      onTerminalResponse: () => {
+        terminalCalls += 1
+      },
+    })
+
+    for (const data of ['null', '42', '"text"', '[1,2]']) {
+      expect(dataOf(strategy.translateStreamChunk({
+        event: 'response.output_item.added',
+        data,
+      }))).toBe(data)
+    }
+
+    expect(terminalCalls).toBe(0)
+  })
+
   test('a stream without a terminal response reports the missing terminal event', () => {
     let missing = false
     const strategy = createStrategy({

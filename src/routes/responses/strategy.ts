@@ -47,11 +47,16 @@ function processStreamChunk(
     return { data: rawData }
   }
 
-  let parsed: Record<string, unknown>
+  let parsed: unknown
   try {
-    parsed = JSON.parse(rawData) as Record<string, unknown>
+    parsed = JSON.parse(rawData)
   }
   catch {
+    return { data: rawData }
+  }
+  // Valid JSON can still be `null`, a number, or a string; those carry no
+  // response event and must pass through untouched.
+  if (!isRecord(parsed)) {
     return { data: rawData }
   }
 

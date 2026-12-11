@@ -16,5 +16,7 @@ export interface ResponsesStreamState {
   activeScalarBlockKey: string | null
   activeScalarBlockIndex: number | null
   blockHasDelta: Set<number>
+  /** `"${output_index}:${summary_index}"` parts that already streamed a delta. */
+  summaryPartHasDelta: Set<string>
   functionCallStateByOutputIndex: Map<number, FunctionCallStreamState>
 }

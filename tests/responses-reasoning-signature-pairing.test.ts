@@ -133,4 +133,30 @@ describe('reasoning summary and signature pairing', () => {
     const signatureDelta = events.find(event => isDeltaOfType(event, 'signature_delta'))
     expect(signatureDelta).toBeDefined()
   })
+
+  test('a later summary part that arrives only via summary_text.done is kept', () => {
+    const translator = new ResponsesStreamTranslator()
+    translator.onEvent(createdEvent())
+
+    const events: Array<AnthropicStreamEventData> = [
+      ...translator.onEvent(summaryDelta(0, 0, 'Step 1')),
+      ...translator.onEvent(summaryDone(0, 0, 'Step 1')),
+      ...translator.onEvent(summaryDone(0, 1, 'Step 2')),
+      ...translator.onEvent(reasoningDone(0)),
+    ]
+
+    const blockStarts = events.filter(
+      (event): event is AnthropicContentBlockStartEvent => event.type === 'content_block_start',
+    )
+    expect(blockStarts).toHaveLength(1)
+
+    const thinkingText = events
+      .filter(event => isDeltaOfType(event, 'thinking_delta'))
+      .map(event => event.delta.type === 'thinking_delta' ? event.delta.thinking : '')
+    expect(thinkingText).toEqual(['Step 1', 'Step 2'])
+
+    const signatureDelta = events.find(event => isDeltaOfType(event, 'signature_delta'))
+    expect(signatureDelta).toBeDefined()
+    expect(signatureDelta?.index).toBe(blockStarts[0]?.index)
+  })
 })

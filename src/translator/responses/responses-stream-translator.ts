@@ -26,6 +26,10 @@ import { THINKING_TEXT } from './response-items'
 import { translateResponsesToAnthropic } from './responses-to-anthropic'
 import { SignatureCodec } from './signature-codec'
 
+function summaryPartKey(outputIndex: number, summaryIndex: number): string {
+  return `${outputIndex}:${summaryIndex}`
+}
+
 export class ResponsesStreamTranslator {
   private readonly state: ResponsesStreamState = {
     messageStartSent: false,
@@ -34,6 +38,7 @@ export class ResponsesStreamTranslator {
     activeScalarBlockKey: null,
     activeScalarBlockIndex: null,
     blockHasDelta: new Set(),
+    summaryPartHasDelta: new Set(),
     functionCallStateByOutputIndex: new Map(),
   }
 
@@ -291,6 +296,7 @@ export class ResponsesStreamTranslator {
       },
     })
     this.state.blockHasDelta.add(blockIndex)
+    this.state.summaryPartHasDelta.add(summaryPartKey(rawEvent.output_index, rawEvent.summary_index))
     return events
   }
 
@@ -303,7 +309,10 @@ export class ResponsesStreamTranslator {
 
     const events: Array<AnthropicStreamEventData> = []
     const blockIndex = this.openThinkingBlock(rawEvent.output_index, events)
-    if (!this.state.blockHasDelta.has(blockIndex)) {
+    // Per part, not per block: `summary_index > 0` may arrive only as `.done`
+    // while the block already has deltas from an earlier summary part.
+    const partKey = summaryPartKey(rawEvent.output_index, rawEvent.summary_index)
+    if (!this.state.summaryPartHasDelta.has(partKey)) {
       events.push({
         type: 'content_block_delta',
         index: blockIndex,
@@ -312,6 +321,7 @@ export class ResponsesStreamTranslator {
           thinking: rawEvent.text,
         },
       })
+      this.state.summaryPartHasDelta.add(partKey)
       this.state.blockHasDelta.add(blockIndex)
     }
     // The block stays open until `response.output_item.done` attaches the

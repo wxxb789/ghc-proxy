@@ -176,14 +176,16 @@ export function toErrorResponse(
     request?: Request
   },
 ): Response {
-  const anthropicEnvelope = request !== undefined
-    && isMessagesPath(normalizeRequestPathname(new URL(request.url).pathname))
+  const anthropicEnvelope = request !== undefined && requestTargetsMessages(request)
 
   if (error instanceof HTTPError) {
     if (!anthropicEnvelope)
       return error.toResponse()
+    // A body that already carries `type` is the envelope itself; wrapping it
+    // again would nest the Anthropic dialect inside a second one.
+    const body = 'type' in error.body ? error.body : { type: 'error', ...error.body }
     return Response.json(
-      { type: 'error', ...error.body },
+      body,
       { status: error.status, headers: error.headers },
     )
   }
@@ -219,6 +221,20 @@ function withErrorDialect(
   anthropicEnvelope: boolean,
 ): Record<string, unknown> {
   return anthropicEnvelope ? { type: 'error', ...body } : body
+}
+
+/**
+ * `request.url` is absolute on every runtime this proxy supports, but this
+ * runs inside the error handler: a malformed URL must fall back to the OpenAI
+ * dialect, not replace the client's error with an unhandled throw.
+ */
+function requestTargetsMessages(request: Request): boolean {
+  try {
+    return isMessagesPath(normalizeRequestPathname(new URL(request.url).pathname))
+  }
+  catch {
+    return false
+  }
 }
 
 export function createServer(options?: ServerOptions) {
