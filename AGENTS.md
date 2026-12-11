@@ -43,6 +43,7 @@ See `package.json` for all scripts. Key workflows:
 
 ```bash
 bun install                            # Frozen lockfile in CI
+bun run check                          # Full local gate (see .harness/README.md)
 bun run dev                            # Hot-reload server (bun run dev:ui for Vite UI)
 bun run build                          # build:ui -> tsdown -> build:msc-auth (Windows)
 bun run lint                           # ESLint with cache (--fix auto-fixes); lint:all in CI
@@ -53,13 +54,9 @@ bun run test:ui                        # Dashboard UI Vitest + jsdom suite
 bun run smoke:packaged                 # Packaged CLI selfcheck under both bun and node
 ```
 
-**Local full gate** (also in `/verify`):
-
-```bash
-bun run lint:all && bun run typecheck \
-  && bun run test:coverage \
-  && bun run test:ui && bun run build && bun run smoke:packaged
-```
+**Local full gate** (also in `/verify`): `bun run check`. It runs every check
+registered in `.harness/check.ts` and prints a `GATE:` verdict. See
+[.harness/README.md](.harness/README.md) for groups, `--list`, and `--json`.
 
 ## Non-Negotiable Invariants
 

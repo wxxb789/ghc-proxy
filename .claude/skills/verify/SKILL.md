@@ -1,20 +1,16 @@
 ---
 name: verify
-description: Run the ordered local release gate, including packaged Bun and Node selfchecks, before pushing or releasing.
+description: Run the single local release gate with `bun run check` before pushing or releasing.
 ---
 
-Run the release workflow's validation gate in order. Keep the two
-`mock.module()` tests in their isolated process, matching CI:
+Run the repository gate from any directory:
 
 ```bash
-bun run lint:all \
-  && bun run typecheck \
-  && bun run test:coverage \
-  && bun run test:ui \
-  && bun run build \
-  && bun run smoke:packaged
+bun run check
 ```
 
-Report results clearly:
-- If all steps pass, confirm success with a one-line summary.
-- If any step fails, show the failure output and stop — do not continue to later steps.
+It runs ESLint, the `engines.node` LTS baseline, the tracked LF check, the
+CI-parity proof, typecheck, the split Bun suite with coverage, Dashboard UI
+tests, harness self-tests, build, and packaged Bun/Node smoke. Report the
+`GATE:` verdict; on `GATE: FAIL`, show the bounded failure output and stop.
+Groups, `--json`, and statuses are documented in `.harness/README.md`.

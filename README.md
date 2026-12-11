@@ -868,6 +868,7 @@ bun run dev              # Start with --watch
 bun run start            # Start without --watch
 bun run build            # Build the Dashboard UI, bundle with tsdown, then build:msc-auth
                          # (Windows publishes the helper with the .NET 10 SDK; MSC_AUTH_DIR copies a prebuilt one; skipped elsewhere)
+bun run check            # Full local gate: lint, typecheck, tests + coverage, UI, build, packaged smoke
 bun run build:ui         # Build and embed only the Dashboard UI (Svelte + Vite)
 bun run dev:ui           # Vite dev server for the Dashboard; proxies /dashboard/api to 127.0.0.1:4141
 bun run lint             # ESLint (cached)

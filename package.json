@@ -31,6 +31,7 @@
     "build": "bun run build:ui && tsdown && bun run build:msc-auth",
     "build:msc-auth": "bun scripts/build-msc-auth.mjs",
     "build:ui": "bun scripts/build-ui.ts",
+    "check": "bun run .harness/check.ts",
     "coverage:check": "bun scripts/check-coverage.ts",
     "dev": "bun run --watch ./src/main.ts start",
     "dev:ui": "vite --config ui/vite.config.ts",
