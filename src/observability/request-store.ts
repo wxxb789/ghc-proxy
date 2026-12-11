@@ -161,6 +161,13 @@ class FixedRing<T> {
 
 export class RequestActivityStore {
   private readonly active = new Map<string, ActiveRequest>()
+  /**
+   * Requests whose terminal state is owned by the response stream rather than
+   * by `onAfterResponse`. Elysia fires `onAfterResponse` when the headers are
+   * sent, which for SSE happens at TTFB; a streamed response therefore defers
+   * its completion (and access log) to the stream's `finally`.
+   */
+  private readonly streamOwned = new Map<string, { status?: number }>()
   private recent = new FixedRing<ObservedRequest>(RECENT_REQUEST_LIMIT)
   private readonly effectCounts: Partial<Record<ProxyEffectId, number>> = {}
   private readonly effectBuffers = new Map<
@@ -291,6 +298,11 @@ export class RequestActivityStore {
       request.state = 'streaming'
   }
 
+  markStreamOwned(requestId: string): void {
+    if (this.active.has(requestId) && !this.streamOwned.has(requestId))
+      this.streamOwned.set(requestId, {})
+  }
+
   markAborted(requestId: string): void {
     const request = this.active.get(requestId)
     if (request) {
@@ -310,11 +322,20 @@ export class RequestActivityStore {
 
   /**
    * Move an active request into the recent ring and return its terminal
-   * record, or `undefined` when the request was never started. The access log
-   * reads its model mapping from this record, so it cannot disagree with the
-   * Dashboard.
+   * record, or `undefined` when the request was never started or a stream
+   * still owns it. The access log reads its model mapping from this record,
+   * so it cannot disagree with the Dashboard.
    */
   complete(requestId: string, status: number): ObservedRequest | undefined {
+    // A streamed response completes from its generator's `finally`; the
+    // header-time `onAfterResponse` only records the status it observed so an
+    // error before the first streamed chunk keeps its real status.
+    const stream = this.streamOwned.get(requestId)
+    if (stream) {
+      stream.status ??= status
+      return undefined
+    }
+
     const request = this.active.get(requestId)
     if (!request)
       return undefined
@@ -337,6 +358,16 @@ export class RequestActivityStore {
     if (failed)
       this.failed++
     return completedRequest
+  }
+
+  /**
+   * Complete a stream-owned request. The status defaults to the one
+   * `onAfterResponse` observed, or 200 once the stream itself started.
+   */
+  completeStream(requestId: string, status?: number): ObservedRequest | undefined {
+    const stream = this.streamOwned.get(requestId)
+    this.streamOwned.delete(requestId)
+    return this.complete(requestId, status ?? stream?.status ?? 200)
   }
 
   snapshot(): RequestActivitySnapshot {
@@ -378,6 +409,7 @@ export class RequestActivityStore {
 
   reset(): void {
     this.active.clear()
+    this.streamOwned.clear()
     this.effectBuffers.clear()
     this.recent = new FixedRing<ObservedRequest>(RECENT_REQUEST_LIMIT)
     for (const key of Object.keys(this.effectCounts) as Array<ProxyEffectId>)

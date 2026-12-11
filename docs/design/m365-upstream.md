@@ -36,17 +36,21 @@ select a broker account. An explicitly saved endpoint remains selected. Example:
 {
   "m365": {
     "account": "uid.utid",
-    "endpoint": "https://gateway.example.com/api/v1/llmapi",
-    "endpoints": ["https://gateway.example.com/api/v1/llmapi"]
+    "endpoint": "https://custom.delve.office.com/api/v1/llmapi",
+    "endpoints": ["https://custom.delve.office.com/api/v1/llmapi"]
   }
 }
 ```
 
-Endpoints must be HTTPS base URLs without embedded credentials, query strings,
-or fragments. Whitespace and trailing slashes are normalized; saved choices
-are deduplicated. Invalid saved M365 settings fail startup rather than silently
-selecting another gateway. Only select trusted endpoints: the Microsoft access
-token is sent to the selected address.
+Endpoints must be HTTPS base URLs on a Microsoft-owned host
+(`*.delve.office.com`, `*.office.com`, or `*.microsoft.com`) without embedded
+credentials, query strings, or fragments. Arbitrary external domains, IP
+literals (including loopback, RFC1918, and link-local addresses), and lookalike
+suffixes such as `office.com.attacker.test` are rejected: the Microsoft access
+token is sent to whatever address is selected, so an unrestricted picker would
+be authenticated SSRF and token exfiltration. Whitespace and trailing slashes
+are normalized; saved choices are deduplicated. Invalid saved M365 settings
+fail startup rather than silently selecting another gateway.
 
 Startup catalog discovery, Dashboard model refresh, and Messages requests use
 the same target endpoint. Changing it persists settings, replaces the target

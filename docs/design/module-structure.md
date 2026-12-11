@@ -19,7 +19,7 @@ src/
 │   ├── token/                 # GET /token
 │   ├── usage/                 # GET /usage
 │   ├── dashboard/             # Loopback Dashboard JSON projections, wire contract, and embedded UI serving
-│   └── middleware/            # Request guard (auth, rate limiting)
+│   └── middleware/            # Request guard (auth, rate limiting) and loopback guard for credential endpoints
 ├── translator/                # Protocol translation engines
 │   ├── anthropic/             # Anthropic <-> OpenAI translation
 │   └── responses/             # Anthropic <-> Responses translation
@@ -199,6 +199,9 @@ CAPI plan builder, then sanitize/map CAPI responses back to the public protocol:
 | `VSCodeClient`  | VS Code version detection (used in request headers)       |
 
 `clients/factory.ts` owns configured client/queue creation.
+`clients/copilot-token.ts` owns Copilot token acquisition, refresh scheduling,
+and the single-flight on-demand refresh shared by `lib/token.ts` and
+`CopilotClient`.
 `clients/upstream-queue.ts` owns global concurrency, bounded pending depth,
 transient retries, cooldowns, and queue drain scheduling, while
 `clients/upstream-queue-recovery.ts` owns recovery error classes, option
@@ -264,6 +267,8 @@ direct and do not pass through this model.
 | `request-logger.ts`         | Structured request/response logging                  |
 | `paths.ts`                  | Config/token file paths                              |
 | `token.ts`                  | GitHub and Copilot token management                  |
+| `cors-policy.ts`            | Loopback-only public CORS; Dashboard, `/token`, and `/usage` are outside it |
+| `peer.ts`                   | Socket peer and loopback hostname checks shared by the Dashboard and credential routes |
 
 Several modules formerly under `src/lib/` were relocated during the consolidation refactor:
 
@@ -291,6 +296,7 @@ account additions and default changes before updating the live runtime map.
 | File               | Purpose |
 |--------------------|---------|
 | `request-store.ts` | Bounded active/recent request lifecycle records, model traces, strategies, counted effects, and sanitized errors |
+| `request-completion.ts` | Terminal bookkeeping for header-time, stream-owned, and access-log completion |
 | `effects.ts`       | Stable IDs and labels for model, strategy, parameter, context, tool, and recovery effects |
 
 `src/state/runtime.ts` owns the process-local `RuntimeStore` and its

@@ -1,9 +1,16 @@
+import type { CopilotRefreshResult } from '~/clients/copilot-token'
 import type { PreparedGitHubCredential } from '~/lib/credentials'
 import type { GetCopilotTokenResponse } from '~/types'
 
 import consola from 'consola'
 
 import { GitHubClient } from '~/clients'
+import {
+  applyCopilotTokenState,
+  copilotRefreshDelayMs,
+  nextCopilotRefreshDelayMs,
+  requestCopilotToken,
+} from '~/clients/copilot-token'
 import { cacheVSCodeVersion, getClientConfig } from '~/clients/factory'
 import { applyGheDomain, buildGitHubUrls } from '~/clients/ghe-domain'
 import { writeConfigField } from '~/lib/config'
@@ -15,9 +22,9 @@ import {
   replaceGitHubCredentialDuringMigration,
   writeGitHubCredential,
 } from '~/lib/credentials'
-import { HTTPError, isTransientUpstreamStatus } from '~/lib/error'
+import { HTTPError } from '~/lib/error'
 import { PATHS } from '~/lib/paths'
-import { formatErrorMessage, retryWithBackoff } from '~/lib/retry'
+import { formatErrorMessage } from '~/lib/retry'
 
 import {
   authStore,
@@ -25,8 +32,6 @@ import {
   modelCache,
   runWithAccountRuntime,
 } from '~/state'
-
-const TRAILING_SLASHES_RE = /\/+$/
 
 interface RefreshSchedule {
   stopped: boolean
@@ -99,9 +104,6 @@ export async function setupCopilotToken(): Promise<() => void> {
   const runtime = getCurrentAccountRuntime()
   const { githubClient, response } = await fetchCopilotToken()
 
-  const REFRESH_BUFFER_SECONDS = 60
-  const refreshInterval = Math.max(30_000, (response.refresh_in - REFRESH_BUFFER_SECONDS) * 1000)
-
   const previousSchedule = refreshSchedules.get(runtime)
   if (previousSchedule) {
     previousSchedule.stopped = true
@@ -113,17 +115,17 @@ export async function setupCopilotToken(): Promise<() => void> {
   const schedule: RefreshSchedule = { stopped: false }
   refreshSchedules.set(runtime, schedule)
 
-  const scheduleRefresh = () => {
+  const scheduleRefresh = (delayMs: number) => {
     if (schedule.stopped)
       return
     schedule.timerId = setTimeout(() => {
       void runWithAccountRuntime(
         runtime,
         () => refreshCopilotToken(githubClient),
-      ).then(scheduleRefresh)
-    }, refreshInterval)
+      ).then(nextCopilotRefreshDelayMs).then(scheduleRefresh)
+    }, delayMs)
   }
-  scheduleRefresh()
+  scheduleRefresh(copilotRefreshDelayMs(response.refresh_in))
 
   return () => {
     schedule.stopped = true
@@ -137,31 +139,24 @@ export async function setupCopilotToken(): Promise<() => void> {
   }
 }
 
-export async function refreshCopilotToken(githubClient: GitHubClient): Promise<void> {
+export async function refreshCopilotToken(
+  githubClient: GitHubClient,
+): Promise<CopilotRefreshResult> {
   consola.debug('Refreshing Copilot token')
   try {
-    const refreshed = await retryWithBackoff(
-      () => githubClient.getCopilotToken(),
-      {
-        shouldRetry: error => !(error instanceof HTTPError) || isTransientHttpError(error),
-        onRetry: (error, attempt, delayMs) => {
-          consola.warn(
-            `Token refresh failed (attempt ${attempt + 1}), retrying in ${delayMs / 1000}s:`,
-            formatErrorMessage(error),
-          )
-        },
-      },
-    )
-    applyCopilotTokenState(refreshed)
+    const refreshed = await requestCopilotToken(githubClient)
+    applyCopilotTokenState(authStore, refreshed)
     consola.debug('Copilot token refreshed')
     if (authStore.showToken) {
       consola.info('Refreshed Copilot token:', refreshed.token)
     }
+    return { refreshed: true, refreshIn: refreshed.refresh_in }
   }
   catch (error) {
     authStore.copilotTokenLastRefreshAt = Date.now()
     authStore.copilotTokenLastRefreshSucceeded = false
     consola.error('Failed to refresh Copilot token:', error)
+    return { refreshed: false }
   }
 }
 
@@ -348,10 +343,6 @@ function isRejectedMigrationCredential(error: unknown): boolean {
     && isAuthError(error.cause)
 }
 
-function isTransientHttpError(error: HTTPError): boolean {
-  return isTransientUpstreamStatus(error.status)
-}
-
 export async function refreshGitHubIdentity(signal?: AbortSignal): Promise<void> {
   const githubClient = createGitHubClient()
   const user = await githubClient.getGitHubUser(signal)
@@ -394,14 +385,6 @@ async function validateAndFinalizePendingGitHubCredentialMigration(
   await finalizeGitHubCredentialMigration(credential.githubToken)
 }
 
-function applyCopilotTokenState(response: GetCopilotTokenResponse) {
-  authStore.copilotToken = response.token
-  authStore.copilotApiBase = normalizeCopilotApiBase(response.endpoints?.api)
-  authStore.copilotTokenExpiresAt = response.expires_at * 1_000
-  authStore.copilotTokenLastRefreshAt = Date.now()
-  authStore.copilotTokenLastRefreshSucceeded = true
-}
-
 async function fetchCopilotToken(): Promise<{
   githubClient: GitHubClient
   response: GetCopilotTokenResponse
@@ -409,20 +392,13 @@ async function fetchCopilotToken(): Promise<{
   await ensureVSCodeVersion()
   const githubClient = createGitHubClient()
   const response = await githubClient.getCopilotToken()
-  applyCopilotTokenState(response)
+  applyCopilotTokenState(authStore, response)
 
   consola.debug('GitHub Copilot Token fetched successfully!')
   if (authStore.showToken) {
     consola.info('Copilot token:', response.token)
   }
   return { githubClient, response }
-}
-
-function normalizeCopilotApiBase(value?: string): string | undefined {
-  if (!value) {
-    return undefined
-  }
-  return value.replace(TRAILING_SLASHES_RE, '')
 }
 
 /**

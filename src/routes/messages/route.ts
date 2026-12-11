@@ -2,7 +2,7 @@ import { Elysia } from 'elysia'
 
 import { deliverResult } from '~/deliver'
 import { getOrCreateRequestCorrelation } from '~/lib/request-logger'
-import { disableIdleTimeout, hasStreamingFlag } from '~/lib/request-timeout'
+import { disableIdleTimeout } from '~/lib/request-timeout'
 import { requestGuardPlugin } from '~/routes/middleware/request-guard'
 
 import { handleCountTokensCore } from './count-tokens-handler'
@@ -12,9 +12,7 @@ export function createMessageRoutes() {
   return new Elysia()
     .use(requestGuardPlugin)
     .post('/messages', async function* ({ body, request, server }) {
-      if (hasStreamingFlag(body)) {
-        disableIdleTimeout(server, request)
-      }
+      disableIdleTimeout(server, request)
 
       const { result } = await handleMessagesCore({
         body,

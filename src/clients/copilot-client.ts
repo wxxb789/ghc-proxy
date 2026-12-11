@@ -33,6 +33,7 @@ import { HTTPError, throwUpstreamError } from '~/lib/error'
 import { setTargetAvailability } from '~/state/account-runtime'
 
 import { copilotBaseUrl, copilotHeaders, MODELS_API_VERSION } from './api-config'
+import { refreshCopilotTokenOnDemand } from './copilot-token'
 import { acquireM365Credential, isM365CatalogAccessDenied, markM365Unavailable } from './m365-credential'
 import { normalizeM365Catalog } from './m365-upstream'
 import { TerminalUpstreamRecoveryError } from './upstream-queue'
@@ -48,6 +49,8 @@ interface RequestOptions {
   retryable?: boolean | 'capacity'
   effectiveModel?: string
   errorMapper?: UpstreamErrorMapper
+  /** Set after a successful 401 refresh so one request refreshes at most once. */
+  retriedAfterUnauthorized?: boolean
 }
 
 interface FetchParams {
@@ -110,6 +113,20 @@ export class CopilotClient {
     }
 
     this.requireToken()
+    if (
+      !this.m365Runtime
+      && !options.signal?.aborted
+      && this.auth.copilotTokenExpiresAt !== undefined
+      && this.auth.copilotTokenExpiresAt <= Date.now()
+    ) {
+      // An already-expired token guarantees a 401; refresh once here so the
+      // dispatch that follows is the only upstream attempt.
+      await waitForRefresh(
+        refreshCopilotTokenOnDemand(this.auth, this.config),
+        options.signal,
+      )
+      this.syncCopilotApiBase()
+    }
 
     const headers = options.extraHeaders
       ? { ...copilotHeaders(this.auth, this.config, options.headerOptions), ...options.extraHeaders }
@@ -137,6 +154,39 @@ export class CopilotClient {
     )
     const { response } = queuedResponse
 
+    if (
+      response.status === 401
+      && !this.m365Runtime
+      && !options.retriedAfterUnauthorized
+      && !options.signal?.aborted
+    ) {
+      // The upstream exchange already ended, so free the slot before a shared
+      // refresh that can retry for 75s; the caller's abort must not wait on it.
+      queuedResponse.release()
+      let refreshed: boolean
+      try {
+        refreshed = await waitForRefresh(
+          refreshCopilotTokenOnDemand(this.auth, this.config),
+          options.signal,
+        )
+      }
+      catch (error) {
+        await response.body?.cancel().catch(() => {})
+        throw error
+      }
+
+      // GitHub can revoke the token before its reported expiry. Retry the
+      // request once with a refreshed token; concurrent 401s share one refresh.
+      if (refreshed) {
+        this.syncCopilotApiBase()
+        await response.body?.cancel().catch(() => {})
+        return this.request(path, errorMessage, {
+          ...options,
+          retriedAfterUnauthorized: true,
+        })
+      }
+    }
+
     if (!response.ok) {
       try {
         if (options.errorMapper)
@@ -159,6 +209,15 @@ export class CopilotClient {
     }
 
     return queuedResponse
+  }
+
+  /**
+   * A refresh can rotate `endpoints.api`; the client config was built at
+   * construction, so the retry would otherwise keep the old base URL.
+   */
+  private syncCopilotApiBase(): void {
+    if (this.auth.copilotApiBase)
+      this.config.copilotApiBase = this.auth.copilotApiBase
   }
 
   /** Fetch and parse JSON response */
@@ -202,7 +261,7 @@ export class CopilotClient {
     })
 
     if (stream) {
-      return withRelease(events(response), release)
+      return withRelease(events(response), release, options?.signal)
     }
 
     try {
@@ -569,14 +628,64 @@ export function isNonStreamingResponse(
   return Object.hasOwn(response, 'choices')
 }
 
-async function* withRelease<T>(
-  iterable: AsyncIterable<T>,
-  release: () => void,
-): AsyncGenerator<T> {
+/**
+ * Wait for the shared on-demand refresh without making this request
+ * uncancellable. The refresh keeps running for other waiters; only this
+ * request's wait ends when its signal aborts.
+ */
+async function waitForRefresh(
+  pending: Promise<boolean>,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  if (!signal)
+    return pending
+
+  signal.throwIfAborted()
+  const aborted = Promise.withResolvers<never>()
+  const onAbort = () => aborted.reject(signal.reason)
+  signal.addEventListener('abort', onAbort, { once: true })
   try {
-    yield* iterable
+    // Re-check after registering: an abort in between would not fire the listener.
+    signal.throwIfAborted()
+    return await Promise.race([pending, aborted.promise])
   }
   finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
+function withRelease<T>(
+  iterable: AsyncIterable<T>,
+  release: () => void,
+  signal?: AbortSignal,
+): AsyncGenerator<T> {
+  let released = false
+  const releaseOnce = () => {
+    if (released)
+      return
+    released = true
+    signal?.removeEventListener('abort', releaseOnce)
     release()
   }
+
+  // The generator body does not run until the first `.next()`. A client that
+  // disconnects before the framework pulls a chunk would otherwise leak one
+  // upstream concurrency slot until process exit.
+  if (signal?.aborted)
+    releaseOnce()
+  else
+    signal?.addEventListener('abort', releaseOnce, { once: true })
+
+  async function* generate(): AsyncGenerator<T> {
+    try {
+      yield* iterable
+    }
+    finally {
+      releaseOnce()
+    }
+  }
+
+  // The generator body above still does not run until the first `.next()`;
+  // releasing from the normal function is what covers the unstarted window.
+  return generate()
 }

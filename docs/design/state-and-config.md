@@ -339,9 +339,16 @@ does not adopt the other process's entries until it restarts.
 
 The `start` command maps CLI flags onto `authStore` and the upstream queue:
 
+The listener binds `127.0.0.1` unless `--host` names another address. Every
+inference route authenticates with the stored Copilot credential, so LAN
+exposure is an explicit opt-in. `/token` and `/usage` stay loopback-only at the
+route even then (their response bodies expose the live credential or its
+usage), and an M365-only process cannot leave loopback.
+
 | CLI Flag                | Config Field              | Default        |
 |-------------------------|---------------------------|----------------|
 | `--port` / `-p`        | (server port)             | `4141` (`1..65535`) |
+| `--host`               | (listener bind address)   | `127.0.0.1`; an M365-only process ignores other values |
 | `--verbose`            | (consola log level)       | `false`        |
 | `--account-type`       | `accountType`             | `individual`   |
 | `--rate-limit`         | `rateLimitSeconds`        | (none)         |

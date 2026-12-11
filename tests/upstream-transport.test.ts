@@ -16,11 +16,15 @@ import { HTTPError } from '~/lib/error'
 import { runStrategy } from '~/lib/execution-strategy'
 import {
   disableIdleTimeout,
-  hasStreamingFlag,
   hasStreamingResponsesQuery,
 } from '~/lib/request-timeout'
 import { isTimeoutLikeError } from '~/lib/timeout-error'
 import { ClientAbortError, createUpstreamSignal, isClientAbortError } from '~/lib/upstream-signal'
+import { createCompletionRoutes } from '~/routes/chat-completions/route'
+import { createDecisionRoutes } from '~/routes/decisions/route'
+import { createMessageRoutes } from '~/routes/messages/route'
+import { createSystemOneRoutes } from '~/routes/systemone/route'
+import { authStore } from '~/state'
 import { normalizeDecisionsUpstreamError } from '~/translator/decisions/errors'
 
 describe('parseRetryAfterMs', () => {
@@ -698,13 +702,6 @@ describe('request-timeout helpers', () => {
     expect(() => disableIdleTimeout({}, request)).not.toThrow()
   })
 
-  test('hasStreamingFlag only enables true boolean stream values', () => {
-    expect(hasStreamingFlag({ stream: true })).toBe(true)
-    expect(hasStreamingFlag({ stream: false })).toBe(false)
-    expect(hasStreamingFlag({ stream: 'true' })).toBe(false)
-    expect(hasStreamingFlag(undefined)).toBe(false)
-  })
-
   test('hasStreamingResponsesQuery checks the retrieve stream query flag', () => {
     expect(hasStreamingResponsesQuery({
       url: 'http://localhost/v1/responses/resp_123?stream=true',
@@ -713,6 +710,101 @@ describe('request-timeout helpers', () => {
     expect(hasStreamingResponsesQuery({
       url: 'http://localhost/v1/responses/resp_123?stream=false',
     })).toBe(false)
+  })
+})
+
+describe('slow inference routes disable the Bun idle timeout unconditionally', () => {
+  const routes = [
+    { name: '/messages non-streaming', create: createMessageRoutes, path: '/messages' },
+    { name: '/chat/completions non-streaming', create: createCompletionRoutes, path: '/chat/completions' },
+    { name: '/decisions', create: createDecisionRoutes, path: '/decisions' },
+    { name: '/systemone', create: createSystemOneRoutes, path: '/systemone' },
+  ] as const
+
+  for (const route of routes) {
+    test(route.name, async () => {
+      const originalRateLimit = authStore.rateLimitSeconds
+      authStore.rateLimitSeconds = undefined
+      const timeout = mock()
+      const app = route.create()
+      Reflect.set(app, 'server', { timeout })
+      try {
+        const response = await app.handle(new Request(`http://localhost${route.path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model: 'missing-model',
+            max_tokens: 16,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        }))
+        await response.text()
+
+        expect(timeout).toHaveBeenCalledWith(expect.any(Request), 0)
+      }
+      finally {
+        authStore.rateLimitSeconds = originalRateLimit
+      }
+    })
+  }
+})
+
+describe('stream ownership before the first chunk', () => {
+  // An async generator does not run its body (or `finally`) until the first
+  // `.next()`. A client that disconnects in that window must still release the
+  // queue slot and stop the upstream deadline timer.
+  test('runStrategy cleans up the upstream signal when a stream is never iterated', async () => {
+    const clientController = new AbortController()
+    const cleanup = mock(() => {})
+    const strategy: ExecutionStrategy<AsyncIterable<string>, string> = {
+      execute: async () => (async function* () {})(),
+      isStream: (_result): _result is AsyncIterable<string> => true,
+      translateResult: () => null,
+      translateStreamChunk: () => null,
+    }
+
+    const result = await runStrategy(strategy, {
+      signal: new AbortController().signal,
+      clientSignal: clientController.signal,
+      cleanup,
+    })
+
+    expect(result.kind).toBe('stream')
+    expect(cleanup).not.toHaveBeenCalled()
+
+    clientController.abort()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+
+    clientController.abort()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
+
+  test('CopilotClient releases its queue slot when a stream is never iterated', async () => {
+    const requestQueue = new UpstreamRequestQueue({ concurrency: 1, maxRetries: 0 })
+    const clientController = new AbortController()
+    const client = new CopilotClient(
+      { copilotToken: 'test-token' },
+      { accountType: 'individual', vsCodeVersion: '1.99.0' },
+      {
+        requestQueue,
+        fetch: (async () => new Response('data: {"id":"chunk"}\n\n', {
+          headers: { 'content-type': 'text/event-stream' },
+        })) as unknown as typeof fetch,
+      },
+    )
+
+    await client.createChatCompletions(
+      {
+        model: 'gpt-5.6-sol',
+        messages: [{ role: 'user', content: 'hi' }],
+        stream: true,
+      },
+      { signal: clientController.signal },
+    )
+
+    expect(requestQueue.snapshot().active).toBe(1)
+    clientController.abort()
+    expect(requestQueue.snapshot().active).toBe(0)
   })
 })
 

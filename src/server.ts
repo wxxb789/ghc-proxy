@@ -1,13 +1,14 @@
 import type { AnyElysia, Elysia } from 'elysia'
 import type { DashboardAccountManagement } from './routes/dashboard/route'
-import { cors } from '@elysiajs/cors'
+import { createCorsPolicy } from '~/lib/cors-policy'
 import { enforceTargetGates } from '~/lib/target-gates'
 import { HTTPError } from './lib/error'
 import { normalizeRequestPathname, pathRefusalResponse } from './lib/error-dialect'
-import { formatElapsed, getOrCreateRequestCorrelation, getRequestStart, logRequest, markRequestStart, shouldLogRequest } from './lib/request-logger'
+import { getOrCreateRequestCorrelation, markRequestStart } from './lib/request-logger'
 import { createRuntimeApp } from './lib/server-runtime'
 import { isTimeoutLikeError } from './lib/timeout-error'
 import { isClientAbortError } from './lib/upstream-signal'
+import { completeRequest, setRequestLogEnabled } from './observability/request-completion'
 import { classifyObservedEndpoint, sanitizeObservedError } from './observability/request-store'
 import { createCompletionRoutes } from './routes/chat-completions/route'
 import { createDashboardRoutes } from './routes/dashboard/route'
@@ -198,24 +199,6 @@ export function toErrorResponse(
 }
 
 export function createServer(options?: ServerOptions) {
-  function completeRequest(request: Request, status: number): void {
-    const { requestId, callerRequestId } = getOrCreateRequestCorrelation(request)
-    const completed = runtimeStore.requests.complete(requestId, status)
-    if (!completed || options?.logRequests === false || !shouldLogRequest(status))
-      return
-
-    logRequest(
-      request.method,
-      request.url,
-      status,
-      formatElapsed(getRequestStart(request)),
-      { originalModel: completed.requestedModel, steps: completed.modelTransforms },
-      requestId,
-      callerRequestId,
-      getRequestAccountName(request),
-    )
-  }
-
   const app = useSharedApiRoutes(
     createRuntimeApp({ idleTimeout: options?.idleTimeout })
       .wrap(accountRoutingWrapper)
@@ -230,6 +213,14 @@ export function createServer(options?: ServerOptions) {
       // `onRequest` return into the response, and a WeakMap setter returns the
       // WeakMap. `markRequestStart` is typed `: void` for the same reason.
       .onRequest(({ request }) => {
+        setRequestLogEnabled(request, options?.logRequests !== false)
+        // CORS preflights are answered by the policy hook without reaching a
+        // route, so Elysia never fires `onAfterResponse` for them. Observing
+        // one would leave an `in_flight` entry in `RequestActivityStore.active`
+        // forever; a preflight is not client work to report either way.
+        if (request.method === 'OPTIONS')
+          return
+
         const endpoint = classifyObservedEndpoint(request.url)
         if (endpoint === undefined)
           return
@@ -257,7 +248,7 @@ export function createServer(options?: ServerOptions) {
           return refusal
         }
       })
-      .use(cors())
+      .use(createCorsPolicy())
       .derive(({ request }) => ({
         ...getOrCreateRequestCorrelation(request),
       }))
