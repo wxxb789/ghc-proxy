@@ -48,7 +48,7 @@ jobs:
         with:
           bun-version: 1.4.0
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 'lts/*'
           check-latest: true
@@ -68,7 +68,7 @@ jobs:
         run: bun run check
 
       - name: Set up Node Current
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: current
 
@@ -76,7 +76,7 @@ jobs:
         run: bun run check --group node-current
 
       - name: Set up latest Node LTS for publishing
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 'lts/*'
           check-latest: true
