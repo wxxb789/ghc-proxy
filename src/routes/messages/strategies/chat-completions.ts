@@ -5,6 +5,7 @@ import type { ExecutionStrategy, SSEOutput, SSEStreamChunk } from '~/lib/executi
 
 import consola from 'consola'
 import { isNonStreamingResponse } from '~/clients'
+import { debugJson } from '~/lib/debug-log'
 import { serializeAnthropicSSE } from '~/lib/sse-adapter'
 
 type ChatCompletionsResult = Awaited<ReturnType<CopilotClient['createChatCompletions']>>
@@ -32,17 +33,11 @@ export function createMessagesViaChatCompletionsStrategy(
     },
 
     translateResult(result) {
-      consola.debug(
-        'Non-streaming response from Copilot (full):',
-        JSON.stringify(result, null, 2),
-      )
+      debugJson('Non-streaming response from Copilot (full):', result, { space: 2 })
       const anthropicResponse = adapter.fromCapiResponse(
         result as Exclude<ChatCompletionsResult, AsyncIterable<SSEStreamChunk>>,
       )
-      consola.debug(
-        'Translated Anthropic response:',
-        JSON.stringify(anthropicResponse),
-      )
+      debugJson('Translated Anthropic response:', anthropicResponse)
       return anthropicResponse
     },
 
@@ -51,7 +46,7 @@ export function createMessagesViaChatCompletionsStrategy(
         streamTranslator = adapter.createStreamSerializer()
       }
 
-      consola.debug('Copilot raw stream event:', JSON.stringify(chunk))
+      debugJson('Copilot raw stream event:', chunk)
 
       if (chunk.data === '[DONE]') {
         const finalEvents = streamTranslator.onDone()

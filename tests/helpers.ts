@@ -216,7 +216,7 @@ export function createApp(
     // test suite stays green while production error mapping drifts. The
     // production hook derives `set.status` from the response too; no test
     // here reads `set`, so only the response contract is exercised.
-    .onError(({ code, error }) => toErrorResponse({ code, error }))
+    .onError(({ code, error, request }) => toErrorResponse({ code, error, request }))
 
   if (routes === 'all') {
     return app.group('/v1', a => a

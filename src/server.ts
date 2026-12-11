@@ -3,7 +3,7 @@ import type { DashboardAccountManagement } from './routes/dashboard/route'
 import { createCorsPolicy } from '~/lib/cors-policy'
 import { enforceTargetGates } from '~/lib/target-gates'
 import { HTTPError } from './lib/error'
-import { normalizeRequestPathname, pathRefusalResponse } from './lib/error-dialect'
+import { isMessagesPath, normalizeRequestPathname, pathRefusalResponse } from './lib/error-dialect'
 import { getOrCreateRequestCorrelation, markRequestStart } from './lib/request-logger'
 import { createRuntimeApp } from './lib/server-runtime'
 import { isTimeoutLikeError } from './lib/timeout-error'
@@ -169,22 +169,33 @@ const NOT_FOUND_MESSAGE = 'Unknown endpoint. Check the request path.'
  * Exported so tests exercise this mapping rather than a copy of it.
  */
 export function toErrorResponse(
-  { code, error }: {
+  { code, error, request }: {
     code: string | number
     error: unknown
+    /** The failing request, when the caller has it; selects the error dialect. */
+    request?: Request
   },
 ): Response {
-  if (error instanceof HTTPError)
-    return error.toResponse()
+  const anthropicEnvelope = request !== undefined
+    && isMessagesPath(normalizeRequestPathname(new URL(request.url).pathname))
+
+  if (error instanceof HTTPError) {
+    if (!anthropicEnvelope)
+      return error.toResponse()
+    return Response.json(
+      { type: 'error', ...error.body },
+      { status: error.status, headers: error.headers },
+    )
+  }
 
   if (isTimeoutLikeError(error)) {
     return Response.json(
-      {
+      withErrorDialect({
         error: {
           message: 'Upstream request timed out before a response was received.',
           type: 'timeout_error',
         },
-      },
+      }, anthropicEnvelope),
       { status: 504 },
     )
   }
@@ -193,9 +204,21 @@ export function toErrorResponse(
   const rawMessage = error instanceof Error ? error.message : String(error)
   const message = code === 'NOT_FOUND' ? NOT_FOUND_MESSAGE : rawMessage
   return Response.json(
-    { error: { message, type: localErrorType(status) } },
+    withErrorDialect({ error: { message, type: localErrorType(status) } }, anthropicEnvelope),
     { status },
   )
+}
+
+/**
+ * The Anthropic wire dialect nests its payload under `type: 'error'`; every
+ * other surface this proxy speaks does not. Applied centrally so a parse error
+ * or a pre-route rejection answers in the same dialect as the route itself.
+ */
+function withErrorDialect(
+  body: { error: Record<string, unknown> },
+  anthropicEnvelope: boolean,
+): Record<string, unknown> {
+  return anthropicEnvelope ? { type: 'error', ...body } : body
 }
 
 export function createServer(options?: ServerOptions) {
@@ -273,7 +296,7 @@ export function createServer(options?: ServerOptions) {
         completeRequest(request, status)
       })
       .onError(({ code, error, request, set }) => {
-        const response = toErrorResponse({ code, error })
+        const response = toErrorResponse({ code, error, request })
         // Some error paths expose only set.status to onAfterResponse.
         set.status = response.status
         if (!isClientAbortError(error)) {

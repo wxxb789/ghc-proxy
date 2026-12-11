@@ -13,10 +13,10 @@ import type {
 import type { TranslationContext } from '~/translator/anthropic/translation-policy'
 import type { ResponsesPayload } from '~/types'
 
+import { isRecord } from '~/util/record'
 import {
   assertKnownKeys,
   failResponsesBridge,
-  isRecord,
   optionalString,
   recordBridgeIssue,
   requiredString,

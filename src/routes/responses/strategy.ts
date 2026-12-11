@@ -11,23 +11,40 @@ import { passthroughSSEChunk } from '~/lib/execution-strategy'
 import { PATHS } from '~/lib/paths'
 import { runtimeStore } from '~/state'
 import { isAsyncIterable } from '~/util/async-iterable'
+import { isRecord } from '~/util/record'
 
 interface StreamIdState {
   responseId?: string
   itemIdsByOutputIndex: Map<number, string>
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
+interface ProcessedStreamChunk {
+  data: string
+  terminalResponse?: ResponsesResult
 }
 
-function fixStreamIds(
+const TERMINAL_RESPONSE_EVENTS: Record<string, true> = {
+  'response.completed': true,
+  'response.incomplete': true,
+  'response.failed': true,
+}
+
+/**
+ * The one parse per SSE chunk on this hot path.
+ *
+ * Stabilizes response/item ids (upstream re-emits new ones mid-stream),
+ * applies the emulator decorator, and recognizes a terminal response — the
+ * three concerns that used to parse and re-serialize the same chunk up to
+ * three times. A chunk with no mutation keeps its original bytes.
+ */
+function processStreamChunk(
   rawData: string,
   eventName: string | undefined,
   state: StreamIdState,
-): string {
+  mapResponse?: (response: ResponsesResult) => ResponsesResult,
+): ProcessedStreamChunk {
   if (!rawData) {
-    return rawData
+    return { data: rawData }
   }
 
   let parsed: Record<string, unknown>
@@ -35,9 +52,10 @@ function fixStreamIds(
     parsed = JSON.parse(rawData) as Record<string, unknown>
   }
   catch {
-    return rawData
+    return { data: rawData }
   }
 
+  let mutated = false
   const response = isRecord(parsed.response) ? parsed.response : undefined
   if (typeof response?.id === 'string') {
     if (!state.responseId) {
@@ -45,6 +63,7 @@ function fixStreamIds(
     }
     else if (response.id !== state.responseId) {
       response.id = state.responseId
+      mutated = true
     }
   }
 
@@ -58,6 +77,7 @@ function fixStreamIds(
       }
       else if (item.id !== stableId) {
         item.id = stableId
+        mutated = true
       }
     }
   }
@@ -66,10 +86,26 @@ function fixStreamIds(
     const stableId = state.itemIdsByOutputIndex.get(parsed.output_index)
     if (stableId && parsed.item_id !== stableId) {
       parsed.item_id = stableId
+      mutated = true
     }
   }
 
-  return JSON.stringify(parsed)
+  if (mapResponse && response) {
+    parsed.response = mapResponse(response as unknown as ResponsesResult)
+    mutated = true
+  }
+
+  const terminalResponse
+    = typeof parsed.type === 'string'
+      && TERMINAL_RESPONSE_EVENTS[parsed.type] === true
+      && isRecord(parsed.response)
+      ? parsed.response as unknown as ResponsesResult
+      : undefined
+
+  return {
+    data: mutated ? JSON.stringify(parsed) : rawData,
+    terminalResponse,
+  }
 }
 
 export function createResponsesPassthroughStrategy(
@@ -115,16 +151,12 @@ export function createResponsesPassthroughStrategy(
     },
 
     translateStreamChunk(chunk) {
-      const fixedData = fixStreamIds(chunk.data ?? '', chunk.event, tracker)
-      const mappedData = options.mapResponse
-        ? mapChunkResponse(fixedData, options.mapResponse)
-        : fixedData
-      const parsedResponse = tryExtractTerminalResponse(mappedData)
-      if (parsedResponse) {
+      const processed = processStreamChunk(chunk.data ?? '', chunk.event, tracker, options.mapResponse)
+      if (processed.terminalResponse) {
         terminalResponseSeen = true
-        options.onTerminalResponse?.(parsedResponse)
+        options.onTerminalResponse?.(processed.terminalResponse)
       }
-      return passthroughSSEChunk(chunk, mappedData)
+      return passthroughSSEChunk(chunk, processed.data)
     },
 
     onStreamDone() {
@@ -133,53 +165,6 @@ export function createResponsesPassthroughStrategy(
       return null
     },
   }
-}
-
-function mapChunkResponse(
-  rawData: string,
-  mapResponse: (response: ResponsesResult) => ResponsesResult,
-): string {
-  if (!rawData) {
-    return rawData
-  }
-
-  try {
-    const parsed = JSON.parse(rawData) as Record<string, unknown>
-    if (isRecord(parsed.response)) {
-      parsed.response = mapResponse(parsed.response as unknown as ResponsesResult)
-      return JSON.stringify(parsed)
-    }
-  }
-  catch {
-  }
-
-  return rawData
-}
-
-function tryExtractTerminalResponse(rawData: string): ResponsesResult | undefined {
-  if (!rawData) {
-    return undefined
-  }
-
-  try {
-    const parsed = JSON.parse(rawData) as Record<string, unknown>
-    if (
-      parsed.type !== 'response.completed'
-      && parsed.type !== 'response.incomplete'
-      && parsed.type !== 'response.failed'
-    ) {
-      return undefined
-    }
-
-    const response = parsed.response
-    if (response && typeof response === 'object') {
-      return response as unknown as ResponsesResult
-    }
-  }
-  catch {
-  }
-
-  return undefined
 }
 
 const MAX_DUMPS = 20

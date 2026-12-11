@@ -152,7 +152,27 @@ class ToolUseBlockWriter {
       })
     }
 
-    if (lane.started && toolCall.function?.arguments) {
+    if (!lane.started) {
+      if (toolCall.function?.arguments) {
+        lane.bufferedArguments = (lane.bufferedArguments ?? '') + toolCall.function.arguments
+      }
+      this.state.toolCalls[toolCall.index] = lane
+      return
+    }
+
+    if (lane.bufferedArguments) {
+      events.push({
+        type: 'content_block_delta',
+        index: lane.anthropicBlockIndex!,
+        delta: {
+          type: 'input_json_delta',
+          partial_json: lane.bufferedArguments,
+        },
+      })
+      lane.bufferedArguments = undefined
+    }
+
+    if (toolCall.function?.arguments) {
       events.push({
         type: 'content_block_delta',
         index: lane.anthropicBlockIndex!,

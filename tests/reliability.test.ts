@@ -199,6 +199,7 @@ describe('Error classification in onError handler', () => {
     expect(response.status).toBe(504)
     const json = await response.json()
     expect(json).toEqual({
+      type: 'error',
       error: {
         message: 'Upstream request timed out before a response was received.',
         type: 'timeout_error',
@@ -219,6 +220,7 @@ describe('Error classification in onError handler', () => {
       expect(response.status).toBe(504)
       const json = await response.json()
       expect(json).toEqual({
+        type: 'error',
         error: {
           message: 'Upstream request timed out before a response was received.',
           type: 'timeout_error',
@@ -241,6 +243,7 @@ describe('Error classification in onError handler', () => {
       expect(response.status).toBe(504)
       const json = await response.json()
       expect(json).toEqual({
+        type: 'error',
         error: {
           message: 'Upstream request timed out before a response was received.',
           type: 'timeout_error',
@@ -260,6 +263,7 @@ describe('Error classification in onError handler', () => {
     expect(response.status).toBe(500)
     const json = await response.json()
     expect(json).toEqual({
+      type: 'error',
       error: { message: 'fetch failed', type: 'error' },
     })
   })
@@ -274,6 +278,7 @@ describe('Error classification in onError handler', () => {
     expect(response.status).toBe(500)
     const json = await response.json()
     expect(json).toEqual({
+      type: 'error',
       error: {
         message: 'Something went wrong',
         type: 'error',
@@ -970,6 +975,7 @@ describe('Timeout classification: Node dual-stack and cause-chain edges', () => 
 
     expect(response.status).toBe(504)
     expect(await response.json()).toEqual({
+      type: 'error',
       error: {
         message: 'Upstream request timed out before a response was received.',
         type: 'timeout_error',
@@ -997,6 +1003,7 @@ describe('Timeout classification: Node dual-stack and cause-chain edges', () => 
 
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({
+      type: 'error',
       error: { message: 'fetch failed', type: 'error' },
     })
   })
@@ -1020,6 +1027,7 @@ describe('Timeout classification: Node dual-stack and cause-chain edges', () => 
 
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({
+      type: 'error',
       error: { message: 'fetch failed', type: 'error' },
     })
   })

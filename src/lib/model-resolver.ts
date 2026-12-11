@@ -61,13 +61,12 @@ export function getModelFallbackConfig(
 export function getEffectiveModelFallbackConfig(): ModelFallbackConfig {
   if (authStore.upstream === 'm365')
     return M365_FALLBACKS
-  const models = modelCache.getModels()
-  return getModelFallbackConfig(models ? new Set(models.data.map(model => model.id)) : undefined)
+  return getModelFallbackConfig(modelCache.getModelIdSet())
 }
 
 export function resolveModel(
   modelId: string,
-  knownModelIds: Set<string> | undefined,
+  knownModelIds: ReadonlySet<string> | undefined,
   config: ModelFallbackConfig,
 ): string {
   if (knownModelIds?.has(modelId)) {

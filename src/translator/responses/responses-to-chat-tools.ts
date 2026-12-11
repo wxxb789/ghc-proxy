@@ -7,11 +7,11 @@ import type { ConversationTool, ConversationToolChoice } from '~/core/conversati
 import type { TranslationContext } from '~/translator/anthropic/translation-policy'
 import type { Model, ResponsesPayload } from '~/types'
 
+import { isRecord } from '~/util/record'
 import { isPinnedApplyPatchGrammar } from './apply-patch-grammar'
 import {
   assertKnownKeys,
   failResponsesBridge,
-  isRecord,
   optionalString,
   recordBridgeIssue,
   requiredString,

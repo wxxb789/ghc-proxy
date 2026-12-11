@@ -20,6 +20,7 @@ import type {
 import { buildCapiExecutionPlan } from '~/core/capi'
 import { applyChatCompletionsTokenParam } from '~/transform/parameter-filter'
 import { TranslationContext } from '~/translator/anthropic/translation-policy'
+import { isRecord } from '~/util/record'
 import {
   addHistoricalDescriptors,
   buildTurns,
@@ -37,7 +38,6 @@ import {
 import {
   assertKnownKeys,
   failResponsesBridge,
-  isRecord,
   recordBridgeIssue,
   requiredString,
   requiredText,

@@ -57,10 +57,16 @@ export async function initProxyFromEnv(): Promise<void> {
         }
       },
       close() {
-        return direct.close()
+        return Promise.all([
+          direct.close(),
+          ...Array.from(proxies.values(), agent => agent.close()),
+        ]).then(() => undefined)
       },
       destroy() {
-        return direct.destroy()
+        return Promise.all([
+          direct.destroy(),
+          ...Array.from(proxies.values(), agent => agent.destroy()),
+        ]).then(() => undefined)
       },
     }
 

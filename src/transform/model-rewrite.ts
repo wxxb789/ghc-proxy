@@ -63,40 +63,34 @@ export function applyModelRewrite(payload: { model: string }): ModelRewriteResul
 
 // ── Built-in normalization ──
 
-const DOT_RE = /\./g
-
 /**
  * Resolve a model ID against Copilot's cached model list using
  * dash/dot equivalence. Returns the canonical ID if found.
  */
 function normalizeToKnownModel(modelId: string): string | undefined {
-  const models = modelCache.getModels()?.data
-  if (!models)
-    return undefined
-
-  // Fast path: exact match
-  if (models.some(m => m.id === modelId))
-    return modelId
-
-  const normalized = modelId.replace(DOT_RE, '-')
-  for (const model of models) {
-    if (model.id.replace(DOT_RE, '-') === normalized)
-      return model.id
-  }
-  return undefined
+  return modelCache.findByNormalizedId(modelId)
 }
 
 // ── Glob matching ──
 
 const GLOB_SPECIAL_RE = /[.+^${}()|[\]\\]/g
 const GLOB_STAR_RE = /\*/g
+const GLOB_REGEX_CACHE_LIMIT = 256
+const globRegexCache = new Map<string, RegExp>()
 
 export function matchesGlob(pattern: string, value: string): boolean {
   if (!pattern.includes('*')) {
     return pattern === value
   }
-  const regex = new RegExp(
-    `^${pattern.replace(GLOB_SPECIAL_RE, '\\$&').replace(GLOB_STAR_RE, '.*')}$`,
-  )
+  let regex = globRegexCache.get(pattern)
+  if (!regex) {
+    regex = new RegExp(
+      `^${pattern.replace(GLOB_SPECIAL_RE, '\\$&').replace(GLOB_STAR_RE, '.*')}$`,
+    )
+    if (globRegexCache.size >= GLOB_REGEX_CACHE_LIMIT) {
+      globRegexCache.clear()
+    }
+    globRegexCache.set(pattern, regex)
+  }
   return regex.test(value)
 }

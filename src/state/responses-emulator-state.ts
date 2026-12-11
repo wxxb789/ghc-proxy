@@ -143,16 +143,14 @@ export function createResponsesEmulatorState(opts?: ResponsesEmulatorOptions) {
     value: T,
     ttlSeconds?: number,
     at = currentTime(),
-  ): T {
+  ): void {
     startBackgroundPrune()
     if (!map.has(key))
       enforceCapOnWrite()
-    const cloned = cloneValue(value)
     map.set(key, {
       expiresAt: toExpiresAt(ttlSeconds, at),
-      value: cloned,
+      value: cloneValue(value),
     })
-    return cloneValue(cloned)
   }
 
   function deleteMapEntry<T>(
@@ -167,7 +165,7 @@ export function createResponsesEmulatorState(opts?: ResponsesEmulatorOptions) {
     id: string,
     ttlSeconds?: number,
     at = currentTime(),
-  ): ResponsesEmulatorDeletionFlag {
+  ): void {
     startBackgroundPrune()
     if (!map.has(id))
       enforceCapOnWrite()
@@ -181,8 +179,6 @@ export function createResponsesEmulatorState(opts?: ResponsesEmulatorOptions) {
       expiresAt: flag.expiresAt,
       value: flag,
     })
-
-    return cloneValue(flag)
   }
 
   function readDeletionFlag(

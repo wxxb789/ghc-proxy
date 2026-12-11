@@ -142,6 +142,15 @@ function getRetrieveParamsFromUrl(rawUrl: string): ResponseRetrieveParams {
         'stream',
       )
     }
+    if (parsed) {
+      // `CopilotClient.getResponse` parses the reply as JSON; asking upstream
+      // for SSE here surfaced as `SyntaxError: Unexpected identifier "event"`.
+      throwInvalidRequestError(
+        'Streaming retrieval is not supported for GET /responses/{response_id}. Use POST /responses with stream=true instead.',
+        'stream',
+        'unsupported_streaming_retrieve',
+      )
+    }
     params.stream = parsed
   }
 

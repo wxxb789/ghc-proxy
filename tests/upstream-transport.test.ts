@@ -14,10 +14,7 @@ import {
 } from '~/clients/upstream-queue'
 import { HTTPError } from '~/lib/error'
 import { runStrategy } from '~/lib/execution-strategy'
-import {
-  disableIdleTimeout,
-  hasStreamingResponsesQuery,
-} from '~/lib/request-timeout'
+import { disableIdleTimeout } from '~/lib/request-timeout'
 import { isTimeoutLikeError } from '~/lib/timeout-error'
 import { ClientAbortError, createUpstreamSignal, isClientAbortError } from '~/lib/upstream-signal'
 import { createCompletionRoutes } from '~/routes/chat-completions/route'
@@ -700,16 +697,6 @@ describe('request-timeout helpers', () => {
 
     expect(() => disableIdleTimeout(null, request)).not.toThrow()
     expect(() => disableIdleTimeout({}, request)).not.toThrow()
-  })
-
-  test('hasStreamingResponsesQuery checks the retrieve stream query flag', () => {
-    expect(hasStreamingResponsesQuery({
-      url: 'http://localhost/v1/responses/resp_123?stream=true',
-    })).toBe(true)
-
-    expect(hasStreamingResponsesQuery({
-      url: 'http://localhost/v1/responses/resp_123?stream=false',
-    })).toBe(false)
   })
 })
 

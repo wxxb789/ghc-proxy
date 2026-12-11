@@ -1,6 +1,7 @@
 import type { TranslationContext } from '~/translator/anthropic/translation-policy'
 
 import { TranslationFailure } from '~/translator/anthropic/translation-issue'
+import { isRecord } from '~/util/record'
 
 export type RecordValue = Record<string, unknown>
 export type ToolKind = 'function' | 'custom'
@@ -16,10 +17,6 @@ export interface ToolDescriptor {
   parameters: Record<string, unknown>
   strict?: boolean
   current: boolean
-}
-
-export function isRecord(value: unknown): value is RecordValue {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export function failResponsesBridge(kind: string, message: string): never {

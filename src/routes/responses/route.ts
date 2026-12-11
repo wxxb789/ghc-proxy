@@ -3,7 +3,7 @@ import { Elysia } from 'elysia'
 import { createRequestRecoveryRecord } from '~/clients/factory'
 import { deliverResult } from '~/deliver'
 import { getOrCreateRequestCorrelation } from '~/lib/request-logger'
-import { disableIdleTimeout, hasStreamingResponsesQuery } from '~/lib/request-timeout'
+import { disableIdleTimeout } from '~/lib/request-timeout'
 import { requestGuardPlugin } from '~/routes/middleware/request-guard'
 import { runtimeStore } from '~/state'
 
@@ -55,9 +55,7 @@ export function createResponsesRoutes() {
       })
     }, { guarded: true })
     .get('/responses/:responseId', async ({ params, request, server }) => {
-      if (hasStreamingResponsesQuery(request)) {
-        disableIdleTimeout(server, request)
-      }
+      disableIdleTimeout(server, request)
 
       const { requestId } = getOrCreateRequestCorrelation(request)
       return handleRetrieveResponseCore({

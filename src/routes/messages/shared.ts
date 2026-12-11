@@ -8,10 +8,7 @@ import { modelCache } from '~/state'
  * and capability detection. Used by both messages handler and count-tokens handler.
  */
 export function createAnthropicAdapter(): AnthropicMessagesAdapter {
-  const models = modelCache.getModels()
-  const knownModelIds = models
-    ? new Set(models.data.map(model => model.id))
-    : undefined
+  const knownModelIds = modelCache.getModelIdSet()
   const fallbackConfig = getEffectiveModelFallbackConfig()
 
   return new AnthropicMessagesAdapter({

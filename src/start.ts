@@ -294,8 +294,8 @@ async function runServer(options: RunServerOptions): Promise<void> {
 
     const shutdown = async () => {
       consola.info('Shutting down gracefully...')
-      await accountSetup.cleanup()
       await listener.close()
+      await accountSetup.cleanup()
       process.exit(0)
     }
 

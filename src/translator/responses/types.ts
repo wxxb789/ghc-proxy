@@ -1,8 +1,10 @@
+import type { WhitespaceRunState } from './function-call-stream-guard'
+
 export interface FunctionCallStreamState {
   blockIndex: number
   toolCallId: string
   name: string
-  consecutiveWhitespaceCount: number
+  whitespace: WhitespaceRunState
   started: boolean
   closed: boolean
 }

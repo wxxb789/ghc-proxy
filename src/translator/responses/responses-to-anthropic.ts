@@ -14,6 +14,7 @@ import type {
 
 import consola from 'consola'
 
+import { isRecord } from '~/util/record'
 import { THINKING_TEXT } from './response-items'
 import { SignatureCodec } from './signature-codec'
 
@@ -215,10 +216,6 @@ function mapResponsesUsage(
     ...(cachedTokens !== undefined ? { cache_read_input_tokens: cachedTokens } : {}),
     ...(writtenTokens ? { cache_creation_input_tokens: writtenTokens } : {}),
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }
 
 function isResponseOutputText(

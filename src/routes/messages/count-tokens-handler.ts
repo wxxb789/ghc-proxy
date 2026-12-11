@@ -5,6 +5,7 @@ import { inferModelFamily } from '~/core/capi/profile'
 import { protocolRegistry } from '~/ingest'
 import { resolveModelOrThrow, withTranslationErrors } from '~/lib/error'
 import { estimateSerializedTokens, getTokenCount } from '~/lib/tokenizer'
+import { rewriteModel } from '~/transform/model-rewrite'
 import { isAnthropicBuiltinTool } from '~/translator'
 
 import { createAnthropicAdapter } from './shared'
@@ -46,6 +47,9 @@ export async function handleCountTokensCore(
     body,
     headers,
   )
+  // Same dash/dot normalization and configured rewrites `/v1/messages` applies
+  // before model lookup; without it `claude-sonnet-4-5` 400s here.
+  const { model: requestedModel } = rewriteModel(anthropicPayload.model)
 
   const functionTools = []
   const uncalibratedBuiltinTools = []
@@ -66,9 +70,11 @@ export async function handleCountTokensCore(
       calibratedBuiltinTokens += builtinTokens
   }
 
-  const countPayload = hasBuiltinTools
-    ? { ...anthropicPayload, tools: functionTools }
-    : anthropicPayload
+  const countPayload = {
+    ...anthropicPayload,
+    model: requestedModel,
+    ...(hasBuiltinTools ? { tools: functionTools } : {}),
+  }
 
   const adapter = createAnthropicAdapter()
   const openAIPayload = withTranslationErrors(() => adapter.toTokenCountPayload(countPayload))
@@ -86,7 +92,7 @@ export async function handleCountTokensCore(
       )
     }
     if (!mcpToolExist) {
-      const overhead = TOOL_OVERHEAD_TOKENS[inferModelFamily(anthropicPayload.model)]
+      const overhead = TOOL_OVERHEAD_TOKENS[inferModelFamily(requestedModel)]
       if (overhead) {
         tokenCount.input = tokenCount.input + overhead
       }
@@ -94,7 +100,7 @@ export async function handleCountTokensCore(
   }
 
   let finalTokenCount = tokenCount.input + tokenCount.output
-  const factor = ESTIMATION_FACTOR[inferModelFamily(anthropicPayload.model)]
+  const factor = ESTIMATION_FACTOR[inferModelFamily(requestedModel)]
   if (factor) {
     finalTokenCount = Math.round(finalTokenCount * factor)
   }

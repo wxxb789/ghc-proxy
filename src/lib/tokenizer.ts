@@ -31,6 +31,13 @@ const TOKENS_PER_MESSAGE = 3
 const TOKENS_PER_NAME = 1
 const REPLY_PRIMING_TOKENS = 3
 
+// Vision parts are charged per tile, not per byte. BPE over the base64 payload
+// of a data URL reported ~55k tokens for a 60 KB screenshot and blocked the
+// event loop for ~50 ms; the numbers below are the documented low-detail cost
+// and a mid-band fixed estimate for a full screenshot.
+const LOW_DETAIL_IMAGE_TOKENS = 85
+const DEFAULT_DATA_URL_IMAGE_TOKENS = 1_000
+
 // Model-specific constants for tool token calculation
 const BASE_CONSTANTS = {
   propertyInitOverhead: 3,
@@ -62,13 +69,21 @@ function calculateContentPartsTokens(contentParts: Array<ContentPart>, encoder: 
   let tokens = 0
   for (const part of contentParts) {
     if (part.type === 'image_url') {
-      tokens += encoder.encode(part.image_url.url).length + 85
+      tokens += estimateImageTokens(part, encoder)
     }
     else if (part.text) {
       tokens += encoder.encode(part.text).length
     }
   }
   return tokens
+}
+
+function estimateImageTokens(part: Extract<ContentPart, { type: 'image_url' }>, encoder: Encoder): number {
+  const { url, detail } = part.image_url
+  if (url.startsWith('data:')) {
+    return detail === 'low' ? LOW_DETAIL_IMAGE_TOKENS : DEFAULT_DATA_URL_IMAGE_TOKENS
+  }
+  return encoder.encode(url).length + LOW_DETAIL_IMAGE_TOKENS
 }
 
 /**

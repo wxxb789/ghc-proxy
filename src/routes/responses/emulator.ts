@@ -142,7 +142,9 @@ export function listStoredInputItemsOrThrow(
     })
   }
 
-  let orderedItems = cloneValue(items)
+  // `getInputItems` already returns a deep copy; reversing/slicing it cannot
+  // affect the stored list.
+  let orderedItems = items
 
   if (params?.order === 'desc') {
     orderedItems.reverse()
@@ -150,9 +152,19 @@ export function listStoredInputItemsOrThrow(
 
   if (params?.after) {
     const afterIndex = orderedItems.findIndex(item => getInputItemId(item) === params.after)
-    if (afterIndex >= 0) {
-      orderedItems = orderedItems.slice(afterIndex + 1)
+    if (afterIndex < 0) {
+      // An expired/unknown cursor must terminate pagination: falling back to
+      // the first page with `has_more: true` makes a well-behaved client loop
+      // through the same page forever.
+      return {
+        object: 'list',
+        data: [],
+        first_id: null,
+        last_id: null,
+        has_more: false,
+      }
     }
+    orderedItems = orderedItems.slice(afterIndex + 1)
   }
 
   const limitedItems = orderedItems.slice(0, params?.limit ?? orderedItems.length)
@@ -307,7 +319,7 @@ function buildContinuationHistory(responseId: string): Array<ResponseInputItem> 
   }
 
   return [
-    ...cloneValue(previousInput),
+    ...previousInput,
     ...convertOutputItemsToInputItems(previousResponse.output),
   ]
 }

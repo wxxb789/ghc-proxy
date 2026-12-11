@@ -448,6 +448,12 @@ async function* discloseStreamModel(
       yield chunk
       continue
     }
+    // Model identity only appears on message/response lifecycle events; a
+    // delta chunk never carries it, so skip the parse for the 99% case.
+    if (!chunk.data.includes('"model"')) {
+      yield chunk
+      continue
+    }
     try {
       const parsed = JSON.parse(chunk.data) as unknown
       const replaced = replaceKnownModelIdentity(parsed, model)

@@ -18,6 +18,8 @@ import type {
 } from '~/types'
 import {
   FunctionCallArgumentsValidationError,
+  MAX_STRING_WHITESPACE,
+  MAX_STRUCTURAL_WHITESPACE,
   updateWhitespaceRunState,
 } from './function-call-stream-guard'
 import { THINKING_TEXT } from './response-items'
@@ -310,8 +312,12 @@ export class ResponsesStreamTranslator {
           thinking: rawEvent.text,
         },
       })
+      this.state.blockHasDelta.add(blockIndex)
     }
-    this.closeScalarBlock(`thinking:${rawEvent.output_index}`, events)
+    // The block stays open until `response.output_item.done` attaches the
+    // encrypted signature. Closing here split one reasoning item into an
+    // unsigned thinking block plus an empty signed one, so a replayed history
+    // lost the summary (non-streaming translation emits a single block).
     return events
   }
 
@@ -340,16 +346,13 @@ export class ResponsesStreamTranslator {
       )
     }
 
-    const { nextCount, exceeded } = updateWhitespaceRunState(
-      functionCallState.consecutiveWhitespaceCount,
-      rawEvent.delta,
-    )
-    if (exceeded) {
+    if (updateWhitespaceRunState(functionCallState.whitespace, rawEvent.delta)) {
       return this.handleFunctionCallArgumentsValidationError(
-        new FunctionCallArgumentsValidationError('Received function call arguments delta containing more than 20 consecutive whitespace characters.'),
+        new FunctionCallArgumentsValidationError(
+          `Received function call arguments delta containing more than ${MAX_STRUCTURAL_WHITESPACE} consecutive whitespace characters outside a JSON string, or more than ${MAX_STRING_WHITESPACE} inside one.`,
+        ),
       )
     }
-    functionCallState.consecutiveWhitespaceCount = nextCount
 
     events.push({
       type: 'content_block_delta',
@@ -477,7 +480,7 @@ export class ResponsesStreamTranslator {
         blockIndex,
         toolCallId: params.toolCallId ?? `tool_call_${blockIndex}`,
         name: params.name ?? 'function',
-        consecutiveWhitespaceCount: 0,
+        whitespace: { consecutiveWhitespaceCount: 0, inString: false, escaped: false },
         started: false,
         closed: false,
       }
