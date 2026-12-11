@@ -59,12 +59,17 @@ export function validateInvocation(
 }
 
 function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const exact = env[name]
+  if (exact !== undefined)
+    return exact
+
   const target = name.toUpperCase()
+  let match: string | undefined
   for (const [key, value] of Object.entries(env)) {
     if (key.toUpperCase() === target && value !== undefined)
-      return value
+      match = value
   }
-  return undefined
+  return match
 }
 
 function splitPathList(value: string | undefined, separator: string): string[] {
@@ -102,6 +107,11 @@ function executableExtensions(env: NodeJS.ProcessEnv, platform: NodeJS.Platform)
   return extensionSuffixes(extensions.length > 0 ? extensions : DEFAULT_PATHEXT)
 }
 
+function hasKnownExtension(name: string, extensions: readonly string[]): boolean {
+  const extension = path.extname(name).toLowerCase()
+  return extension.length > 0 && extensions.some(candidate => candidate.toLowerCase() === extension)
+}
+
 function defaultIsFile(candidate: string): boolean {
   try {
     return fs.statSync(candidate).isFile()
@@ -120,7 +130,9 @@ export function resolveExecutable(name: string, options: ResolveOptions = {}): s
     const base = path.isAbsolute(name) ? name : path.resolve(options.cwd ?? process.cwd(), name)
     if (platform !== 'win32')
       return isFile(base) ? base : undefined
-    for (const suffix of path.extname(name).length > 0 ? [''] : executableExtensions(env, platform)) {
+    const extensions = executableExtensions(env, platform)
+    const suffixes = hasKnownExtension(name, extensions) ? [''] : extensions
+    for (const suffix of suffixes) {
       const candidate = `${base}${suffix}`
       if (isFile(candidate))
         return candidate
@@ -141,7 +153,8 @@ export function resolveExecutable(name: string, options: ResolveOptions = {}): s
     return undefined
   }
 
-  const suffixes = path.extname(name).length > 0 ? [''] : executableExtensions(env, platform)
+  const extensions = executableExtensions(env, platform)
+  const suffixes = hasKnownExtension(name, extensions) ? [''] : extensions
 
   for (const directory of directories) {
     for (const suffix of suffixes) {

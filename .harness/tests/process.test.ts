@@ -20,6 +20,19 @@ function makeTempDirectory(): string {
   return directory
 }
 
+function envWithPath(directory: string, pathext = '.CMD'): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    const upper = key.toUpperCase()
+    if (upper === 'PATH' || upper === 'PATHEXT')
+      continue
+    env[key] = value
+  }
+  env.PATH = directory
+  env.PATHEXT = pathext
+  return env
+}
+
 afterEach(() => {
   for (const directory of tempDirectories.splice(0))
     fs.rmSync(directory, { recursive: true, force: true })
@@ -73,6 +86,41 @@ describe('line endings and executables', () => {
       env: { PATH: directory, PATHEXT: '.exe' },
       isFile,
     })).toBe(tool)
+  })
+
+  test('prefers the exact-case PATH over a conflicting Path', () => {
+    const other = makeTempDirectory()
+    const custom = makeTempDirectory()
+    fs.writeFileSync(path.join(custom, 'tool.cmd'), '')
+
+    expect(resolveExecutable('tool', {
+      platform: 'win32',
+      env: { Path: other, PATH: custom, PATHEXT: '.cmd' },
+    })).toBe(path.join(custom, 'tool.cmd'))
+
+    expect(resolveExecutable('tool', {
+      platform: 'win32',
+      env: { Path: other, path: custom, PATHEXT: '.cmd' },
+    })).toBe(path.join(custom, 'tool.cmd'))
+  })
+
+  test('probes PATHEXT for dotted executable names', () => {
+    const directory = makeTempDirectory()
+    const bin = path.join(directory, 'bin')
+    fs.mkdirSync(bin)
+    fs.writeFileSync(path.join(bin, 'my.tool.cmd'), '')
+    fs.writeFileSync(path.join(directory, 'python3.12.exe'), '')
+
+    expect(resolveExecutable('./bin/my.tool', {
+      platform: 'win32',
+      env: { PATH: '', PATHEXT: '.cmd' },
+      cwd: directory,
+    })).toBe(path.join(bin, 'my.tool.cmd'))
+
+    expect(resolveExecutable('python3.12', {
+      platform: 'win32',
+      env: { PATH: directory, PATHEXT: '.exe' },
+    })).toBe(path.join(directory, 'python3.12.exe'))
   })
 
   test('does not apply PATHEXT on POSIX', () => {
@@ -170,7 +218,7 @@ describe('subprocess plumbing', () => {
 
     const result = await runCommand(['env-tool'], {
       cwd: directory,
-      env: { ...process.env, PATH: directory, PATHEXT: '.CMD' },
+      env: envWithPath(directory),
       timeoutMs: 30_000,
     })
     expect(result.exitCode).toBe(0)
