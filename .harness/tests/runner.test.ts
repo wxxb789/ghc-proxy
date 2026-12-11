@@ -5,10 +5,9 @@ import path from 'node:path'
 import process from 'node:process'
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { CI_GROUPS } from '../lib/groups'
-import { REPO_ROOT } from '../lib/paths'
-import { CHECKS } from '../lib/registry'
-import { finalize, gateLine, renderHuman, renderJson } from '../lib/report'
+import { CHECKS } from '../check'
+import { finalize, gateLine, renderHuman, renderJson, REPO_ROOT } from '../lib/runner'
+import { CI_GROUPS } from '../lib/types'
 
 const CHECK_TS = path.join(REPO_ROOT, '.harness', 'check.ts')
 const tempDirectories: string[] = []
@@ -81,10 +80,10 @@ describe('runner invocation', () => {
     expect(Array.isArray(parsed.partial)).toBe(true)
 
     const checks = parsed.checks as Array<Record<string, unknown>>
-    expect(checks.map(check => check.id)).toEqual(['eslint', 'engines-node', 'eol', 'ci-parity'])
+    expect(checks.map(check => check.id)).toEqual(['eslint', 'engines-node', 'eol', 'lockfile', 'secrets', 'ci-parity'])
     for (const check of checks) {
       expect(Object.keys(check)).toEqual(['id', 'status', 'detail', 'ms'])
-      expect(['PASS', 'FAIL', 'SKIP', 'BOUNDARY']).toContain(check.status)
+      expect(['PASS', 'FAIL', 'SKIP', 'BOUNDARY']).toContain(String(check.status))
       expect(typeof check.detail).toBe('string')
       expect(typeof check.ms).toBe('number')
     }
@@ -159,6 +158,25 @@ describe('verdict contract', () => {
     expect(verdict.checks).toEqual([])
     expect(gateLine(verdict)).toBe('GATE: FAIL')
     expect(renderHuman(undefined, verdict)).toContain('no checks executed')
+  })
+
+  test('fails closed when all checks return optional SKIP or BOUNDARY', () => {
+    const skipVerdict = finalize([fakeCheck(fakeSpec('optional-skip', true), 'SKIP')])
+    expect(skipVerdict.ok).toBe(false)
+    expect(skipVerdict.passed).toBe(0)
+    expect(skipVerdict.failed).toBe(0)
+    expect(skipVerdict.skipped).toBe(1)
+    expect(skipVerdict.partial).toEqual(['optional-skip'])
+    expect(gateLine(skipVerdict)).toBe('GATE: FAIL')
+    expect(renderHuman(undefined, skipVerdict)).toContain('no checks executed')
+
+    const mixedVerdict = finalize([
+      fakeCheck(fakeSpec('opt-a', true), 'SKIP'),
+      fakeCheck(fakeSpec('opt-b', true), 'BOUNDARY'),
+    ])
+    expect(mixedVerdict.ok).toBe(false)
+    expect(gateLine(mixedVerdict)).toBe('GATE: FAIL')
+    expect(JSON.parse(renderJson(mixedVerdict)).ok).toBe(false)
   })
 
   test('renders timing slowest first', () => {

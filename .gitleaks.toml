@@ -1,0 +1,12 @@
+title = "ghc-proxy gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures and lockfiles"
+paths = [
+  '''bun\.lock$''',
+  '''tests/.*\.test\.ts$''',
+  '''\.harness/tests/.*\.test\.ts$''',
+]

@@ -4,9 +4,10 @@ import path from 'node:path'
 import process from 'node:process'
 
 const DEFAULT_TIMEOUT_MS = 300_000
-const DEFAULT_PATHEXT = ['.COM', '.EXE', '.BAT', '.CMD']
-const BATCH_METACHARACTERS = /[&|<>^%!"()]/
+const MAX_OUTPUT_BYTES = 1024 * 1024
+const BATCH_METACHARACTERS = /[&|<>^%!"()\r\n\0]/
 const BATCH_EXTENSION = /\.(?:cmd|bat)$/i
+const CMD_TOKEN_SEPARATOR = /[\s,;=]/
 
 export interface RunOptions {
   cwd: string
@@ -23,10 +24,8 @@ export interface RunResult {
 }
 
 export interface ResolveOptions {
-  platform?: NodeJS.Platform
   env?: NodeJS.ProcessEnv
   cwd?: string
-  isFile?: (candidate: string) => boolean
 }
 
 export function errorMessage(error: unknown): string {
@@ -38,12 +37,7 @@ export function normalizeOutput(text: string): string {
 }
 
 export function hasBatchMetacharacters(args: readonly string[]): boolean {
-  return args.some(arg =>
-    BATCH_METACHARACTERS.test(arg)
-    || arg.includes('\r')
-    || arg.includes('\n')
-    || arg.includes('\0'),
-  )
+  return args.some(arg => BATCH_METACHARACTERS.test(arg))
 }
 
 export function validateInvocation(
@@ -51,150 +45,62 @@ export function validateInvocation(
   args: readonly string[],
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  if (platform !== 'win32' || !BATCH_EXTENSION.test(executable))
-    return undefined
-  if (!hasBatchMetacharacters(args))
-    return undefined
-  return `refusing shell metacharacters for Windows batch shim ${executable}`
-}
-
-function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
-  const exact = env[name]
-  if (exact !== undefined)
-    return exact
-
-  const target = name.toUpperCase()
-  let match: string | undefined
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === target && value !== undefined)
-      match = value
-  }
-  return match
-}
-
-function splitPathList(value: string | undefined, separator: string): string[] {
-  if (!value)
-    return []
-  return value
-    .split(separator)
-    .map((entry) => {
-      const trimmed = entry.trim()
-      return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
-        ? trimmed.slice(1, -1)
-        : trimmed
-    })
-    .filter(entry => entry.length > 0)
-}
-
-function extensionSuffixes(extensions: readonly string[]): string[] {
-  const suffixes: string[] = []
-  const seen = new Set<string>()
-  for (const extension of extensions) {
-    const key = extension.toLowerCase()
-    if (seen.has(key))
-      continue
-    seen.add(key)
-    suffixes.push(extension)
-  }
-  return suffixes
-}
-
-function executableExtensions(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
-  if (platform !== 'win32')
-    return []
-  const extensions = splitPathList(envValue(env, 'PATHEXT'), ';')
-    .filter(extension => extension.startsWith('.'))
-  return extensionSuffixes(extensions.length > 0 ? extensions : DEFAULT_PATHEXT)
-}
-
-function hasKnownExtension(name: string, extensions: readonly string[]): boolean {
-  const extension = path.extname(name).toLowerCase()
-  return extension.length > 0 && extensions.some(candidate => candidate.toLowerCase() === extension)
-}
-
-function defaultIsFile(candidate: string): boolean {
-  try {
-    return fs.statSync(candidate).isFile()
-  }
-  catch {
-    return false
-  }
-}
-
-export function resolveExecutable(name: string, options: ResolveOptions = {}): string | undefined {
-  const platform = options.platform ?? process.platform
-  const env = options.env ?? process.env
-  const isFile = options.isFile ?? defaultIsFile
-
-  if (path.isAbsolute(name) || name.includes('/') || name.includes('\\')) {
-    const base = path.isAbsolute(name) ? name : path.resolve(options.cwd ?? process.cwd(), name)
-    if (platform !== 'win32')
-      return isFile(base) ? base : undefined
-    const extensions = executableExtensions(env, platform)
-    const suffixes = hasKnownExtension(name, extensions) ? [''] : extensions
-    for (const suffix of suffixes) {
-      const candidate = `${base}${suffix}`
-      if (isFile(candidate))
-        return candidate
-    }
-    return undefined
-  }
-
-  const directories = splitPathList(envValue(env, 'PATH'), platform === 'win32' ? ';' : ':')
-  if (directories.length === 0)
-    return undefined
-
-  if (platform !== 'win32') {
-    for (const directory of directories) {
-      const candidate = path.join(directory, name)
-      if (isFile(candidate))
-        return candidate
-    }
-    return undefined
-  }
-
-  const extensions = executableExtensions(env, platform)
-  const suffixes = hasKnownExtension(name, extensions) ? [''] : extensions
-
-  for (const directory of directories) {
-    for (const suffix of suffixes) {
-      const candidate = path.join(directory, `${name}${suffix}`)
-      if (isFile(candidate))
-        return candidate
-    }
+  if (platform === 'win32' && BATCH_EXTENSION.test(executable)) {
+    if (BATCH_METACHARACTERS.test(executable))
+      return `refusing shell metacharacters in Windows batch shim path ${executable}`
+    if (hasBatchMetacharacters(args))
+      return `refusing shell metacharacters for Windows batch shim ${executable}`
   }
   return undefined
 }
 
-function setupErrorResult(message: string): RunResult {
-  return { exitCode: null, stdout: '', stderr: message, timedOut: false, setupError: message }
-}
-
-function readTextFile(file: string): string {
-  try {
-    return fs.readFileSync(file, 'utf8')
+function resolveEnvPath(env: NodeJS.ProcessEnv): string {
+  let raw = env.PATH
+  if (raw === undefined) {
+    for (const [key, value] of Object.entries(env)) {
+      if (key.toUpperCase() === 'PATH' && value !== undefined)
+        raw = value
+    }
   }
-  catch {
+  if (!raw)
     return ''
-  }
+  const sep = process.platform === 'win32' ? ';' : ':'
+  return raw.split(sep).map((entry) => {
+    const trimmed = entry.trim()
+    return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
+      ? trimmed.slice(1, -1)
+      : trimmed
+  }).filter(Boolean).join(sep)
 }
 
-function waitForExit(proc: Bun.Subprocess, timeoutMs: number): Promise<boolean> {
-  const timeout = Promise.withResolvers<boolean>()
-  const timer = setTimeout(() => timeout.resolve(true), timeoutMs)
-  const exited = proc.exited.then(() => false)
-  return Promise.race([exited, timeout.promise]).finally(() => clearTimeout(timer))
+export function resolveExecutable(name: string, options: ResolveOptions = {}): string | undefined {
+  if (!path.isAbsolute(name) && (name.includes('/') || name.includes('\\')) && !options.cwd)
+    return undefined
+
+  return Bun.which(name, {
+    ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+    ...(options.env !== undefined ? { PATH: resolveEnvPath(options.env) } : {}),
+  }) ?? undefined
 }
 
-async function settle(proc: Bun.Subprocess): Promise<void> {
-  const timeout = Promise.withResolvers<void>()
-  const timer = setTimeout(() => timeout.resolve(), 5_000)
-  try {
-    await Promise.race([proc.exited, timeout.promise])
+export function buildSpawnArgs(
+  executable: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): { argv: string[], verbatim: boolean } {
+  if (platform === 'win32' && BATCH_EXTENSION.test(executable)) {
+    const comspec = env.ComSpec || env.COMSPEC || Bun.which('cmd.exe') || 'cmd.exe'
+    const quote = (value: string) => (value.length === 0 || CMD_TOKEN_SEPARATOR.test(value) ? `"${value}"` : value)
+    return { argv: [comspec, '/d', '/s', '/c', `"${[executable, ...args].map(quote).join(' ')}"`], verbatim: true }
   }
-  finally {
-    clearTimeout(timer)
-  }
+  return { argv: [executable, ...args], verbatim: false }
+}
+
+function raceTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  const { promise: timed, resolve } = Promise.withResolvers<T>()
+  const timer = setTimeout(resolve, timeoutMs, fallback)
+  return Promise.race([promise, timed]).finally(() => clearTimeout(timer))
 }
 
 async function terminateTree(proc: Bun.Subprocess): Promise<void> {
@@ -209,90 +115,78 @@ async function terminateTree(proc: Bun.Subprocess): Promise<void> {
           windowsHide: true,
         })
       }
-      catch {
-        // Best effort; the direct kill below still runs.
+      catch {}
+    }
+    try {
+      proc.kill()
+    }
+    catch {}
+  }
+  else {
+    try {
+      process.kill(-proc.pid, 'SIGKILL')
+    }
+    catch {
+      try {
+        proc.kill()
       }
-    }
-    try {
-      proc.kill()
-    }
-    catch {
-      // Already exited.
-    }
-    await settle(proc)
-    return
-  }
-
-  try {
-    process.kill(-proc.pid, 'SIGKILL')
-  }
-  catch {
-    try {
-      proc.kill()
-    }
-    catch {
-      // Already exited.
+      catch {}
     }
   }
-  await settle(proc)
+  await raceTimeout(proc.exited.then(() => undefined), 5_000, undefined)
 }
 
 export async function runCommand(argv: readonly string[], options: RunOptions): Promise<RunResult> {
+  const fail = (message: string): RunResult => ({ exitCode: null, stdout: '', stderr: message, timedOut: false, setupError: message })
   if (argv.length === 0)
-    return setupErrorResult('empty command')
+    return fail('empty command')
 
   const executable = resolveExecutable(argv[0], { cwd: options.cwd, env: options.env })
   if (!executable)
-    return setupErrorResult(`executable not found on PATH: ${argv[0]}`)
+    return fail(`executable not found on PATH: ${argv[0]}`)
 
-  const invocationError = validateInvocation(executable, argv.slice(1))
+  const args = argv.slice(1)
+  const invocationError = validateInvocation(executable, args)
   if (invocationError)
-    return setupErrorResult(invocationError)
+    return fail(invocationError)
 
   const tempDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ghc-harness-'))
   const stdoutPath = path.join(tempDirectory, 'stdout.log')
   const stderrPath = path.join(tempDirectory, 'stderr.log')
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const env = options.env ?? process.env
 
   try {
-    let proc: Bun.Subprocess | undefined
+    let proc: Bun.Subprocess
     try {
-      const stdoutFd = fs.openSync(stdoutPath, 'w')
-      const stderrFd = fs.openSync(stderrPath, 'w')
-      try {
-        proc = Bun.spawn([executable, ...argv.slice(1)], {
-          cwd: options.cwd,
-          env: options.env ?? process.env,
-          stdin: 'ignore',
-          stdout: stdoutFd,
-          stderr: stderrFd,
-          windowsHide: true,
-          detached: process.platform !== 'win32',
-        })
-      }
-      finally {
-        fs.closeSync(stdoutFd)
-        fs.closeSync(stderrFd)
-      }
+      const { argv: commandArgv, verbatim } = buildSpawnArgs(executable, args, env)
+      proc = Bun.spawn(commandArgv, {
+        cwd: options.cwd,
+        env,
+        stdin: 'ignore',
+        stdout: Bun.file(stdoutPath),
+        stderr: Bun.file(stderrPath),
+        windowsHide: true,
+        windowsVerbatimArguments: verbatim,
+        detached: process.platform !== 'win32',
+      })
     }
     catch (error) {
-      return setupErrorResult(`failed to launch ${argv[0]}: ${errorMessage(error)}`)
+      return fail(`failed to launch ${argv[0]}: ${errorMessage(error)}`)
     }
 
-    if (!proc)
-      return setupErrorResult(`failed to launch ${argv[0]}`)
-
-    const timedOut = await waitForExit(proc, timeoutMs)
+    const timedOut = await raceTimeout(proc.exited.then(() => false), timeoutMs, true)
     if (timedOut)
       await terminateTree(proc)
 
-    const stdout = normalizeOutput(readTextFile(stdoutPath))
-    let stderr = normalizeOutput(readTextFile(stderrPath))
+    const readText = (file: string) => Bun.file(file).slice(0, MAX_OUTPUT_BYTES).text().catch(() => '')
+    const [rawStdout, rawStderr] = await Promise.all([readText(stdoutPath), readText(stderrPath)])
+    const stdout = normalizeOutput(rawStdout)
+    let stderr = normalizeOutput(rawStderr)
     if (timedOut) {
       const message = `command timed out after ${timeoutMs}ms: ${argv[0]}`
       stderr = stderr.length > 0 ? `${stderr}\n${message}` : message
     }
-
     return { exitCode: proc.exitCode, stdout, stderr, timedOut }
   }
   finally {

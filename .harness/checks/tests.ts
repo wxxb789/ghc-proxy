@@ -1,44 +1,30 @@
 import type { CheckSpec } from '../lib/types'
-
 import process from 'node:process'
 import { runCommand } from '../lib/process'
-import { commandResult } from '../lib/result'
+import { commandResult } from '../lib/runner'
 
-export const unitTestsCheck: CheckSpec = {
-  id: 'unit-tests',
-  title: 'Run the split Bun suite and coverage gate',
-  groups: ['test'],
-  async run(ctx) {
-    const result = await runCommand([process.execPath, 'run', 'test:coverage'], {
-      cwd: ctx.root,
-      timeoutMs: 900_000,
-    })
-    return commandResult(result, 'Bun suite and coverage gate passed', { tail: true })
-  },
+function commandCheck(
+  id: string,
+  title: string,
+  groups: readonly string[],
+  args: readonly string[],
+  passed: string,
+  timeoutMs = 300_000,
+): CheckSpec {
+  return {
+    id,
+    title,
+    groups,
+    async run(ctx) {
+      return commandResult(await runCommand([process.execPath, ...args], { cwd: ctx.root, timeoutMs }), passed, { tail: true })
+    },
+  }
 }
 
-export const uiTestsCheck: CheckSpec = {
-  id: 'ui-tests',
-  title: 'Run Dashboard UI tests',
-  groups: ['test'],
-  async run(ctx) {
-    const result = await runCommand([process.execPath, 'run', 'test:ui'], {
-      cwd: ctx.root,
-      timeoutMs: 300_000,
-    })
-    return commandResult(result, 'Vitest and jsdom passed', { tail: true })
-  },
-}
-
-export const harnessTestsCheck: CheckSpec = {
-  id: 'harness-tests',
-  title: 'Run harness self-tests',
-  groups: ['test'],
-  async run(ctx) {
-    const result = await runCommand([process.execPath, 'test', './.harness/tests/'], {
-      cwd: ctx.root,
-      timeoutMs: 300_000,
-    })
-    return commandResult(result, 'Harness self-tests passed', { tail: true })
-  },
-}
+export const unitTestsCheck = commandCheck('unit-tests', 'Run the split Bun suite and coverage gate', ['test'], ['run', 'test:coverage'], 'Bun suite and coverage gate passed', 900_000)
+export const uiTestsCheck = commandCheck('ui-tests', 'Run Dashboard UI tests', ['test'], ['run', 'test:ui'], 'Vitest and jsdom passed')
+export const harnessTestsCheck = commandCheck('harness-tests', 'Run harness self-tests', ['test'], ['test', './.harness/tests/'], 'Harness self-tests passed')
+export const typecheckCheck = commandCheck('typecheck', 'Type-check TypeScript and Svelte sources', ['typecheck'], ['run', 'typecheck'], 'tsc and svelte-check passed')
+export const eslintCheck = commandCheck('eslint', 'Run ESLint over tracked sources', ['lint'], ['run', 'lint:all'], 'ESLint passed')
+export const buildCheck = commandCheck('build', 'Build the Dashboard UI, bundle, and Windows helper', ['build', 'node-current', 'windows-bun-floor'], ['run', 'build'], 'Dashboard UI, tsdown, and msc-auth build passed', 900_000)
+export const packagedSmokeCheck = commandCheck('packaged-smoke', 'Selfcheck the packaged CLI under Bun and Node', ['build', 'node-current', 'windows-bun-floor'], ['run', 'smoke:packaged'], 'Packaged CLI selfcheck passed under Bun and Node', 900_000)

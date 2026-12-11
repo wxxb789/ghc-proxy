@@ -1,13 +1,30 @@
 import type { CheckResult, CheckSpec, ExecutedCheck } from './lib/types'
 
 import process from 'node:process'
-import { CI_GROUPS, isCiGroup } from './lib/groups'
-import { isDirectRun, resolveRepoRootFrom } from './lib/paths'
+import { packageContentsCheck } from './checks/build'
+import { ciParityCheck, enginesNodeCheck, eolCheck, lockfileCheck, secretsCheck } from './checks/lint'
+import { buildCheck, eslintCheck, harnessTestsCheck, packagedSmokeCheck, typecheckCheck, uiTestsCheck, unitTestsCheck } from './checks/tests'
 import { errorMessage } from './lib/process'
-import { CHECKS, selectChecks, validateRegistry } from './lib/registry'
-import { finalize, renderHuman, renderJson, renderList } from './lib/report'
+import { finalize, isDirectRun, renderHuman, renderJson, renderList, resolveRepoRootFrom, selectChecks, validateRegistry } from './lib/runner'
+import { CI_GROUPS, isCiGroup } from './lib/types'
 
 const REPO_ROOT = resolveRepoRootFrom(import.meta.url, 1)
+
+export const CHECKS: readonly CheckSpec[] = [
+  eslintCheck,
+  enginesNodeCheck,
+  eolCheck,
+  lockfileCheck,
+  secretsCheck,
+  ciParityCheck,
+  typecheckCheck,
+  unitTestsCheck,
+  uiTestsCheck,
+  harnessTestsCheck,
+  buildCheck,
+  packageContentsCheck,
+  packagedSmokeCheck,
+]
 
 const USAGE = `Usage: bun .harness/check.ts [options]
 
@@ -124,7 +141,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 
   const executed: ExecutedCheck[] = []
-  for (const spec of selectChecks(parsed.args.group))
+  for (const spec of selectChecks(CHECKS, parsed.args.group))
     executed.push(await execute(spec, REPO_ROOT))
 
   const verdict = finalize(executed)

@@ -1,9 +1,8 @@
 import type { CheckSpec } from '../lib/types'
 
-import process from 'node:process'
-import { isRecord } from '../lib/guards'
 import { resolveExecutable, runCommand } from '../lib/process'
-import { commandResult, failureLines } from '../lib/result'
+import { failureLines } from '../lib/runner'
+import { isRecord } from '../lib/types'
 
 export function packagedFiles(output: string): string[] | undefined {
   try {
@@ -27,19 +26,6 @@ export function packagedFiles(output: string): string[] | undefined {
 
 export function harnessEntries(files: readonly string[]): string[] {
   return files.filter(file => file === '.harness' || file.startsWith('.harness/'))
-}
-
-export const buildCheck: CheckSpec = {
-  id: 'build',
-  title: 'Build the Dashboard UI, bundle, and Windows helper',
-  groups: ['build', 'node-current', 'windows-bun-floor'],
-  async run(ctx) {
-    const result = await runCommand([process.execPath, 'run', 'build'], {
-      cwd: ctx.root,
-      timeoutMs: 900_000,
-    })
-    return commandResult(result, 'Dashboard UI, tsdown, and msc-auth build passed', { tail: true })
-  },
 }
 
 export const packageContentsCheck: CheckSpec = {
@@ -73,18 +59,5 @@ export const packageContentsCheck: CheckSpec = {
       return { status: 'FAIL', detail: `npm tarball contains ${harness.length} .harness entries`, lines: harness }
 
     return { status: 'PASS', detail: `${files.length} packaged files, no .harness entries` }
-  },
-}
-
-export const packagedSmokeCheck: CheckSpec = {
-  id: 'packaged-smoke',
-  title: 'Selfcheck the packaged CLI under Bun and Node',
-  groups: ['build', 'node-current', 'windows-bun-floor'],
-  async run(ctx) {
-    const result = await runCommand([process.execPath, 'run', 'smoke:packaged'], {
-      cwd: ctx.root,
-      timeoutMs: 900_000,
-    })
-    return commandResult(result, 'Packaged CLI selfcheck passed under Bun and Node', { tail: true })
   },
 }

@@ -4,8 +4,8 @@ import path from 'node:path'
 
 import { describe, expect, test } from 'bun:test'
 import { verifyCiParity, verifyReleaseParity } from '../lib/ci-parity'
-import { CI_GROUPS, EXEMPT_CI_JOBS } from '../lib/groups'
-import { REPO_ROOT } from '../lib/paths'
+import { REPO_ROOT } from '../lib/runner'
+import { CI_GROUPS, EXEMPT_CI_JOBS } from '../lib/types'
 
 const WORKFLOW_PATH = path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml')
 const WORKFLOW_DIRECTORY = path.join(REPO_ROOT, '.github', 'workflows')
