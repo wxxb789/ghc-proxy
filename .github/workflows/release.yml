@@ -153,6 +153,9 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          # Labels (notably image.revision) come from the checked-out tag, not
+          # the workflow's main-branch GITHUB_SHA.
+          context: git
           images: ${{ env.REGISTRY }}/${{ github.repository }}
           tags: |
             type=semver,pattern=v{{version}},value=v${{ needs.gate.outputs.version }}
