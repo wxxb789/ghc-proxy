@@ -9,7 +9,7 @@ import { CI_GROUPS, EXEMPT_CI_JOBS } from '../lib/types'
 
 const WORKFLOW_PATH = path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml')
 const WORKFLOW_DIRECTORY = path.join(REPO_ROOT, '.github', 'workflows')
-const RELEASE_WORKFLOWS = ['release.yml', 'release-docker.yml', 'release-npm.yml']
+const RELEASE_WORKFLOWS = ['release.yml', 'release-npm.yml']
 const DISABLED_EXPRESSION = '$' + '{{ false }}'
 
 interface MutableJob {
@@ -208,10 +208,10 @@ describe('release workflow parity', () => {
   })
 
   test('rejects a release workflow without the alias', () => {
-    const result = releaseMutation('release-docker.yml', (jobs) => {
-      const gate = stepsOf(jobs, 'build').find(step => step.run === 'bun run check')
+    const result = releaseMutation('release.yml', (jobs) => {
+      const gate = stepsOf(jobs, 'gate').find(step => step.run === 'bun run check')
       if (!gate)
-        throw new Error('release-docker gate step is missing')
+        throw new Error('release gate step is missing')
       gate.run = 'echo skipped'
     })
     expectFailure(result, 'must invoke the harness alias')

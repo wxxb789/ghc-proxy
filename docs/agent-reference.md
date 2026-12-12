@@ -30,7 +30,10 @@ adding routes, CI job topology, and release automation.
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `lint`,
 `typecheck`, `test`, `build`, Node Current compatibility, Windows/Bun-floor
 compatibility, and a Docker image smoke as independent jobs with no cross-job
-execution order:
+execution order. It triggers on `main` pushes, pull requests (including
+`ready_for_review`), and manual dispatch; pull-request runs cancel superseded
+runs, every job carries an explicit `timeout-minutes`, the token stays
+read-only, and Bun jobs restore `~/.bun/install/cache` keyed on `bun.lock`.
 
 Every non-Docker job calls `bun run check --group <job>`; the harness maps
 groups 1:1 and its `ci-parity` check parses `ci.yml` plus every `release*.yml`
@@ -63,17 +66,27 @@ with `Bun.YAML.parse`, rejecting restated commands, disabled jobs/steps, and
   pushes `main` + tag with `git push --atomic`. A failed gate or a `main` that
   moved during the run leaves origin untouched. The bot's release commit gets
   no CI run, so the next release needs a newer human commit on `main`.
-- **Publishing:** the `tag` job dispatches `release-npm.yml` and
-  `release-docker.yml` on the new tag (tags pushed with `GITHUB_TOKEN` do not
-  fire push triggers). Running on the tag ref keeps npm/Docker provenance,
-  changelog generation, and semver image tags pointed at the release commit.
-  Both publishing workflows refuse non-tag refs; re-run a failed one from its
-  run page or with `gh workflow run release-npm.yml --ref vX.Y.Z`. A re-run
-  reuses the tag commit, so a deterministic failure needs a fix on `main` and
-  the next release, leaving the failed tag unpublished. Re-publishing Docker
-  for a tag older than the newest release moves `latest`/`vX`/`vX.Y` back.
-- **Version contract:** publishing workflows validate `vX.Y.Z` matches
-  `package.json` `version` before publish.
+- **npm publishing:** the `tag` job dispatches `release-npm.yml` on the new tag
+  (tags pushed with `GITHUB_TOKEN` do not fire push triggers).
+  `release-npm.yml` refuses non-tag refs; re-run a failed job from its run page
+  or with `gh workflow run release-npm.yml --ref vX.Y.Z`. A re-run reuses the
+  tag commit, so a deterministic failure needs a fix on `main` and the next
+  release, leaving the failed tag unpublished.
+- **Docker images:** the same `release.yml` run builds and pushes the image in
+  its `docker` job, which checks out `vX.Y.Z` and reuses `gate`'s validation
+  instead of re-running the harness. There is no standalone tag dispatch for
+  Docker; recover a failed build with **Re-run failed jobs** on that release
+  run. `docker/metadata-action` runs with `context: git`, so
+  `org.opencontainers.image.revision` is the checked-out tag commit and semver
+  image tags point at the release; with local `context: .`, Buildx reads
+  `vcs.revision` from the checked-out `vX.Y.Z` working tree (unverified local
+  VCS metadata), while the provenance builder-id and workflow run context
+  remain the `release.yml` run on `main`. Re-running the `docker` job
+  republishes the image for that release, and doing so for a tag older than the
+  newest release moves `latest`/`vX`/`vX.Y` back.
+- **Version contract:** `release-npm.yml` validates `vX.Y.Z` against
+  `package.json` `version` before publish; the `docker` job relies on the tag
+  its `tag` dependency pushed in the same run.
 - **Auth model:** npm Trusted Publishing (GitHub OIDC) bound to
   `release-npm.yml`. No long-lived npm tokens.
 - **Immutability:** npm rejects republishing an existing version; the release
