@@ -78,11 +78,12 @@ with `Bun.YAML.parse`, rejecting restated commands, disabled jobs/steps, and
   Docker; recover a failed build with **Re-run failed jobs** on that release
   run. `docker/metadata-action` runs with `context: git`, so
   `org.opencontainers.image.revision` is the checked-out tag commit and semver
-  image tags point at the release; Buildx SLSA provenance still records the
-  workflow's `GITHUB_SHA` (the pre-release `main` commit) as `vcs.revision`
-  unless the build overrides it. Re-running the `docker` job republishes the
-  image for that release, and doing so for a tag older than the newest release
-  moves `latest`/`vX`/`vX.Y` back.
+  image tags point at the release; with local `context: .`, Buildx reads
+  `vcs.revision` from the checked-out `vX.Y.Z` working tree (unverified local
+  VCS metadata), while the provenance builder-id and workflow run context
+  remain the `release.yml` run on `main`. Re-running the `docker` job
+  republishes the image for that release, and doing so for a tag older than the
+  newest release moves `latest`/`vX`/`vX.Y` back.
 - **Version contract:** `release-npm.yml` validates `vX.Y.Z` against
   `package.json` `version` before publish; the `docker` job relies on the tag
   its `tag` dependency pushed in the same run.
