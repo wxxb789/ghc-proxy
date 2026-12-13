@@ -58,6 +58,22 @@ check instead of drifting silently.
 | Config isolation | `clearConfig()` — clears only the in-memory cached config object |
 | Assertions | `expectCacheCheckpoints()` |
 
+### Domain test helpers (`tests/helpers/`)
+
+Shared domain-specific harnesses and fixture builders live under `tests/helpers/`
+so multi-file suites share lifecycle isolation without duplicating setup.
+Single-suite harnesses that install process-wide `mock.module()` stubs (such as
+`tests/_token-migration-harness.ts`, exporting `createTokenMigrationHarness()`)
+stay colocated beside their isolated test file instead of under `tests/helpers/`.
+
+| File | Exports |
+|------|---------|
+| `tests/helpers/route-harness.ts` | `useRouteTestHarness()` (state/config/prototype snapshot + restore), `postJson()`, `getJson()`, `cacheModels()`, `buildModelWithEndpoints()`, `buildAnthropicReply()`, `buildChatReply()`, `buildCompletedResponse()` |
+| `tests/helpers/upstream-transport.ts` | `createDeterministicQueue()`, `createTestCopilotClient()`, `createAbortableErrorStream()` |
+| `tests/helpers/pipeline-internals.ts` | `usePipelineTestHarness()`, `observeRequest()`, `makeSingleRegistry()`, `makeParams()`, `makeConfig()`, `makeOverloadError()`, `acceptFallbackTarget()` |
+| `tests/helpers/account-manager.ts` | `DEFAULT_DEVICE_AUTH`, `buildAccountRuntime()`, `buildInitialAccountState()`, `buildBootstrapAccountState()`, `buildAccountManagerDeps()`, `buildAccountProfilePaths()`, `createPersistedAccountFixture()`, `useAccountRuntimeReset()`, `useCachedConfigIsolation()` |
+| `tests/helpers/responses-chat-bridge.ts` | `useResponsesBridgeHarness()`, `enableResponsesBridge()`, `cacheChatOnlyModel()`, `cacheNativeResponsesModel()`, `textChatResponse()`, `toolChatResponse()`, `chatStreamChunk()`, `postBridge()`, `decodeBridgeSse()`, `bridgeTerminalEvents()` |
+
 ## Conventions
 
 - **Use typed fixture arrays for parameterized cases** (`test.each` or a
