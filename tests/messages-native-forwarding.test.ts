@@ -6,12 +6,11 @@ import { CopilotClient } from '~/clients'
 import { getCachedConfig } from '~/lib/config'
 import { sanitizeNativeMessagesPayloadForCopilot } from '~/routes/messages/strategies/native-messages'
 import { processAnthropicBetaHeader } from '~/transform/beta-headers'
-import { mockMessages } from './helpers'
+import { createApp, mockMessages } from './helpers'
 import {
   buildAnthropicReply,
   buildModelWithEndpoints,
   cacheModels,
-  createApp,
   postJson,
   useRouteTestHarness,
 } from './helpers/route-harness'

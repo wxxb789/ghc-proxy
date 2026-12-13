@@ -5,8 +5,8 @@ import { describe, expect, test } from 'bun:test'
 
 import { CopilotClient } from '~/clients'
 import { normalizeFunctionParametersSchemaForCopilot } from '~/translator/responses/function-schema'
-import { buildResponsesResult, mockResponses, parseSse } from './helpers'
-import { buildModelWithEndpoints, cacheModels, createApp, postJson, useRouteTestHarness } from './helpers/route-harness'
+import { buildResponsesResult, createApp, mockResponses, parseSse } from './helpers'
+import { buildModelWithEndpoints, cacheModels, postJson, useRouteTestHarness } from './helpers/route-harness'
 
 describe('normalizeFunctionParametersSchemaForCopilot', () => {
   test('strips upstream-incompatible metadata at every nesting depth', () => {

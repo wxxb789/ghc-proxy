@@ -13,6 +13,7 @@ import { authStore, modelCache } from '~/state'
 import { VERSION } from '~/util/version'
 import {
   buildModel,
+  createApp,
   expectCacheCheckpoints,
   mockEmbeddings,
   mockNonStreamingResponse,
@@ -26,7 +27,6 @@ import {
   buildCompletedResponse,
   buildModelWithEndpoints,
   cacheModels,
-  createApp,
   getJson,
   postJson,
   useRouteTestHarness,
@@ -180,6 +180,7 @@ describe('API smoke', () => {
     const events = parseSse(await response.text())
 
     expect(response.status).toBe(200)
+    expect(calls).toHaveLength(1)
     expect(calls[0]?.payload).toMatchObject({ stream_options: { include_usage: true }, reasoning_effort: 'medium', thinking_budget: 24000 })
     expect(calls[0]?.payload.tools?.[0]?.copilot_cache_control).toEqual({ type: 'ephemeral' })
     expect(calls[0]?.payload.messages.every(m => m.copilot_cache_control == null)).toBe(true)
@@ -202,6 +203,7 @@ describe('API smoke', () => {
     }, { 'x-session-id': 'root-session-1' })
 
     expect(response.status).toBe(200)
+    expect(calls).toHaveLength(1)
     expect(calls[0]?.options?.initiator).toBe('agent')
     expect(calls[0]?.options?.requestContext).toMatchObject({
       interactionType: 'conversation-subagent',
@@ -248,6 +250,7 @@ describe('API smoke', () => {
     const json = await response.json() as ChatCompletionResponse
 
     expect(response.status).toBe(200)
+    expect(calls).toHaveLength(1)
     expect(calls[0]?.payload).toMatchObject({ max_tokens: 8192, reasoning_effort: 'high', thinking_budget: 12000, response_format: { type: 'json_object' }, seed: 7 })
     expect(calls[0]?.options?.initiator).toBe('user')
     expect(calls[0]?.options?.requestContext).toMatchObject({ interactionType: 'conversation-user', interactionId: 'interaction-1', clientSessionId: 'client-session-1' })
@@ -334,6 +337,7 @@ describe('API smoke', () => {
       .map(d => JSON.parse(d) as ChatCompletionChunk)
 
     expect(response.status).toBe(200)
+    expect(calls).toHaveLength(1)
     expect(calls[0]?.payload).toMatchObject({ stream_options: { include_usage: true }, reasoning_effort: 'low', thinking_budget: 8000 })
     const firstDelta = chunks[0]!.choices[0]!.delta
     expect(firstDelta.reasoning_text).toBe('Need to inspect before writing.')
@@ -358,6 +362,7 @@ describe('API smoke', () => {
       answers: [{ type: 'predicate', name: 'refund', probability: 0.82 }],
       usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 },
     })
+    expect(calls).toHaveLength(1)
     expect(calls[0]?.payload).toMatchObject({ model: 'microsoft-decision-1', state: 'Customer asks for a refund.', questions: { q0: { type: 'noul', instructions: 'Is the customer asking for a refund?' } } })
 
     const rejected = await postJson(app, '/v1/decisions', { ...validBody, questions: [{ type: 'predicate', instructions: [{ type: 'input_image', image_url: 'https://example.invalid/probe.png' }] }] })

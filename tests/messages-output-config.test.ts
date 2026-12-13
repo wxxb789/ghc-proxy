@@ -5,13 +5,12 @@ import { describe, expect, test } from 'bun:test'
 import { CopilotClient } from '~/clients'
 import { modelCache } from '~/state'
 import { normalizeOutputConfigEffort } from '~/transform'
-import { buildModel, mockMessages, mockResponses } from './helpers'
+import { buildModel, createApp, mockMessages, mockResponses } from './helpers'
 import {
   buildAnthropicReply,
   buildCompletedResponse,
   buildModelWithEndpoints,
   cacheModels,
-  createApp,
   postJson,
   useRouteTestHarness,
 } from './helpers/route-harness'

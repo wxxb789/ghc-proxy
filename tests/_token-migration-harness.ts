@@ -40,14 +40,14 @@ export async function createTokenMigrationHarness() {
     copilotUsageApiBaseUrls: [] as Array<string | undefined>,
   }
 
-  await mock.module('../../src/server', () => ({
+  await mock.module('../src/server', () => ({
     createServer: (options?: unknown) => {
       serverOptions.push(options)
       return {}
     },
   }))
 
-  await mock.module('../../src/lib/server-runtime', () => ({
+  await mock.module('../src/lib/server-runtime', () => ({
     listenRuntimeServer: async (_app: unknown, options: { port: number }) => {
       if (state.listenFailure)
         throw state.listenFailure
@@ -66,11 +66,11 @@ export async function createTokenMigrationHarness() {
       : Promise.resolve({ token: 'copilot-token', expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_in: 1800 }),
   )
 
-  await mock.module('../../src/clients/vscode-client', () => ({
+  await mock.module('../src/clients/vscode-client', () => ({
     getVSCodeVersion: mock(() => Promise.resolve('1.91.0')),
   }))
 
-  await mock.module('../../src/clients/github-client', () => ({
+  await mock.module('../src/clients/github-client', () => ({
     GitHubClient: class {
       private readonly auth: { githubToken?: string }
       private readonly config: { githubApiBaseUrl?: string }
@@ -105,18 +105,18 @@ export async function createTokenMigrationHarness() {
   }))
 
   // Dynamic imports must follow mock.module() so the modules bind to the mocked clients.
-  const { PATHS, ensurePaths } = await import('../../src/lib/paths')
+  const { PATHS, ensurePaths } = await import('../src/lib/paths')
   const originalPaths = { ...PATHS }
-  const { beginAccountManagementTransaction } = await import('../../src/lib/account-management-transaction')
-  const { auth } = await import('../../src/auth')
-  const { checkUsage } = await import('../../src/check-usage')
-  const { start } = await import('../../src/start')
-  const { CopilotClient } = await import('../../src/clients')
-  const { prepareGitHubCredential, readGitHubCredential, writeGitHubCredential } = await import('../../src/lib/credentials')
-  const { finalizePendingGitHubCredentialMigration, setupAuthTokens, setupGitHubToken, setupRuntimeOverrideTokens } = await import('../../src/lib/token')
-  const { HTTPError } = await import('../../src/lib/error')
-  const { authStore, getCurrentAccountName, getCurrentRoutedAccountName, modelCache, resetAccountRuntimes, resolveRequestAccountRuntime } = await import('../../src/state')
-  const { getCachedConfig, readConfig } = await import('../../src/lib/config')
+  const { beginAccountManagementTransaction } = await import('../src/lib/account-management-transaction')
+  const { auth } = await import('../src/auth')
+  const { checkUsage } = await import('../src/check-usage')
+  const { start } = await import('../src/start')
+  const { CopilotClient } = await import('../src/clients')
+  const { prepareGitHubCredential, readGitHubCredential, writeGitHubCredential } = await import('../src/lib/credentials')
+  const { finalizePendingGitHubCredentialMigration, setupAuthTokens, setupGitHubToken, setupRuntimeOverrideTokens } = await import('../src/lib/token')
+  const { HTTPError } = await import('../src/lib/error')
+  const { authStore, getCurrentAccountName, getCurrentRoutedAccountName, modelCache, resetAccountRuntimes, resolveRequestAccountRuntime } = await import('../src/state')
+  const { getCachedConfig, readConfig } = await import('../src/lib/config')
 
   const originalGetModels = CopilotClient.prototype.getModels
   const originalSetTimeout = globalThis.setTimeout

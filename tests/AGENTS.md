@@ -58,6 +58,22 @@ check instead of drifting silently.
 | Config isolation | `clearConfig()` — clears only the in-memory cached config object |
 | Assertions | `expectCacheCheckpoints()` |
 
+### Domain test helpers (`tests/helpers/`)
+
+Shared domain-specific harnesses and fixture builders live under `tests/helpers/`
+so multi-file suites share lifecycle isolation without duplicating setup.
+Single-suite harnesses that install process-wide `mock.module()` stubs (such as
+`tests/_token-migration-harness.ts`) stay colocated beside their isolated test
+file instead of under `tests/helpers/`.
+
+| File | Purpose |
+|------|---------|
+| `tests/helpers/route-harness.ts` | `useRouteTestHarness()` (state/config/prototype snapshot + restore), `postJson()`, `getJson()`, `cacheModels()`, `buildModelWithEndpoints()`, and standard reply builders (`buildAnthropicReply()`, `buildChatReply()`, `buildCompletedResponse()`) |
+| `tests/helpers/upstream-transport.ts` | `createDeterministicQueue()`, `createTestCopilotClient()`, `createAbortableErrorStream()` |
+| `tests/helpers/pipeline-internals.ts` | `createFakePipelineContext()`, `createPipelineFixture()`, `createOverloadHarness()` |
+| `tests/helpers/account-manager.ts` | Temp-dir `PATHS` isolation and fake auth/client harness for multi-account tests |
+| `tests/helpers/responses-chat-bridge.ts` | Responses-to-Chat bridge lifecycle harness, `postBridge()`, SSE decoders, and Chat response/chunk builders |
+
 ## Conventions
 
 - **Use typed fixture arrays for parameterized cases** (`test.each` or a

@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer'
 import fs from 'node:fs/promises'
 import { describe, expect, test } from 'bun:test'
 
-import { createTokenMigrationHarness } from './helpers/token-migration'
+import { createTokenMigrationHarness } from './_token-migration-harness'
 
 const h = await createTokenMigrationHarness()
 const {

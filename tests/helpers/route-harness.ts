@@ -12,7 +12,6 @@ import {
   buildModelsResponse,
   buildResponsesResult,
   clearConfig,
-  createApp,
   restoreStateSnapshot,
   saveStateSnapshot,
   setupDefaultTestState,
@@ -157,5 +156,3 @@ export function buildModelWithEndpoints(
   mutate?.(model)
   return model
 }
-
-export { createApp }

@@ -10,12 +10,11 @@ import { HTTPError } from '~/lib/error'
 import { prepareEmulatorRequest } from '~/routes/responses/emulator'
 import { responsesEmulatorState } from '~/state'
 import { createResponsesEmulatorState } from '~/state/responses-emulator-state'
-import { buildResponsesResult, mockEmulatorCreateResponses, parseSse } from './helpers'
+import { buildResponsesResult, createApp, mockEmulatorCreateResponses, parseSse } from './helpers'
 import {
   buildCompletedResponse,
   buildModelWithEndpoints,
   cacheModels,
-  createApp,
   getJson,
   postJson,
   useRouteTestHarness,

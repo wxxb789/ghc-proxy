@@ -78,6 +78,7 @@ describe('Responses Chat bridge route contract', () => {
     const body = await response.json() as ResponsesResult
 
     expect(response.status).toBe(200)
+    expect(calls).toHaveLength(1)
     expect(calls[0]?.payload.parallel_tool_calls).toBe(true)
     expect(calls[0]?.payload.tools).toHaveLength(2)
     expect(calls[0]?.payload.tools?.[0]?.function.name).not.toBe(calls[0]?.payload.tools?.[1]?.function.name)
@@ -187,12 +188,12 @@ describe('Responses Chat bridge route contract', () => {
   })
 
   test.each([
-    { name: 'unsupported hosted web search', modelId: 'chat-only', structured: true, body: { tools: [{ type: 'web_search' }], input: 'hello' } },
-    { name: 'unsupported compaction input', modelId: 'chat-only', structured: true, body: { input: [{ type: 'compaction', id: 'cmp_1', encrypted_content: 'opaque' }] } },
-    { name: 'strict function tools without structured-output capability', modelId: 'gemini-chat', structured: false, body: { tools: [{ type: 'function', name: 'lookup', strict: true, parameters: { type: 'object', properties: { key: { type: 'string' } } } }], input: 'lookup' } },
-    { name: 'missing call_id on bridge', modelId: 'chat-only', structured: true, body: { input: [{ type: 'function_call_output', output: 'orphan' }] } },
-    { name: 'unbound call_id on bridge', modelId: 'chat-only', structured: true, body: { input: [{ type: 'function_call_output', call_id: 'missing', output: 'orphan' }] } },
-  ])('rejects $name before Chat dispatch', async ({ modelId, structured, body }) => {
+    { name: 'unsupported hosted web search', modelId: 'chat-only', structured: true, requireMessage: true, body: { tools: [{ type: 'web_search' }], input: 'hello' } },
+    { name: 'unsupported compaction input', modelId: 'chat-only', structured: true, requireMessage: true, body: { input: [{ type: 'compaction', id: 'cmp_1', encrypted_content: 'opaque' }] } },
+    { name: 'strict function tools without structured-output capability', modelId: 'gemini-chat', structured: false, requireMessage: false, body: { tools: [{ type: 'function', name: 'lookup', strict: true, parameters: { type: 'object', properties: { key: { type: 'string' } } } }], input: 'lookup' } },
+    { name: 'missing call_id on bridge', modelId: 'chat-only', structured: true, requireMessage: false, body: { input: [{ type: 'function_call_output', output: 'orphan' }] } },
+    { name: 'unbound call_id on bridge', modelId: 'chat-only', structured: true, requireMessage: false, body: { input: [{ type: 'function_call_output', call_id: 'missing', output: 'orphan' }] } },
+  ])('rejects $name before Chat dispatch', async ({ modelId, structured, requireMessage, body }) => {
     enableResponsesBridge()
     const model = cacheChatOnlyModel(modelId)
     if (!structured)
@@ -203,6 +204,10 @@ describe('Responses Chat bridge route contract', () => {
     const response = await postBridge({ model: modelId, ...body })
     expect(response.status).toBe(400)
     expect(calls).toHaveLength(0)
+    if (requireMessage) {
+      const result = await response.json() as { error?: { message?: string } }
+      expect(result.error?.message).toBeTruthy()
+    }
   })
 
   test('emulator persists generated function/custom output and reconstructs previous_response_id history', async () => {
@@ -362,6 +367,11 @@ describe('Responses Chat bridge overload fallback', () => {
     expect(body.output).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'function_call', call_id: 'target_lookup', name: 'lookup', namespace: 'weather', arguments: '{"city":"Paris"}' }),
     ]))
+    expect([...runtimeStore.requests.snapshot().active, ...runtimeStore.requests.snapshot().recent]).toContainEqual(expect.objectContaining({
+      requestedModel: 'source',
+      effectiveModel: 'target',
+      selectedStrategy: 'responses-chat-completions',
+    }))
   })
 
   test('retries a native source through a Chat-only target for JSON mode and discloses the target model', async () => {
@@ -388,6 +398,11 @@ describe('Responses Chat bridge overload fallback', () => {
     expect(body).toMatchObject({ model: 'target', output_text: '{"ok":true}' })
     expect(nativeCalls.map(c => c.payload.model)).toEqual(['source'])
     expect(chatCalls.map(c => c.payload.model)).toEqual(['target'])
+    expect([...runtimeStore.requests.snapshot().active, ...runtimeStore.requests.snapshot().recent]).toContainEqual(expect.objectContaining({
+      requestedModel: 'source',
+      effectiveModel: 'target',
+      selectedStrategy: 'responses-chat-completions',
+    }))
   })
 
   test('preserves the source 529 when a hosted tool would be unsupported by the Chat target', async () => {

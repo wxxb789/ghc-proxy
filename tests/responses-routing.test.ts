@@ -6,11 +6,10 @@ import { CopilotClient } from '~/clients'
 import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
-import { buildResponsesResult, mockResponses } from './helpers'
+import { buildResponsesResult, createApp, mockResponses } from './helpers'
 import {
   buildModelWithEndpoints,
   cacheModels,
-  createApp,
   postJson,
   useRouteTestHarness,
 } from './helpers/route-harness'

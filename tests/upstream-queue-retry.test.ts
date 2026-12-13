@@ -175,15 +175,22 @@ describe('UpstreamRequestQueue transient status retries', () => {
 
 describe('UpstreamRequestQueue capacity cooldown scope', () => {
   test.each([
-    { name: '429 applies an account cooldown', queueOpts: {}, status: 429, headers: { 'retry-after': '4' }, retryable: false as const, firstModel: 'model-a', secondModel: 'model-b' },
-    { name: 'applies a cooldown when the retry budget is exhausted', queueOpts: { maxRetries: 1, baseDelayMs: 5_000, maxDelayMs: 60_000 }, status: 529, headers: undefined, retryable: true as const, firstModel: 'model-a', secondModel: 'model-a' },
-    { name: 'applies a cooldown for a capacity limit when maxRetries is 0', queueOpts: { maxRetries: 0 }, status: 429, headers: { 'retry-after': '6' }, retryable: true as const, firstModel: undefined, secondModel: 'model-b' },
-  ])('$name', async ({ queueOpts, status, headers, retryable, firstModel, secondModel }) => {
-    const { queue, timers } = createQueueHarness({ queue: queueOpts })
+    { name: '429 applies an account cooldown', queueOpts: {}, status: 429, headers: { 'retry-after': '4' }, retryable: false as const, firstModel: 'model-a', secondModel: 'model-b', expectedCalls: 1, expectNoSleep: true },
+    { name: 'applies a cooldown when the retry budget is exhausted', queueOpts: { maxRetries: 1, baseDelayMs: 5_000, maxDelayMs: 60_000 }, status: 529, headers: undefined, retryable: true as const, firstModel: 'model-a', secondModel: 'model-a', expectedCalls: 2, expectNoSleep: false },
+    { name: 'applies a cooldown for a capacity limit when maxRetries is 0', queueOpts: { maxRetries: 0 }, status: 429, headers: { 'retry-after': '6' }, retryable: true as const, firstModel: undefined, secondModel: 'model-b', expectedCalls: 1, expectNoSleep: true },
+  ])('$name', async ({ queueOpts, status, headers, retryable, firstModel, secondModel, expectedCalls, expectNoSleep }) => {
+    const { queue, timers, sleeps } = createQueueHarness({ queue: queueOpts })
+    let calls = 0
     const queued = await queue.dispatch(
-      () => Promise.resolve(new Response('limited', { status, headers })),
+      () => {
+        calls++
+        return Promise.resolve(new Response('limited', { status, headers }))
+      },
       { ...ctx, retryable, ...(firstModel ? { effectiveModel: firstModel } : {}) },
     )
+    expect(calls).toBe(expectedCalls)
+    if (expectNoSleep)
+      expect(sleeps).toEqual([])
     expect(queued.response.status).toBe(status)
 
     let waiterCalls = 0
