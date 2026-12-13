@@ -63,16 +63,16 @@ check instead of drifting silently.
 Shared domain-specific harnesses and fixture builders live under `tests/helpers/`
 so multi-file suites share lifecycle isolation without duplicating setup.
 Single-suite harnesses that install process-wide `mock.module()` stubs (such as
-`tests/_token-migration-harness.ts`) stay colocated beside their isolated test
-file instead of under `tests/helpers/`.
+`tests/_token-migration-harness.ts`, exporting `createTokenMigrationHarness()`)
+stay colocated beside their isolated test file instead of under `tests/helpers/`.
 
-| File | Purpose |
+| File | Exports |
 |------|---------|
-| `tests/helpers/route-harness.ts` | `useRouteTestHarness()` (state/config/prototype snapshot + restore), `postJson()`, `getJson()`, `cacheModels()`, `buildModelWithEndpoints()`, and standard reply builders (`buildAnthropicReply()`, `buildChatReply()`, `buildCompletedResponse()`) |
+| `tests/helpers/route-harness.ts` | `useRouteTestHarness()` (state/config/prototype snapshot + restore), `postJson()`, `getJson()`, `cacheModels()`, `buildModelWithEndpoints()`, `buildAnthropicReply()`, `buildChatReply()`, `buildCompletedResponse()` |
 | `tests/helpers/upstream-transport.ts` | `createDeterministicQueue()`, `createTestCopilotClient()`, `createAbortableErrorStream()` |
-| `tests/helpers/pipeline-internals.ts` | `createFakePipelineContext()`, `createPipelineFixture()`, `createOverloadHarness()` |
-| `tests/helpers/account-manager.ts` | Temp-dir `PATHS` isolation and fake auth/client harness for multi-account tests |
-| `tests/helpers/responses-chat-bridge.ts` | Responses-to-Chat bridge lifecycle harness, `postBridge()`, SSE decoders, and Chat response/chunk builders |
+| `tests/helpers/pipeline-internals.ts` | `usePipelineTestHarness()`, `observeRequest()`, `makeSingleRegistry()`, `makeParams()`, `makeConfig()`, `makeOverloadError()`, `acceptFallbackTarget()` |
+| `tests/helpers/account-manager.ts` | `DEFAULT_DEVICE_AUTH`, `buildAccountRuntime()`, `buildInitialAccountState()`, `buildBootstrapAccountState()`, `buildAccountManagerDeps()`, `buildAccountProfilePaths()`, `createPersistedAccountFixture()`, `useAccountRuntimeReset()`, `useCachedConfigIsolation()` |
+| `tests/helpers/responses-chat-bridge.ts` | `useResponsesBridgeHarness()`, `enableResponsesBridge()`, `cacheChatOnlyModel()`, `cacheNativeResponsesModel()`, `textChatResponse()`, `toolChatResponse()`, `chatStreamChunk()`, `postBridge()`, `decodeBridgeSse()`, `bridgeTerminalEvents()` |
 
 ## Conventions
 
