@@ -19,7 +19,7 @@ const PROJECT = path.join(ROOT, 'msc-auth')
 const TARGET = path.join(ROOT, 'dist', 'msc-auth')
 const BUILD_STATE = path.join(TARGET, '.build-state.json')
 const PAYLOAD = /\.(?:exe|dll)$/i
-const SOURCE_INPUT_RE = /\.(?:cs|csproj|props|targets|resx)$/i
+const SOURCE_INPUT_RE = /\.(?:cs|csproj|manifest|props|targets|resx)$/i
 const REQUIRED = ['msc-auth.exe', 'msalruntime.dll']
 const SOURCE_OUTPUTS = new Set(['bin', 'obj', 'out', '.git'])
 const start = process.argv[2] === '--start'
