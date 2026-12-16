@@ -17,6 +17,7 @@ import {
   resetMscStagedHelperCache,
   resetMscTokenCache,
   resolveMscAuthExe,
+  resolveMscAuthFromCandidates,
   setMscHelperRunner,
 } from '~/clients/msc-auth'
 import { getDashboardOverview } from '~/routes/dashboard/handler'
@@ -183,6 +184,34 @@ describe('ensureShortMscAuthExe', () => {
     expect(existsSync(join(stagedDir, 'README.txt'))).toBe(false)
   })
 
+  test('recursively stages companion payload subdirectories (e.g. runtimes/win-x64/native)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-recursive-'))
+    temporaryDirs.push(root)
+    const cacheRoot = join(root, 'c')
+    const exe = makeDeepHelperPayload(root, {
+      'msc-auth.exe': 'jit-apphost',
+      'msc-auth.dll': 'jit-managed-assembly',
+      'msc-auth.runtimeconfig.json': '{"runtimeOptions":{"tfm":"net10.0"}}',
+      'msc-auth.deps.json': '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}',
+    })
+    const runtimeSubdir = join(dirname(exe), 'runtimes', 'win-x64', 'native')
+    mkdirSync(runtimeSubdir, { recursive: true })
+    writeFileSync(join(runtimeSubdir, 'msalruntime.dll'), 'nested-msal-native')
+    writeFileSync(join(runtimeSubdir, 'notes.txt'), 'ignored-nested-text')
+
+    const staged = ensureShortMscAuthExe(exe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [],
+      version: '0.12.5',
+    })
+    const stagedNestedDll = join(dirname(staged), 'runtimes', 'win-x64', 'native', 'msalruntime.dll')
+
+    expect(staged).not.toBe(exe)
+    expect(readFileSync(stagedNestedDll, 'utf8')).toBe('nested-msal-native')
+    expect(existsSync(join(dirname(stagedNestedDll), 'notes.txt'))).toBe(false)
+  })
+
   test('stages short paths residing under %TEMP% and retains verified staged copy if %TEMP% is cleaned', () => {
     const root = mkdtempSync(join(tmpdir(), 'msc-auth-temp-'))
     temporaryDirs.push(root)
@@ -223,7 +252,45 @@ describe('ensureShortMscAuthExe', () => {
     expect(readFileSync(retained, 'utf8')).toBe('bunx-helper')
   })
 
-  test('verifies full payload in a temp staging directory before atomic publish and leaves no temp dirs behind', () => {
+  test('preserves intact retained staged helper when source %TEMP% suffers partial cleanup (msalruntime.dll deleted while msc-auth.exe remains)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-partial-cleanup-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-dir')
+    const cacheRoot = join(root, 'persistent-cache')
+    const helperDir = join(fakeTemp, 'bunx-ghc-proxy')
+    mkdirSync(helperDir, { recursive: true })
+    const tempExe = join(helperDir, 'msc-auth.exe')
+    const tempDll = join(helperDir, 'msalruntime.dll')
+    writeFileSync(tempExe, 'bunx-helper')
+    writeFileSync(tempDll, 'bunx-dll')
+
+    const staged = ensureShortMscAuthExe(tempExe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    })
+    expect(staged.startsWith(cacheRoot)).toBe(true)
+
+    // Partial cleanup: msalruntime.dll disappears while msc-auth.exe remains on disk.
+    rmSync(tempDll)
+    expect(existsSync(tempExe)).toBe(true)
+    expect(existsSync(tempDll)).toBe(false)
+
+    const afterPartialCleanup = ensureShortMscAuthExe(tempExe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    })
+    expect(afterPartialCleanup).toBe(staged)
+    expect(readFileSync(afterPartialCleanup, 'utf8')).toBe('bunx-helper')
+    expect(readFileSync(join(dirname(afterPartialCleanup), 'msalruntime.dll'), 'utf8')).toBe('bunx-dll')
+  })
+
+  test('verifies full payload in a temp staging directory and publishes an immutable generation dir on corrupt target without deleting existing dirs', () => {
     const root = mkdtempSync(join(tmpdir(), 'msc-auth-atomic-'))
     temporaryDirs.push(root)
     const cacheRoot = join(root, 'c')
@@ -237,7 +304,7 @@ describe('ensureShortMscAuthExe', () => {
     })
     const stageDir = dirname(staged)
 
-    // Corrupt the published dir by removing a required file and adding a bogus marker
+    // Corrupt the published dir by removing a required file and adding a marker
     rmSync(join(stageDir, 'msalruntime.dll'))
     writeFileSync(join(stageDir, 'stale-marker.txt'), 'corrupted-dir')
 
@@ -247,11 +314,24 @@ describe('ensureShortMscAuthExe', () => {
       tempRoots: [],
       version: '0.12.5',
     })
+    const republishedDir = dirname(republished)
 
-    expect(republished).toBe(staged)
-    expect(readFileSync(join(stageDir, 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
-    // Atomic directory swap replaces the corrupted directory instead of mutating in place
-    expect(existsSync(join(stageDir, 'stale-marker.txt'))).toBe(false)
+    expect(republished).not.toBe(staged)
+    expect(republishedDir.startsWith(`${stageDir}-`)).toBe(true)
+    expect(readFileSync(join(republishedDir, 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
+    expect(existsSync(join(republishedDir, 'stale-marker.txt'))).toBe(false)
+    // Original published directory is never moved or deleted underneath concurrent spawners
+    expect(existsSync(stageDir)).toBe(true)
+
+    // Subsequent calls reuse the healthy immutable generation dir instead of spawning duplicates
+    resetMscStagedHelperCache()
+    const reused = ensureShortMscAuthExe(exe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [],
+      version: '0.12.5',
+    })
+    expect(reused).toBe(republished)
   })
 
   test('reuses an intact staged cache hit without rewriting files', () => {
@@ -284,15 +364,16 @@ describe('ensureShortMscAuthExe', () => {
     rmSync(stagedDll)
     expect(existsSync(stagedDll)).toBe(false)
     const afterMissing = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
-    expect(afterMissing).toBe(first)
-    expect(readFileSync(stagedDll, 'utf8')).toBe('msal-runtime-v1')
+    expect(afterMissing).not.toBe(first)
+    expect(readFileSync(join(dirname(afterMissing), 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
 
     // Case 2: corrupted companion DLL (same length, different bytes)
-    writeFileSync(stagedDll, 'CORRUPTED-BYTES')
-    expect(readFileSync(stagedDll, 'utf8')).toBe('CORRUPTED-BYTES')
+    const secondDll = join(dirname(afterMissing), 'msalruntime.dll')
+    writeFileSync(secondDll, 'CORRUPTED-BYTES')
+    expect(readFileSync(secondDll, 'utf8')).toBe('CORRUPTED-BYTES')
     const afterCorrupt = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
-    expect(afterCorrupt).toBe(first)
-    expect(readFileSync(stagedDll, 'utf8')).toBe('msal-runtime-v1')
+    expect(afterCorrupt).not.toBe(afterMissing)
+    expect(readFileSync(join(dirname(afterCorrupt), 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
   })
 
   test('uses a distinct cache directory when payload bytes change', () => {
@@ -364,6 +445,50 @@ describe('ensureShortMscAuthExe', () => {
     // Full matching payload -> returns the shorter hoisted path
     writeFileSync(join(hoistedDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     expect(findShorterHoistedPath(deepExe)).toBe(hoistedExe)
+  })
+
+  test('checks retained staged helper per candidate in strict precedence order before lower-precedence candidates', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-precedence-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-install')
+    const cacheRoot = join(root, 'persistent-cache')
+    const primaryDir = join(fakeTemp, 'module-dir', 'msc-auth')
+    const fallbackDir = join(root, 'cwd', 'dist', 'msc-auth')
+    mkdirSync(primaryDir, { recursive: true })
+    mkdirSync(fallbackDir, { recursive: true })
+
+    const primaryExe = join(primaryDir, 'msc-auth.exe')
+    const primaryDll = join(primaryDir, 'msalruntime.dll')
+    writeFileSync(primaryExe, 'primary-exe')
+    writeFileSync(primaryDll, 'primary-dll')
+
+    const fallbackExe = join(fallbackDir, 'msc-auth.exe')
+    writeFileSync(fallbackExe, 'fallback-cwd-exe')
+    writeFileSync(join(fallbackDir, 'msalruntime.dll'), 'fallback-cwd-dll')
+
+    const candidates = [primaryExe, fallbackExe]
+    const stageOpts = {
+      platform: 'win32' as const,
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    }
+
+    const initial = resolveMscAuthFromCandidates(candidates, stageOpts)
+    expect(initial.startsWith(cacheRoot)).toBe(true)
+    expect(readFileSync(initial, 'utf8')).toBe('primary-exe')
+
+    // Even after the primary %TEMP% source is completely removed while the
+    // lower-precedence cwd fallback still exists, the retained staged primary
+    // helper wins over the lower-precedence candidate.
+    rmSync(primaryDir, { recursive: true, force: true })
+    expect(existsSync(primaryExe)).toBe(false)
+    expect(existsSync(fallbackExe)).toBe(true)
+
+    const afterCleanup = resolveMscAuthFromCandidates(candidates, stageOpts)
+    expect(afterCleanup).toBe(initial)
+    expect(readFileSync(afterCleanup, 'utf8')).toBe('primary-exe')
   })
 })
 
