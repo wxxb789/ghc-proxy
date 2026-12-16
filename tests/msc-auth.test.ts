@@ -41,6 +41,47 @@ function makeFile(contents: string): string {
   return file
 }
 
+/** Builds a minimal structurally complete PE32+ buffer with an optional marker payload in `.text`. */
+function makeMinimalPeBuffer(
+  marker?: string | Buffer,
+  options: {
+    totalSize?: number
+    sectionRawOffset?: number
+    sectionRawSize?: number
+    certOffset?: number
+    certSize?: number
+  } = {},
+): Buffer {
+  const peOffset = 0x80
+  const optHeaderSize = 0xF0
+  const secStart = peOffset + 24 + optHeaderSize
+  const markerBuf = typeof marker === 'string' ? Buffer.from(marker, 'utf8') : marker
+  const sectionRawOffset = options.sectionRawOffset ?? 0x400
+  const sectionRawSize = options.sectionRawSize ?? Math.max(0x200, markerBuf?.length ?? 0)
+  const totalSize = options.totalSize ?? (sectionRawOffset + sectionRawSize)
+  const buf = Buffer.alloc(totalSize)
+  buf[0] = 0x4D
+  buf[1] = 0x5A
+  buf.writeUInt32LE(peOffset, 0x3C)
+  buf.write('PE\0\0', peOffset, 'ascii')
+  buf.writeUInt16LE(1, peOffset + 6)
+  buf.writeUInt16LE(optHeaderSize, peOffset + 20)
+  const optStart = peOffset + 24
+  buf.writeUInt16LE(0x20B, optStart)
+  buf.writeUInt32LE(16, optStart + 108)
+  if (options.certOffset !== undefined && options.certSize !== undefined) {
+    buf.writeUInt32LE(options.certOffset, optStart + 144)
+    buf.writeUInt32LE(options.certSize, optStart + 148)
+  }
+  buf.write('.text', secStart, 'ascii')
+  buf.writeUInt32LE(sectionRawSize, secStart + 16)
+  buf.writeUInt32LE(sectionRawOffset, secStart + 20)
+  if (markerBuf && sectionRawOffset + markerBuf.length <= buf.length) {
+    markerBuf.copy(buf, sectionRawOffset)
+  }
+  return buf
+}
+
 function fakeRunner(stdout: string, code = 0, stderr = '') {
   return async () => ({ stdout, stderr, code })
 }
@@ -112,9 +153,9 @@ describe('resolveMscAuthExe', () => {
 describe('ensureShortMscAuthExe', () => {
   function makeDeepHelperPayload(
     root: string,
-    files: Record<string, string> = {
-      'msc-auth.exe': 'helper-binary-v1',
-      'msalruntime.dll': 'msal-runtime-v1',
+    files: Record<string, string | Buffer> = {
+      'msc-auth.exe': makeMinimalPeBuffer('helper-binary-v1'),
+      'msalruntime.dll': makeMinimalPeBuffer('msal-runtime-v1'),
       'README.txt': 'ignored-non-binary',
     },
   ): string {
@@ -153,8 +194,8 @@ describe('ensureShortMscAuthExe', () => {
     expect(staged.startsWith(cacheRoot)).toBe(true)
     expect(staged.length).toBeLessThan(exe.length)
     expect(staged).toContain('0.12.5-')
-    expect(readFileSync(staged, 'utf8')).toBe('helper-binary-v1')
-    expect(readFileSync(join(dirname(staged), 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
+    expect(readFileSync(staged).includes(Buffer.from('helper-binary-v1'))).toBe(true)
+    expect(readFileSync(join(dirname(staged), 'msalruntime.dll')).includes(Buffer.from('msal-runtime-v1'))).toBe(true)
     expect(existsSync(join(dirname(staged), 'README.txt'))).toBe(false)
   })
 
@@ -163,9 +204,9 @@ describe('ensureShortMscAuthExe', () => {
     temporaryDirs.push(root)
     const cacheRoot = join(root, 'c')
     const exe = makeDeepHelperPayload(root, {
-      'msc-auth.exe': 'jit-apphost',
-      'msc-auth.dll': 'jit-managed-assembly',
-      'msalruntime.dll': 'msal-native',
+      'msc-auth.exe': makeMinimalPeBuffer('jit-apphost'),
+      'msc-auth.dll': makeMinimalPeBuffer('jit-managed-assembly'),
+      'msalruntime.dll': makeMinimalPeBuffer('msal-native'),
       'msc-auth.runtimeconfig.json': '{"runtimeOptions":{"tfm":"net10.0"}}',
       'msc-auth.deps.json': '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}',
       'msc-auth.exe.config': '<configuration/>',
@@ -181,7 +222,7 @@ describe('ensureShortMscAuthExe', () => {
     })
     const stagedDir = dirname(staged)
 
-    expect(readFileSync(join(stagedDir, 'msc-auth.dll'), 'utf8')).toBe('jit-managed-assembly')
+    expect(readFileSync(join(stagedDir, 'msc-auth.dll')).includes(Buffer.from('jit-managed-assembly'))).toBe(true)
     expect(readFileSync(join(stagedDir, 'msc-auth.runtimeconfig.json'), 'utf8')).toContain('net10.0')
     expect(readFileSync(join(stagedDir, 'msc-auth.deps.json'), 'utf8')).toContain('.NETCoreApp')
     expect(readFileSync(join(stagedDir, 'msc-auth.exe.config'), 'utf8')).toBe('<configuration/>')
@@ -194,14 +235,14 @@ describe('ensureShortMscAuthExe', () => {
     temporaryDirs.push(root)
     const cacheRoot = join(root, 'c')
     const exe = makeDeepHelperPayload(root, {
-      'msc-auth.exe': 'jit-apphost',
-      'msc-auth.dll': 'jit-managed-assembly',
+      'msc-auth.exe': makeMinimalPeBuffer('jit-apphost'),
+      'msc-auth.dll': makeMinimalPeBuffer('jit-managed-assembly'),
       'msc-auth.runtimeconfig.json': '{"runtimeOptions":{"tfm":"net10.0"}}',
       'msc-auth.deps.json': '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}',
     })
     const runtimeSubdir = join(dirname(exe), 'runtimes', 'win-x64', 'native')
     mkdirSync(runtimeSubdir, { recursive: true })
-    writeFileSync(join(runtimeSubdir, 'msalruntime.dll'), 'nested-msal-native')
+    writeFileSync(join(runtimeSubdir, 'msalruntime.dll'), makeMinimalPeBuffer('nested-msal-native'))
     writeFileSync(join(runtimeSubdir, 'notes.txt'), 'ignored-nested-text')
 
     const staged = ensureShortMscAuthExe(exe, {
@@ -213,7 +254,7 @@ describe('ensureShortMscAuthExe', () => {
     const stagedNestedDll = join(dirname(staged), 'runtimes', 'win-x64', 'native', 'msalruntime.dll')
 
     expect(staged).not.toBe(exe)
-    expect(readFileSync(stagedNestedDll, 'utf8')).toBe('nested-msal-native')
+    expect(readFileSync(stagedNestedDll).includes(Buffer.from('nested-msal-native'))).toBe(true)
     expect(existsSync(join(dirname(stagedNestedDll), 'notes.txt'))).toBe(false)
   })
 
@@ -225,8 +266,8 @@ describe('ensureShortMscAuthExe', () => {
     const helperDir = join(fakeTemp, 'bunx-ghc-proxy')
     mkdirSync(helperDir, { recursive: true })
     const tempExe = join(helperDir, 'msc-auth.exe')
-    writeFileSync(tempExe, 'bunx-helper')
-    writeFileSync(join(helperDir, 'msalruntime.dll'), 'bunx-dll')
+    writeFileSync(tempExe, makeMinimalPeBuffer('bunx-helper'))
+    writeFileSync(join(helperDir, 'msalruntime.dll'), makeMinimalPeBuffer('bunx-dll'))
     expect(tempExe.length).toBeLessThan(180)
 
     const staged = ensureShortMscAuthExe(tempExe, {
@@ -239,8 +280,8 @@ describe('ensureShortMscAuthExe', () => {
 
     expect(staged).not.toBe(tempExe)
     expect(staged.startsWith(cacheRoot)).toBe(true)
-    expect(readFileSync(staged, 'utf8')).toBe('bunx-helper')
-    expect(readFileSync(join(dirname(staged), 'msalruntime.dll'), 'utf8')).toBe('bunx-dll')
+    expect(readFileSync(staged).includes(Buffer.from('bunx-helper'))).toBe(true)
+    expect(readFileSync(join(dirname(staged), 'msalruntime.dll')).includes(Buffer.from('bunx-dll'))).toBe(true)
 
     // Simulate Windows SilentCleanup deleting the original %TEMP% directory.
     rmSync(fakeTemp, { recursive: true, force: true })
@@ -254,7 +295,7 @@ describe('ensureShortMscAuthExe', () => {
       version: '0.12.5',
     })
     expect(retained).toBe(staged)
-    expect(readFileSync(retained, 'utf8')).toBe('bunx-helper')
+    expect(readFileSync(retained).includes(Buffer.from('bunx-helper'))).toBe(true)
   })
 
   test('preserves intact retained staged helper when source %TEMP% suffers partial cleanup (msalruntime.dll deleted while msc-auth.exe remains)', () => {
@@ -266,8 +307,8 @@ describe('ensureShortMscAuthExe', () => {
     mkdirSync(helperDir, { recursive: true })
     const tempExe = join(helperDir, 'msc-auth.exe')
     const tempDll = join(helperDir, 'msalruntime.dll')
-    writeFileSync(tempExe, 'bunx-helper')
-    writeFileSync(tempDll, 'bunx-dll')
+    writeFileSync(tempExe, makeMinimalPeBuffer('bunx-helper'))
+    writeFileSync(tempDll, makeMinimalPeBuffer('bunx-dll'))
 
     const staged = ensureShortMscAuthExe(tempExe, {
       platform: 'win32',
@@ -291,8 +332,8 @@ describe('ensureShortMscAuthExe', () => {
       version: '0.12.5',
     })
     expect(afterPartialCleanup).toBe(staged)
-    expect(readFileSync(afterPartialCleanup, 'utf8')).toBe('bunx-helper')
-    expect(readFileSync(join(dirname(afterPartialCleanup), 'msalruntime.dll'), 'utf8')).toBe('bunx-dll')
+    expect(readFileSync(afterPartialCleanup).includes(Buffer.from('bunx-helper'))).toBe(true)
+    expect(readFileSync(join(dirname(afterPartialCleanup), 'msalruntime.dll')).includes(Buffer.from('bunx-dll'))).toBe(true)
   })
 
   test('verifies full payload in a temp staging directory and publishes an immutable generation dir on corrupt target without deleting existing dirs', () => {
@@ -323,7 +364,7 @@ describe('ensureShortMscAuthExe', () => {
 
     expect(republished).not.toBe(staged)
     expect(republishedDir.startsWith(`${stageDir}-`)).toBe(true)
-    expect(readFileSync(join(republishedDir, 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
+    expect(readFileSync(join(republishedDir, 'msalruntime.dll')).includes(Buffer.from('msal-runtime-v1'))).toBe(true)
     expect(existsSync(join(republishedDir, 'stale-marker.txt'))).toBe(false)
     // Original published directory is never moved or deleted underneath concurrent spawners
     expect(existsSync(stageDir)).toBe(true)
@@ -370,15 +411,16 @@ describe('ensureShortMscAuthExe', () => {
     expect(existsSync(stagedDll)).toBe(false)
     const afterMissing = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
     expect(afterMissing).not.toBe(first)
-    expect(readFileSync(join(dirname(afterMissing), 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
+    expect(readFileSync(join(dirname(afterMissing), 'msalruntime.dll')).includes(Buffer.from('msal-runtime-v1'))).toBe(true)
 
     // Case 2: corrupted companion DLL (same length, different bytes)
     const secondDll = join(dirname(afterMissing), 'msalruntime.dll')
-    writeFileSync(secondDll, 'CORRUPTED-BYTES')
-    expect(readFileSync(secondDll, 'utf8')).toBe('CORRUPTED-BYTES')
+    const corrupted = makeMinimalPeBuffer('CORRUPTED-BYTES')
+    writeFileSync(secondDll, corrupted)
+    expect(readFileSync(secondDll).includes(Buffer.from('CORRUPTED-BYTES'))).toBe(true)
     const afterCorrupt = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
     expect(afterCorrupt).not.toBe(afterMissing)
-    expect(readFileSync(join(dirname(afterCorrupt), 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
+    expect(readFileSync(join(dirname(afterCorrupt), 'msalruntime.dll')).includes(Buffer.from('msal-runtime-v1'))).toBe(true)
   })
 
   test('uses a distinct cache directory when payload bytes change', () => {
@@ -388,11 +430,11 @@ describe('ensureShortMscAuthExe', () => {
     const exe = makeDeepHelperPayload(root)
 
     const v1 = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
-    writeFileSync(join(dirname(exe), 'msalruntime.dll'), 'msal-runtime-v2-upgraded')
+    writeFileSync(join(dirname(exe), 'msalruntime.dll'), makeMinimalPeBuffer('msal-runtime-v2-upgraded'))
     const v2 = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
 
     expect(v2).not.toBe(v1)
-    expect(readFileSync(join(dirname(v2), 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v2-upgraded')
+    expect(readFileSync(join(dirname(v2), 'msalruntime.dll')).includes(Buffer.from('msal-runtime-v2-upgraded'))).toBe(true)
   })
 
   test('does not stage on non-Windows platforms or when path is already short', () => {
@@ -426,10 +468,13 @@ describe('ensureShortMscAuthExe', () => {
   test('prefers a shorter hoisted node_modules/ghc-proxy copy only when its payload matches', () => {
     const root = mkdtempSync(join(tmpdir(), 'msc-auth-hoisted-'))
     temporaryDirs.push(root)
+    const exePe = makeMinimalPeBuffer('helper-binary-v1')
+    const managedPe = makeMinimalPeBuffer('jit-managed-v1')
+    const runtimePe = makeMinimalPeBuffer('msal-runtime-v1')
     const deepExe = makeDeepHelperPayload(root, {
-      'msc-auth.exe': 'helper-binary-v1',
-      'msc-auth.dll': 'jit-managed-v1',
-      'msalruntime.dll': 'msal-runtime-v1',
+      'msc-auth.exe': exePe,
+      'msc-auth.dll': managedPe,
+      'msalruntime.dll': runtimePe,
       'msc-auth.runtimeconfig.json': '{"runtimeOptions":{"tfm":"net10.0"}}',
       'msc-auth.deps.json': '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}',
     })
@@ -438,15 +483,15 @@ describe('ensureShortMscAuthExe', () => {
     const hoistedExe = join(hoistedDir, 'msc-auth.exe')
 
     // Different bytes -> must not switch to the hoisted copy
-    writeFileSync(hoistedExe, 'different-version-binary')
+    writeFileSync(hoistedExe, makeMinimalPeBuffer('different-version-binary'))
     expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
 
     // Matching exe without matching companion payload files -> must not switch
-    writeFileSync(hoistedExe, 'helper-binary-v1')
+    writeFileSync(hoistedExe, exePe)
     expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
 
     // Matching exe + DLL without matching runtimeconfig -> must not switch
-    writeFileSync(join(hoistedDir, 'msalruntime.dll'), 'msal-runtime-v1')
+    writeFileSync(join(hoistedDir, 'msalruntime.dll'), runtimePe)
     expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
 
     // Missing deps.json for JIT payload -> still must not switch
@@ -458,7 +503,7 @@ describe('ensureShortMscAuthExe', () => {
     expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
 
     // Full matching payload -> returns the shorter hoisted path
-    writeFileSync(join(hoistedDir, 'msc-auth.dll'), 'jit-managed-v1')
+    writeFileSync(join(hoistedDir, 'msc-auth.dll'), managedPe)
     expect(findShorterHoistedPath(deepExe)).toBe(hoistedExe)
   })
 
@@ -474,12 +519,12 @@ describe('ensureShortMscAuthExe', () => {
 
     const primaryExe = join(primaryDir, 'msc-auth.exe')
     const primaryDll = join(primaryDir, 'msalruntime.dll')
-    writeFileSync(primaryExe, 'primary-exe')
-    writeFileSync(primaryDll, 'primary-dll')
+    writeFileSync(primaryExe, makeMinimalPeBuffer('primary-exe'))
+    writeFileSync(primaryDll, makeMinimalPeBuffer('primary-dll'))
 
     const fallbackExe = join(fallbackDir, 'msc-auth.exe')
-    writeFileSync(fallbackExe, 'fallback-cwd-exe')
-    writeFileSync(join(fallbackDir, 'msalruntime.dll'), 'fallback-cwd-dll')
+    writeFileSync(fallbackExe, makeMinimalPeBuffer('fallback-cwd-exe'))
+    writeFileSync(join(fallbackDir, 'msalruntime.dll'), makeMinimalPeBuffer('fallback-cwd-dll'))
 
     const candidates = [primaryExe, fallbackExe]
     const stageOpts = {
@@ -492,7 +537,7 @@ describe('ensureShortMscAuthExe', () => {
 
     const initial = resolveMscAuthFromCandidates(candidates, stageOpts)
     expect(initial.startsWith(cacheRoot)).toBe(true)
-    expect(readFileSync(initial, 'utf8')).toBe('primary-exe')
+    expect(readFileSync(initial).includes(Buffer.from('primary-exe'))).toBe(true)
 
     // Even after the primary %TEMP% source is completely removed while the
     // lower-precedence cwd fallback still exists, the retained staged primary
@@ -503,7 +548,7 @@ describe('ensureShortMscAuthExe', () => {
 
     const afterCleanup = resolveMscAuthFromCandidates(candidates, stageOpts)
     expect(afterCleanup).toBe(initial)
-    expect(readFileSync(afterCleanup, 'utf8')).toBe('primary-exe')
+    expect(readFileSync(afterCleanup).includes(Buffer.from('primary-exe'))).toBe(true)
   })
 
   test('preserves intact retained staged cache if a source file disappears mid-scan (ENOENT during stat/read)', () => {
@@ -514,8 +559,8 @@ describe('ensureShortMscAuthExe', () => {
     const primaryDir = join(fakeTemp, 'module-dir', 'msc-auth')
     mkdirSync(primaryDir, { recursive: true })
     const primaryExe = join(primaryDir, 'msc-auth.exe')
-    writeFileSync(primaryExe, 'primary-exe')
-    writeFileSync(join(primaryDir, 'msalruntime.dll'), 'primary-dll')
+    writeFileSync(primaryExe, makeMinimalPeBuffer('primary-exe'))
+    writeFileSync(join(primaryDir, 'msalruntime.dll'), makeMinimalPeBuffer('primary-dll'))
 
     const stageOpts = {
       platform: 'win32' as const,
@@ -537,7 +582,7 @@ describe('ensureShortMscAuthExe', () => {
 
     const recovered = resolveMscAuthFromCandidates([primaryExe], stageOpts)
     expect(recovered).toBe(initial)
-    expect(readFileSync(recovered, 'utf8')).toBe('primary-exe')
+    expect(readFileSync(recovered).includes(Buffer.from('primary-exe'))).toBe(true)
   })
 
   test('does not let a JIT source missing runtimeconfig.json or deps.json replace an intact retained staged cache', () => {
@@ -548,9 +593,9 @@ describe('ensureShortMscAuthExe', () => {
     const jitDir = join(fakeTemp, 'jit-bin')
     mkdirSync(jitDir, { recursive: true })
     const jitExe = join(jitDir, 'msc-auth.exe')
-    writeFileSync(jitExe, 'jit-apphost-v1')
-    writeFileSync(join(jitDir, 'msc-auth.dll'), 'jit-managed-v1')
-    writeFileSync(join(jitDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(jitExe, makeMinimalPeBuffer('jit-apphost-v1'))
+    writeFileSync(join(jitDir, 'msc-auth.dll'), makeMinimalPeBuffer('jit-managed-v1'))
+    writeFileSync(join(jitDir, 'msalruntime.dll'), makeMinimalPeBuffer('msal-native-v1'))
     writeFileSync(join(jitDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     writeFileSync(join(jitDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
 
@@ -568,7 +613,7 @@ describe('ensureShortMscAuthExe', () => {
 
     // Even if msc-auth.dll is updated, dropping runtimeconfig.json leaves an
     // unrunnable JIT payload that must not replace the intact retained cache.
-    writeFileSync(join(jitDir, 'msc-auth.dll'), 'jit-managed-v2-partial')
+    writeFileSync(join(jitDir, 'msc-auth.dll'), makeMinimalPeBuffer('jit-managed-v2-partial'))
     rmSync(join(jitDir, 'msc-auth.runtimeconfig.json'))
     expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
 
@@ -576,7 +621,7 @@ describe('ensureShortMscAuthExe', () => {
     writeFileSync(join(jitDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     rmSync(join(jitDir, 'msc-auth.deps.json'))
     expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
-    expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+    expect(readFileSync(join(dirname(initial), 'msc-auth.dll')).includes(Buffer.from('jit-managed-v1'))).toBe(true)
   })
 
   test('rejects a JIT payload missing managed msc-auth.dll even when runtimeconfig.json and deps.json exist', () => {
@@ -587,9 +632,9 @@ describe('ensureShortMscAuthExe', () => {
     const jitDir = join(fakeTemp, 'jit-bin')
     mkdirSync(jitDir, { recursive: true })
     const jitExe = join(jitDir, 'msc-auth.exe')
-    writeFileSync(jitExe, 'jit-apphost-v1')
-    writeFileSync(join(jitDir, 'msc-auth.dll'), 'jit-managed-v1')
-    writeFileSync(join(jitDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(jitExe, makeMinimalPeBuffer('jit-apphost-v1'))
+    writeFileSync(join(jitDir, 'msc-auth.dll'), makeMinimalPeBuffer('jit-managed-v1'))
+    writeFileSync(join(jitDir, 'msalruntime.dll'), makeMinimalPeBuffer('msal-native-v1'))
     writeFileSync(join(jitDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     writeFileSync(join(jitDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
 
@@ -606,9 +651,9 @@ describe('ensureShortMscAuthExe', () => {
 
     // Remove managed msc-auth.dll while keeping runtimeconfig.json + deps.json (and even bumping exe)
     rmSync(join(jitDir, 'msc-auth.dll'))
-    writeFileSync(jitExe, 'jit-apphost-v2-incomplete')
+    writeFileSync(jitExe, makeMinimalPeBuffer('jit-apphost-v2-incomplete'))
     expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
-    expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+    expect(readFileSync(join(dirname(initial), 'msc-auth.dll')).includes(Buffer.from('jit-managed-v1'))).toBe(true)
   })
 
   test('preserves retained JIT cache when all JIT companions are deleted from the same apphost EXE', () => {
@@ -619,9 +664,9 @@ describe('ensureShortMscAuthExe', () => {
     const jitDir = join(fakeTemp, 'jit-bin')
     mkdirSync(jitDir, { recursive: true })
     const jitExe = join(jitDir, 'msc-auth.exe')
-    writeFileSync(jitExe, 'jit-apphost-v1')
-    writeFileSync(join(jitDir, 'msc-auth.dll'), 'jit-managed-v1')
-    writeFileSync(join(jitDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(jitExe, makeMinimalPeBuffer('jit-apphost-v1'))
+    writeFileSync(join(jitDir, 'msc-auth.dll'), makeMinimalPeBuffer('jit-managed-v1'))
+    writeFileSync(join(jitDir, 'msalruntime.dll'), makeMinimalPeBuffer('msal-native-v1'))
     writeFileSync(join(jitDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     writeFileSync(join(jitDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
 
@@ -641,7 +686,7 @@ describe('ensureShortMscAuthExe', () => {
     rmSync(join(jitDir, 'msc-auth.runtimeconfig.json'))
     rmSync(join(jitDir, 'msc-auth.deps.json'))
     expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
-    expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+    expect(readFileSync(join(dirname(initial), 'msc-auth.dll')).includes(Buffer.from('jit-managed-v1'))).toBe(true)
   })
 
   test('allows replacing a retained JIT payload with a new 2-file NativeAOT payload at the same path', () => {
@@ -652,9 +697,9 @@ describe('ensureShortMscAuthExe', () => {
     const helperDir = join(fakeTemp, 'helper-bin')
     mkdirSync(helperDir, { recursive: true })
     const helperExe = join(helperDir, 'msc-auth.exe')
-    writeFileSync(helperExe, 'jit-apphost-v1')
-    writeFileSync(join(helperDir, 'msc-auth.dll'), 'jit-managed-v1')
-    writeFileSync(join(helperDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(helperExe, makeMinimalPeBuffer('jit-apphost-v1'))
+    writeFileSync(join(helperDir, 'msc-auth.dll'), makeMinimalPeBuffer('jit-managed-v1'))
+    writeFileSync(join(helperDir, 'msalruntime.dll'), makeMinimalPeBuffer('msal-native-v1'))
     writeFileSync(join(helperDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     writeFileSync(join(helperDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
 
@@ -668,20 +713,20 @@ describe('ensureShortMscAuthExe', () => {
 
     const jitStaged = ensureShortMscAuthExe(helperExe, stageOpts)
     expect(jitStaged.startsWith(cacheRoot)).toBe(true)
-    expect(readFileSync(jitStaged, 'utf8')).toBe('jit-apphost-v1')
+    expect(readFileSync(jitStaged).includes(Buffer.from('jit-apphost-v1'))).toBe(true)
 
     // Replace with a 2-file NativeAOT build (new msc-auth.exe + msalruntime.dll, no JIT companions)
     rmSync(join(helperDir, 'msc-auth.dll'))
     rmSync(join(helperDir, 'msc-auth.runtimeconfig.json'))
     rmSync(join(helperDir, 'msc-auth.deps.json'))
-    writeFileSync(helperExe, 'native-aot-exe-v2')
-    writeFileSync(join(helperDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(helperExe, makeMinimalPeBuffer('native-aot-exe-v2'))
+    writeFileSync(join(helperDir, 'msalruntime.dll'), makeMinimalPeBuffer('msal-native-v1'))
 
     const aotStaged = ensureShortMscAuthExe(helperExe, stageOpts)
     expect(aotStaged).not.toBe(jitStaged)
     expect(aotStaged.startsWith(cacheRoot)).toBe(true)
-    expect(readFileSync(aotStaged, 'utf8')).toBe('native-aot-exe-v2')
-    expect(readFileSync(join(dirname(aotStaged), 'msalruntime.dll'), 'utf8')).toBe('msal-native-v1')
+    expect(readFileSync(aotStaged).includes(Buffer.from('native-aot-exe-v2'))).toBe(true)
+    expect(readFileSync(join(dirname(aotStaged), 'msalruntime.dll')).includes(Buffer.from('msal-native-v1'))).toBe(true)
     expect(existsSync(join(dirname(aotStaged), 'msc-auth.dll'))).toBe(false)
   })
 
@@ -695,9 +740,9 @@ describe('ensureShortMscAuthExe', () => {
     const helperExe = join(helperDir, 'msc-auth.exe')
 
     // Initial intact JIT build (apphost embeds UTF-16LE hostfxr.dll + UTF-8 msc-auth.dll\0)
-    writeFileSync(helperExe, Buffer.concat([Buffer.from('jit-apphost-v1|'), Buffer.from('hostfxr.dll', 'utf16le')]))
-    writeFileSync(join(helperDir, 'msc-auth.dll'), 'jit-managed-v1')
-    writeFileSync(join(helperDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(helperExe, makeMinimalPeBuffer(Buffer.concat([Buffer.from('jit-apphost-v1|'), Buffer.from('hostfxr.dll', 'utf16le')])))
+    writeFileSync(join(helperDir, 'msc-auth.dll'), makeMinimalPeBuffer('jit-managed-v1'))
+    writeFileSync(join(helperDir, 'msalruntime.dll'), makeMinimalPeBuffer('msal-native-v1'))
     writeFileSync(join(helperDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     writeFileSync(join(helperDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
 
@@ -718,60 +763,26 @@ describe('ensureShortMscAuthExe', () => {
     rmSync(join(helperDir, 'msc-auth.dll'))
     rmSync(join(helperDir, 'msc-auth.runtimeconfig.json'))
     rmSync(join(helperDir, 'msc-auth.deps.json'))
-    writeFileSync(helperExe, Buffer.concat([Buffer.from('jit-apphost-v2|'), Buffer.from('msc-auth.dll\0', 'utf8')]))
+    writeFileSync(helperExe, makeMinimalPeBuffer(Buffer.concat([Buffer.from('jit-apphost-v2|'), Buffer.from('msc-auth.dll\0', 'utf8')])))
     expect(isDotNetJitApphostBinary(helperExe)).toBe(true)
 
     // Must NOT treat the incomplete JIT apphost as a 2-file NativeAOT payload; keep retained JIT cache.
     expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(jitStaged)
-    expect(readFileSync(join(dirname(jitStaged), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+    expect(readFileSync(join(dirname(jitStaged), 'msc-auth.dll')).includes(Buffer.from('jit-managed-v1'))).toBe(true)
 
     // Once a genuine NativeAOT EXE (no apphost markers) replaces it, upgrade proceeds cleanly.
-    writeFileSync(helperExe, Buffer.from('native-aot-v2-no-apphost-markers'))
+    writeFileSync(helperExe, makeMinimalPeBuffer('native-aot-v2-no-apphost-markers'))
     expect(isDotNetJitApphostBinary(helperExe)).toBe(false)
     const aotStaged = ensureShortMscAuthExe(helperExe, stageOpts)
     expect(aotStaged).not.toBe(jitStaged)
-    expect(readFileSync(aotStaged, 'utf8')).toBe('native-aot-v2-no-apphost-markers')
+    expect(readFileSync(aotStaged).includes(Buffer.from('native-aot-v2-no-apphost-markers'))).toBe(true)
     expect(existsSync(join(dirname(aotStaged), 'msc-auth.dll'))).toBe(false)
   })
 
-  test('rejects a truncated Windows PE binary (EXE or DLL) and preserves the intact retained cache', () => {
-    function makeMinimalPe(options: {
-      totalSize: number
-      sectionRawOffset?: number
-      sectionRawSize?: number
-      certOffset?: number
-      certSize?: number
-    }): Buffer {
-      const peOffset = 0x80
-      const optHeaderSize = 0xF0 // PE32+ standard size
-      const secStart = peOffset + 24 + optHeaderSize
-      const buf = Buffer.alloc(options.totalSize)
-      // DOS header ("MZ" + e_lfanew)
-      buf[0] = 0x4D
-      buf[1] = 0x5A
-      buf.writeUInt32LE(peOffset, 0x3C)
-      // PE signature + COFF header (1 section, PE32+ optional header)
-      buf.write('PE\0\0', peOffset, 'ascii')
-      buf.writeUInt16LE(1, peOffset + 6)
-      buf.writeUInt16LE(optHeaderSize, peOffset + 20)
-      // Optional header magic (PE32+ = 0x20B) + NumberOfRvaAndSizes = 16
-      const optStart = peOffset + 24
-      buf.writeUInt16LE(0x20B, optStart)
-      buf.writeUInt32LE(16, optStart + 108)
-      if (options.certOffset !== undefined && options.certSize !== undefined) {
-        buf.writeUInt32LE(options.certOffset, optStart + 144)
-        buf.writeUInt32LE(options.certSize, optStart + 148)
-      }
-      // Section table entry 0: SizeOfRawData @ +16, PointerToRawData @ +20
-      buf.write('.text', secStart, 'ascii')
-      buf.writeUInt32LE(options.sectionRawSize ?? 0x200, secStart + 16)
-      buf.writeUInt32LE(options.sectionRawOffset ?? 0x400, secStart + 20)
-      return buf
-    }
-
-    const validPe = makeMinimalPe({ totalSize: 0x600, sectionRawOffset: 0x400, sectionRawSize: 0x200 })
-    const truncatedSectionPe = makeMinimalPe({ totalSize: 0x500, sectionRawOffset: 0x400, sectionRawSize: 0x200 })
-    const truncatedCertPe = makeMinimalPe({
+  test('rejects 0-byte, 1-byte ("M"), and truncated Windows PE binaries (EXE or DLL) and preserves the intact retained cache', () => {
+    const validPe = makeMinimalPeBuffer(undefined, { totalSize: 0x600, sectionRawOffset: 0x400, sectionRawSize: 0x200 })
+    const truncatedSectionPe = makeMinimalPeBuffer(undefined, { totalSize: 0x500, sectionRawOffset: 0x400, sectionRawSize: 0x200 })
+    const truncatedCertPe = makeMinimalPeBuffer(undefined, {
       totalSize: 0x600,
       sectionRawOffset: 0x400,
       sectionRawSize: 0x200,
@@ -780,6 +791,8 @@ describe('ensureShortMscAuthExe', () => {
     })
 
     expect(isCompletePeBinary(validPe)).toBe(true)
+    expect(isCompletePeBinary(Buffer.alloc(0))).toBe(false)
+    expect(isCompletePeBinary(Buffer.from('M'))).toBe(false)
     expect(isCompletePeBinary(truncatedSectionPe)).toBe(false)
     expect(isCompletePeBinary(truncatedCertPe)).toBe(false)
 
@@ -792,8 +805,8 @@ describe('ensureShortMscAuthExe', () => {
     const helperExe = join(helperDir, 'msc-auth.exe')
 
     // Start with an intact retained JIT build.
-    writeFileSync(helperExe, Buffer.concat([Buffer.from('jit-apphost-v1|'), Buffer.from('hostfxr.dll', 'utf16le')]))
-    writeFileSync(join(helperDir, 'msc-auth.dll'), 'jit-managed-v1')
+    writeFileSync(helperExe, makeMinimalPeBuffer(Buffer.concat([Buffer.from('jit-apphost-v1|'), Buffer.from('hostfxr.dll', 'utf16le')])))
+    writeFileSync(join(helperDir, 'msc-auth.dll'), makeMinimalPeBuffer('jit-managed-v1'))
     writeFileSync(join(helperDir, 'msalruntime.dll'), validPe)
     writeFileSync(join(helperDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     writeFileSync(join(helperDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
@@ -814,13 +827,27 @@ describe('ensureShortMscAuthExe', () => {
     rmSync(join(helperDir, 'msc-auth.dll'))
     rmSync(join(helperDir, 'msc-auth.runtimeconfig.json'))
     rmSync(join(helperDir, 'msc-auth.deps.json'))
+
+    // 0-byte EXE
+    writeFileSync(helperExe, Buffer.alloc(0))
+    expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(initial)
+
+    // 1-byte ("M") EXE
+    writeFileSync(helperExe, Buffer.from('M'))
+    expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(initial)
+
+    // Truncated section PE EXE
     writeFileSync(helperExe, truncatedSectionPe)
     expect(isDotNetJitApphostBinary(helperExe)).toBe(false)
     expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(initial)
-    expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+    expect(readFileSync(join(dirname(initial), 'msc-auth.dll')).includes(Buffer.from('jit-managed-v1'))).toBe(true)
 
-    // Valid EXE + truncated Authenticode certificate table in msalruntime.dll: also rejected.
+    // Valid EXE + 0-byte, 1-byte ("M"), or truncated Authenticode certificate table in msalruntime.dll: also rejected.
     writeFileSync(helperExe, validPe)
+    writeFileSync(join(helperDir, 'msalruntime.dll'), Buffer.alloc(0))
+    expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(initial)
+    writeFileSync(join(helperDir, 'msalruntime.dll'), Buffer.from('M'))
+    expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(initial)
     writeFileSync(join(helperDir, 'msalruntime.dll'), truncatedCertPe)
     expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(initial)
 
@@ -1023,8 +1050,8 @@ describe('listMscAccounts', () => {
       )
       mkdirSync(deepDir, { recursive: true })
       const deepExe = join(deepDir, 'msc-auth.exe')
-      writeFileSync(deepExe, 'helper-bytes')
-      writeFileSync(join(deepDir, 'msalruntime.dll'), 'dll-bytes')
+      writeFileSync(deepExe, makeMinimalPeBuffer('helper-bytes'))
+      writeFileSync(join(deepDir, 'msalruntime.dll'), makeMinimalPeBuffer('dll-bytes'))
       process.env.GHC_MSC_AUTH_EXE = deepExe
 
       const seenExes: Array<string> = []

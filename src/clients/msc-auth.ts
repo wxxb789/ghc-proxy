@@ -255,7 +255,7 @@ function arePePayloadBinariesComplete(entries: readonly PayloadFileEntry[]): boo
     }
     try {
       const bytes = readFileSync(entry.sourcePath)
-      if (bytes.length >= 2 && bytes[0] === 0x4D && bytes[1] === 0x5A && !isCompletePeBinary(bytes)) {
+      if (!isCompletePeBinary(bytes)) {
         return false
       }
     }
