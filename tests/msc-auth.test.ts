@@ -425,6 +425,7 @@ describe('ensureShortMscAuthExe', () => {
     temporaryDirs.push(root)
     const deepExe = makeDeepHelperPayload(root, {
       'msc-auth.exe': 'helper-binary-v1',
+      'msc-auth.dll': 'jit-managed-v1',
       'msalruntime.dll': 'msal-runtime-v1',
       'msc-auth.runtimeconfig.json': '{"runtimeOptions":{"tfm":"net10.0"}}',
       'msc-auth.deps.json': '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}',
@@ -449,8 +450,12 @@ describe('ensureShortMscAuthExe', () => {
     writeFileSync(join(hoistedDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
 
-    // Full matching payload -> returns the shorter hoisted path
+    // Missing managed msc-auth.dll for JIT payload -> still must not switch
     writeFileSync(join(hoistedDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
+    expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
+
+    // Full matching payload -> returns the shorter hoisted path
+    writeFileSync(join(hoistedDir, 'msc-auth.dll'), 'jit-managed-v1')
     expect(findShorterHoistedPath(deepExe)).toBe(hoistedExe)
   })
 
@@ -569,6 +574,112 @@ describe('ensureShortMscAuthExe', () => {
     rmSync(join(jitDir, 'msc-auth.deps.json'))
     expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
     expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+  })
+
+  test('rejects a JIT payload missing managed msc-auth.dll even when runtimeconfig.json and deps.json exist', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-jit-missing-managed-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-jit')
+    const cacheRoot = join(root, 'persistent-cache')
+    const jitDir = join(fakeTemp, 'jit-bin')
+    mkdirSync(jitDir, { recursive: true })
+    const jitExe = join(jitDir, 'msc-auth.exe')
+    writeFileSync(jitExe, 'jit-apphost-v1')
+    writeFileSync(join(jitDir, 'msc-auth.dll'), 'jit-managed-v1')
+    writeFileSync(join(jitDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(join(jitDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
+    writeFileSync(join(jitDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
+
+    const stageOpts = {
+      platform: 'win32' as const,
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    }
+
+    const initial = ensureShortMscAuthExe(jitExe, stageOpts)
+    expect(initial.startsWith(cacheRoot)).toBe(true)
+
+    // Remove managed msc-auth.dll while keeping runtimeconfig.json + deps.json (and even bumping exe)
+    rmSync(join(jitDir, 'msc-auth.dll'))
+    writeFileSync(jitExe, 'jit-apphost-v2-incomplete')
+    expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
+    expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+  })
+
+  test('preserves retained JIT cache when all JIT companions are deleted from the same apphost EXE', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-jit-all-companions-deleted-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-jit')
+    const cacheRoot = join(root, 'persistent-cache')
+    const jitDir = join(fakeTemp, 'jit-bin')
+    mkdirSync(jitDir, { recursive: true })
+    const jitExe = join(jitDir, 'msc-auth.exe')
+    writeFileSync(jitExe, 'jit-apphost-v1')
+    writeFileSync(join(jitDir, 'msc-auth.dll'), 'jit-managed-v1')
+    writeFileSync(join(jitDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(join(jitDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
+    writeFileSync(join(jitDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
+
+    const stageOpts = {
+      platform: 'win32' as const,
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    }
+
+    const initial = ensureShortMscAuthExe(jitExe, stageOpts)
+    expect(initial.startsWith(cacheRoot)).toBe(true)
+
+    // Delete all 3 JIT companions while the same JIT apphost EXE remains
+    rmSync(join(jitDir, 'msc-auth.dll'))
+    rmSync(join(jitDir, 'msc-auth.runtimeconfig.json'))
+    rmSync(join(jitDir, 'msc-auth.deps.json'))
+    expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
+    expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+  })
+
+  test('allows replacing a retained JIT payload with a new 2-file NativeAOT payload at the same path', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-jit-to-aot-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-upgrade')
+    const cacheRoot = join(root, 'persistent-cache')
+    const helperDir = join(fakeTemp, 'helper-bin')
+    mkdirSync(helperDir, { recursive: true })
+    const helperExe = join(helperDir, 'msc-auth.exe')
+    writeFileSync(helperExe, 'jit-apphost-v1')
+    writeFileSync(join(helperDir, 'msc-auth.dll'), 'jit-managed-v1')
+    writeFileSync(join(helperDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(join(helperDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
+    writeFileSync(join(helperDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
+
+    const stageOpts = {
+      platform: 'win32' as const,
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    }
+
+    const jitStaged = ensureShortMscAuthExe(helperExe, stageOpts)
+    expect(jitStaged.startsWith(cacheRoot)).toBe(true)
+    expect(readFileSync(jitStaged, 'utf8')).toBe('jit-apphost-v1')
+
+    // Replace with a 2-file NativeAOT build (new msc-auth.exe + msalruntime.dll, no JIT companions)
+    rmSync(join(helperDir, 'msc-auth.dll'))
+    rmSync(join(helperDir, 'msc-auth.runtimeconfig.json'))
+    rmSync(join(helperDir, 'msc-auth.deps.json'))
+    writeFileSync(helperExe, 'native-aot-exe-v2')
+    writeFileSync(join(helperDir, 'msalruntime.dll'), 'msal-native-v1')
+
+    const aotStaged = ensureShortMscAuthExe(helperExe, stageOpts)
+    expect(aotStaged).not.toBe(jitStaged)
+    expect(aotStaged.startsWith(cacheRoot)).toBe(true)
+    expect(readFileSync(aotStaged, 'utf8')).toBe('native-aot-exe-v2')
+    expect(readFileSync(join(dirname(aotStaged), 'msalruntime.dll'), 'utf8')).toBe('msal-native-v1')
+    expect(existsSync(join(dirname(aotStaged), 'msc-auth.dll'))).toBe(false)
   })
 })
 

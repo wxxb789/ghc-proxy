@@ -175,13 +175,23 @@ function isJitPayload(
   })
 }
 
-function hasRequiredJitMetadata(
+function hasRequiredJitCompanions(
   exeName: string,
   entries: ReadonlyArray<Pick<PayloadFileEntry, 'relativePath'>>,
 ): boolean {
   const stem = exeName.replace(EXE_SUFFIX_RE, '').toLowerCase()
   const names = new Set(entries.map(entry => entry.relativePath.toLowerCase()))
-  return names.has(`${stem}${JIT_RUNTIMECONFIG_SUFFIX}`) && names.has(`${stem}${JIT_DEPS_SUFFIX}`)
+  return names.has(`${stem}.dll`)
+    && names.has(`${stem}${JIT_RUNTIMECONFIG_SUFFIX}`)
+    && names.has(`${stem}${JIT_DEPS_SUFFIX}`)
+}
+
+function findExeSha256(
+  exeName: string,
+  entries: ReadonlyArray<Pick<PayloadFileEntry, 'relativePath' | 'sha256'>>,
+): string | undefined {
+  const lowerExe = exeName.toLowerCase()
+  return entries.find(entry => entry.relativePath.toLowerCase() === lowerExe)?.sha256
 }
 
 function samePayloadIdentity(leftExePath: string, rightExePath: string): boolean {
@@ -373,10 +383,20 @@ function isSourcePayloadComplete(
   if (entries.length === 0 || !hasRequiredRuntimeDll(entries)) {
     return false
   }
-  const expectsJitMetadata = isJitPayload(exeName, entries)
-    || (retained !== undefined && isJitPayload(exeName, retained.entries))
-  if (expectsJitMetadata && !hasRequiredJitMetadata(exeName, entries)) {
-    return false
+  if (isJitPayload(exeName, entries)) {
+    if (!hasRequiredJitCompanions(exeName, entries)) {
+      return false
+    }
+  }
+  else if (retained && isJitPayload(exeName, retained.entries)) {
+    // Same JIT apphost EXE with all JIT companions gone indicates partial
+    // cleanup (keep retained cache); a different EXE hash with no JIT markers
+    // allows upgrading in place from JIT to a 2-file NativeAOT payload.
+    const currentExeSha256 = findExeSha256(exeName, entries)
+    const retainedExeSha256 = findExeSha256(exeName, retained.entries)
+    if (!currentExeSha256 || currentExeSha256 === retainedExeSha256) {
+      return false
+    }
   }
   if (!retained) {
     return true
