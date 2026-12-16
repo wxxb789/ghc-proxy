@@ -61,6 +61,7 @@ export class MscAuthError extends Error {
 const HELPER_NAME = 'msc-auth.exe'
 const RUNTIME_DLL_NAME = 'msalruntime.dll'
 const EXE_SUFFIX_RE = /\.exe$/i
+const PE_BINARY_RE = /\.(?:exe|dll)$/i
 const RUNTIME_SUBPATH_RE = /^runtimes\/[^/]+\/native\/msalruntime\.dll$/i
 const JIT_RUNTIMECONFIG_SUFFIX = '.runtimeconfig.json'
 const JIT_DEPS_SUFFIX = '.deps.json'
@@ -195,6 +196,74 @@ function findExeSha256(
 ): string | undefined {
   const lowerExe = exeName.toLowerCase()
   return entries.find(entry => entry.relativePath.toLowerCase() === lowerExe)?.sha256
+}
+
+export function isCompletePeBinary(buf: Buffer): boolean {
+  if (buf.length < 0x40 || buf[0] !== 0x4D || buf[1] !== 0x5A) {
+    return false
+  }
+  const peOffset = buf.readUInt32LE(0x3C)
+  if (peOffset + 24 > buf.length) {
+    return false
+  }
+  if (
+    buf[peOffset] !== 0x50
+    || buf[peOffset + 1] !== 0x45
+    || buf[peOffset + 2] !== 0x00
+    || buf[peOffset + 3] !== 0x00
+  ) {
+    return false
+  }
+  const numSections = buf.readUInt16LE(peOffset + 6)
+  const optHeaderSize = buf.readUInt16LE(peOffset + 20)
+  const optStart = peOffset + 24
+  const secStart = optStart + optHeaderSize
+  if (numSections === 0 || secStart + numSections * 40 > buf.length) {
+    return false
+  }
+  for (let i = 0; i < numSections; i += 1) {
+    const secOffset = secStart + i * 40
+    const sizeOfRawData = buf.readUInt32LE(secOffset + 16)
+    const pointerToRawData = buf.readUInt32LE(secOffset + 20)
+    if (sizeOfRawData > 0 && pointerToRawData + sizeOfRawData > buf.length) {
+      return false
+    }
+  }
+  if (optHeaderSize >= 2 && optStart + 2 <= buf.length) {
+    const magic = buf.readUInt16LE(optStart)
+    const rvaCountOffset = magic === 0x10B ? optStart + 92 : magic === 0x20B ? optStart + 108 : -1
+    const certEntryOffset = magic === 0x10B ? optStart + 128 : magic === 0x20B ? optStart + 144 : -1
+    if (
+      rvaCountOffset >= 0
+      && certEntryOffset + 8 <= optStart + optHeaderSize
+      && buf.readUInt32LE(rvaCountOffset) > 4
+    ) {
+      const certOffset = buf.readUInt32LE(certEntryOffset)
+      const certSize = buf.readUInt32LE(certEntryOffset + 4)
+      if (certSize > 0 && certOffset + certSize > buf.length) {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+function arePePayloadBinariesComplete(entries: readonly PayloadFileEntry[]): boolean {
+  for (const entry of entries) {
+    if (!PE_BINARY_RE.test(entry.relativePath)) {
+      continue
+    }
+    try {
+      const bytes = readFileSync(entry.sourcePath)
+      if (bytes.length >= 2 && bytes[0] === 0x4D && bytes[1] === 0x5A && !isCompletePeBinary(bytes)) {
+        return false
+      }
+    }
+    catch {
+      return false
+    }
+  }
+  return true
 }
 
 export function isDotNetJitApphostBinary(exePath: string): boolean {
@@ -403,6 +472,9 @@ function isSourcePayloadComplete(
   retained?: RetainedStagedHelper,
 ): boolean {
   if (entries.length === 0 || !hasRequiredRuntimeDll(entries)) {
+    return false
+  }
+  if (!arePePayloadBinariesComplete(entries)) {
     return false
   }
   const exeName = basename(exePath)

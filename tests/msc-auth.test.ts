@@ -13,6 +13,7 @@ import {
   ensureShortMscAuthExe,
   findShorterHoistedPath,
   getMscToken,
+  isCompletePeBinary,
   isDotNetJitApphostBinary,
   listMscAccounts,
   MscAuthError,
@@ -731,6 +732,103 @@ describe('ensureShortMscAuthExe', () => {
     expect(aotStaged).not.toBe(jitStaged)
     expect(readFileSync(aotStaged, 'utf8')).toBe('native-aot-v2-no-apphost-markers')
     expect(existsSync(join(dirname(aotStaged), 'msc-auth.dll'))).toBe(false)
+  })
+
+  test('rejects a truncated Windows PE binary (EXE or DLL) and preserves the intact retained cache', () => {
+    function makeMinimalPe(options: {
+      totalSize: number
+      sectionRawOffset?: number
+      sectionRawSize?: number
+      certOffset?: number
+      certSize?: number
+    }): Buffer {
+      const peOffset = 0x80
+      const optHeaderSize = 0xF0 // PE32+ standard size
+      const secStart = peOffset + 24 + optHeaderSize
+      const buf = Buffer.alloc(options.totalSize)
+      // DOS header ("MZ" + e_lfanew)
+      buf[0] = 0x4D
+      buf[1] = 0x5A
+      buf.writeUInt32LE(peOffset, 0x3C)
+      // PE signature + COFF header (1 section, PE32+ optional header)
+      buf.write('PE\0\0', peOffset, 'ascii')
+      buf.writeUInt16LE(1, peOffset + 6)
+      buf.writeUInt16LE(optHeaderSize, peOffset + 20)
+      // Optional header magic (PE32+ = 0x20B) + NumberOfRvaAndSizes = 16
+      const optStart = peOffset + 24
+      buf.writeUInt16LE(0x20B, optStart)
+      buf.writeUInt32LE(16, optStart + 108)
+      if (options.certOffset !== undefined && options.certSize !== undefined) {
+        buf.writeUInt32LE(options.certOffset, optStart + 144)
+        buf.writeUInt32LE(options.certSize, optStart + 148)
+      }
+      // Section table entry 0: SizeOfRawData @ +16, PointerToRawData @ +20
+      buf.write('.text', secStart, 'ascii')
+      buf.writeUInt32LE(options.sectionRawSize ?? 0x200, secStart + 16)
+      buf.writeUInt32LE(options.sectionRawOffset ?? 0x400, secStart + 20)
+      return buf
+    }
+
+    const validPe = makeMinimalPe({ totalSize: 0x600, sectionRawOffset: 0x400, sectionRawSize: 0x200 })
+    const truncatedSectionPe = makeMinimalPe({ totalSize: 0x500, sectionRawOffset: 0x400, sectionRawSize: 0x200 })
+    const truncatedCertPe = makeMinimalPe({
+      totalSize: 0x600,
+      sectionRawOffset: 0x400,
+      sectionRawSize: 0x200,
+      certOffset: 0x600,
+      certSize: 0x100,
+    })
+
+    expect(isCompletePeBinary(validPe)).toBe(true)
+    expect(isCompletePeBinary(truncatedSectionPe)).toBe(false)
+    expect(isCompletePeBinary(truncatedCertPe)).toBe(false)
+
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-truncated-pe-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-upgrade')
+    const cacheRoot = join(root, 'persistent-cache')
+    const helperDir = join(fakeTemp, 'helper-bin')
+    mkdirSync(helperDir, { recursive: true })
+    const helperExe = join(helperDir, 'msc-auth.exe')
+
+    // Start with an intact retained JIT build.
+    writeFileSync(helperExe, Buffer.concat([Buffer.from('jit-apphost-v1|'), Buffer.from('hostfxr.dll', 'utf16le')]))
+    writeFileSync(join(helperDir, 'msc-auth.dll'), 'jit-managed-v1')
+    writeFileSync(join(helperDir, 'msalruntime.dll'), validPe)
+    writeFileSync(join(helperDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
+    writeFileSync(join(helperDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
+
+    const stageOpts = {
+      platform: 'win32' as const,
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    }
+
+    const initial = ensureShortMscAuthExe(helperExe, stageOpts)
+    expect(initial.startsWith(cacheRoot)).toBe(true)
+
+    // Simulate mid-copy truncated PE EXE (no JIT markers in prefix, JIT companions absent):
+    // must be rejected as truncated PE rather than replacing retained cache as NativeAOT.
+    rmSync(join(helperDir, 'msc-auth.dll'))
+    rmSync(join(helperDir, 'msc-auth.runtimeconfig.json'))
+    rmSync(join(helperDir, 'msc-auth.deps.json'))
+    writeFileSync(helperExe, truncatedSectionPe)
+    expect(isDotNetJitApphostBinary(helperExe)).toBe(false)
+    expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(initial)
+    expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+
+    // Valid EXE + truncated Authenticode certificate table in msalruntime.dll: also rejected.
+    writeFileSync(helperExe, validPe)
+    writeFileSync(join(helperDir, 'msalruntime.dll'), truncatedCertPe)
+    expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(initial)
+
+    // Once both PE binaries are complete, upgrade succeeds cleanly.
+    writeFileSync(join(helperDir, 'msalruntime.dll'), validPe)
+    const upgraded = ensureShortMscAuthExe(helperExe, stageOpts)
+    expect(upgraded).not.toBe(initial)
+    expect(readFileSync(upgraded).equals(validPe)).toBe(true)
   })
 })
 
