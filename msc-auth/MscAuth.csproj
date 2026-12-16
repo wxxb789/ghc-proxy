@@ -9,6 +9,7 @@
     <AssemblyName>msc-auth</AssemblyName>
     <RootNamespace>MscAuth</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <ItemGroup>
