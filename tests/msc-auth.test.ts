@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -12,6 +13,7 @@ import {
   ensureShortMscAuthExe,
   findShorterHoistedPath,
   getMscToken,
+  isDotNetJitApphostBinary,
   listMscAccounts,
   MscAuthError,
   resetMscStagedHelperCache,
@@ -679,6 +681,55 @@ describe('ensureShortMscAuthExe', () => {
     expect(aotStaged.startsWith(cacheRoot)).toBe(true)
     expect(readFileSync(aotStaged, 'utf8')).toBe('native-aot-exe-v2')
     expect(readFileSync(join(dirname(aotStaged), 'msalruntime.dll'), 'utf8')).toBe('msal-native-v1')
+    expect(existsSync(join(dirname(aotStaged), 'msc-auth.dll'))).toBe(false)
+  })
+
+  test('rejects an in-place JIT upgrade scanned mid-copy when a new apphost EXE arrives before its 3 JIT companions', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-jit-midcopy-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-upgrade')
+    const cacheRoot = join(root, 'persistent-cache')
+    const helperDir = join(fakeTemp, 'helper-bin')
+    mkdirSync(helperDir, { recursive: true })
+    const helperExe = join(helperDir, 'msc-auth.exe')
+
+    // Initial intact JIT build (apphost embeds UTF-16LE hostfxr.dll + UTF-8 msc-auth.dll\0)
+    writeFileSync(helperExe, Buffer.concat([Buffer.from('jit-apphost-v1|'), Buffer.from('hostfxr.dll', 'utf16le')]))
+    writeFileSync(join(helperDir, 'msc-auth.dll'), 'jit-managed-v1')
+    writeFileSync(join(helperDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(join(helperDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
+    writeFileSync(join(helperDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
+
+    const stageOpts = {
+      platform: 'win32' as const,
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    }
+
+    const jitStaged = ensureShortMscAuthExe(helperExe, stageOpts)
+    expect(jitStaged.startsWith(cacheRoot)).toBe(true)
+    expect(isDotNetJitApphostBinary(helperExe)).toBe(true)
+
+    // Mid-copy JIT upgrade: new apphost EXE (different SHA, contains apphost marker)
+    // + msalruntime.dll are on disk, but none of the 3 JIT companions have been copied yet.
+    rmSync(join(helperDir, 'msc-auth.dll'))
+    rmSync(join(helperDir, 'msc-auth.runtimeconfig.json'))
+    rmSync(join(helperDir, 'msc-auth.deps.json'))
+    writeFileSync(helperExe, Buffer.concat([Buffer.from('jit-apphost-v2|'), Buffer.from('msc-auth.dll\0', 'utf8')]))
+    expect(isDotNetJitApphostBinary(helperExe)).toBe(true)
+
+    // Must NOT treat the incomplete JIT apphost as a 2-file NativeAOT payload; keep retained JIT cache.
+    expect(ensureShortMscAuthExe(helperExe, stageOpts)).toBe(jitStaged)
+    expect(readFileSync(join(dirname(jitStaged), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
+
+    // Once a genuine NativeAOT EXE (no apphost markers) replaces it, upgrade proceeds cleanly.
+    writeFileSync(helperExe, Buffer.from('native-aot-v2-no-apphost-markers'))
+    expect(isDotNetJitApphostBinary(helperExe)).toBe(false)
+    const aotStaged = ensureShortMscAuthExe(helperExe, stageOpts)
+    expect(aotStaged).not.toBe(jitStaged)
+    expect(readFileSync(aotStaged, 'utf8')).toBe('native-aot-v2-no-apphost-markers')
     expect(existsSync(join(dirname(aotStaged), 'msc-auth.dll'))).toBe(false)
   })
 })

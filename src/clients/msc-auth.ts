@@ -7,6 +7,7 @@
  * re-acquired before it expires, which is what keeps the login silent.
  */
 import type { Dirent } from 'node:fs'
+import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
@@ -63,6 +64,8 @@ const EXE_SUFFIX_RE = /\.exe$/i
 const RUNTIME_SUBPATH_RE = /^runtimes\/[^/]+\/native\/msalruntime\.dll$/i
 const JIT_RUNTIMECONFIG_SUFFIX = '.runtimeconfig.json'
 const JIT_DEPS_SUFFIX = '.deps.json'
+const HOSTFXR_UTF8 = Buffer.from('hostfxr.dll', 'utf8')
+const HOSTFXR_UTF16LE = Buffer.from('hostfxr.dll', 'utf16le')
 const STAGED_PAYLOAD_RE = /\.(?:exe|dll|runtimeconfig\.json|deps\.json|config)$/i
 const GENERATION_SUFFIX_RE = /^[0-9a-f]{8}$/
 const VERSION_SAFE_RE = /[^\w.-]/g
@@ -194,13 +197,32 @@ function findExeSha256(
   return entries.find(entry => entry.relativePath.toLowerCase() === lowerExe)?.sha256
 }
 
+export function isDotNetJitApphostBinary(exePath: string): boolean {
+  try {
+    const bytes = readFileSync(exePath)
+    if (bytes.includes(HOSTFXR_UTF8) || bytes.includes(HOSTFXR_UTF16LE)) {
+      return true
+    }
+    // .NET apphost stamps the UTF-8 NUL-terminated managed entry assembly
+    // `<stem>.dll\0` (NativeAOT does not embed a UTF-8 `<stem>.dll\0`).
+    const stem = basename(exePath).replace(EXE_SUFFIX_RE, '')
+    if (stem.length > 0 && bytes.includes(Buffer.from(`${stem}.dll\0`, 'utf8'))) {
+      return true
+    }
+    return false
+  }
+  catch {
+    return false
+  }
+}
+
 function samePayloadIdentity(leftExePath: string, rightExePath: string): boolean {
   const leftEntries = tryCollectPayloadEntries(leftExePath)
   const rightEntries = tryCollectPayloadEntries(rightExePath)
   if (
     !leftEntries
     || !rightEntries
-    || !isSourcePayloadComplete(basename(leftExePath), leftEntries)
+    || !isSourcePayloadComplete(leftExePath, leftEntries)
     || leftEntries.length !== rightEntries.length
   ) {
     return false
@@ -376,14 +398,15 @@ function isStagedDirectoryValid(
 }
 
 function isSourcePayloadComplete(
-  exeName: string,
+  exePath: string,
   entries: readonly PayloadFileEntry[],
   retained?: RetainedStagedHelper,
 ): boolean {
   if (entries.length === 0 || !hasRequiredRuntimeDll(entries)) {
     return false
   }
-  if (isJitPayload(exeName, entries)) {
+  const exeName = basename(exePath)
+  if (isJitPayload(exeName, entries) || isDotNetJitApphostBinary(exePath)) {
     if (!hasRequiredJitCompanions(exeName, entries)) {
       return false
     }
@@ -425,7 +448,7 @@ function isFreshSourceReadyForReplacement(
   retained?: RetainedStagedHelper,
 ): PayloadFileEntry[] | undefined {
   const entries = tryCollectPayloadEntries(exePath)
-  if (!entries || !isSourcePayloadComplete(basename(exePath), entries, retained)) {
+  if (!entries || !isSourcePayloadComplete(exePath, entries, retained)) {
     return undefined
   }
   return entries
