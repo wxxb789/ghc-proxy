@@ -19,6 +19,7 @@ import {
   resolveMscAuthExe,
   resolveMscAuthFromCandidates,
   setMscHelperRunner,
+  setMscPayloadFileReader,
 } from '~/clients/msc-auth'
 import { getDashboardOverview } from '~/routes/dashboard/handler'
 
@@ -57,6 +58,7 @@ afterEach(() => {
     process.env.GHC_MSC_AUTH_EXE = originalExe
   }
   setMscHelperRunner()
+  setMscPayloadFileReader()
   resetMscTokenCache()
   resetMscStagedHelperCache()
   for (const dir of temporaryDirs.splice(0)) {
@@ -425,6 +427,7 @@ describe('ensureShortMscAuthExe', () => {
       'msc-auth.exe': 'helper-binary-v1',
       'msalruntime.dll': 'msal-runtime-v1',
       'msc-auth.runtimeconfig.json': '{"runtimeOptions":{"tfm":"net10.0"}}',
+      'msc-auth.deps.json': '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}',
     })
     const hoistedDir = join(root, 'node_modules', 'ghc-proxy', 'dist', 'msc-auth')
     mkdirSync(hoistedDir, { recursive: true })
@@ -442,8 +445,12 @@ describe('ensureShortMscAuthExe', () => {
     writeFileSync(join(hoistedDir, 'msalruntime.dll'), 'msal-runtime-v1')
     expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
 
-    // Full matching payload -> returns the shorter hoisted path
+    // Missing deps.json for JIT payload -> still must not switch
     writeFileSync(join(hoistedDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
+    expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
+
+    // Full matching payload -> returns the shorter hoisted path
+    writeFileSync(join(hoistedDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
     expect(findShorterHoistedPath(deepExe)).toBe(hoistedExe)
   })
 
@@ -489,6 +496,79 @@ describe('ensureShortMscAuthExe', () => {
     const afterCleanup = resolveMscAuthFromCandidates(candidates, stageOpts)
     expect(afterCleanup).toBe(initial)
     expect(readFileSync(afterCleanup, 'utf8')).toBe('primary-exe')
+  })
+
+  test('preserves intact retained staged cache if a source file disappears mid-scan (ENOENT during stat/read)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-midscan-enoent-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-install')
+    const cacheRoot = join(root, 'persistent-cache')
+    const primaryDir = join(fakeTemp, 'module-dir', 'msc-auth')
+    mkdirSync(primaryDir, { recursive: true })
+    const primaryExe = join(primaryDir, 'msc-auth.exe')
+    writeFileSync(primaryExe, 'primary-exe')
+    writeFileSync(join(primaryDir, 'msalruntime.dll'), 'primary-dll')
+
+    const stageOpts = {
+      platform: 'win32' as const,
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    }
+
+    const initial = resolveMscAuthFromCandidates([primaryExe], stageOpts)
+    expect(initial.startsWith(cacheRoot)).toBe(true)
+
+    // Simulate concurrent deletion raising ENOENT between directory enumeration
+    // and stat/read of the source payload file.
+    setMscPayloadFileReader(() => {
+      const err = Object.assign(new Error('ENOENT: file vanished mid-scan'), { code: 'ENOENT' })
+      throw err
+    })
+
+    const recovered = resolveMscAuthFromCandidates([primaryExe], stageOpts)
+    expect(recovered).toBe(initial)
+    expect(readFileSync(recovered, 'utf8')).toBe('primary-exe')
+  })
+
+  test('does not let a JIT source missing runtimeconfig.json or deps.json replace an intact retained staged cache', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-jit-incomplete-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-jit')
+    const cacheRoot = join(root, 'persistent-cache')
+    const jitDir = join(fakeTemp, 'jit-bin')
+    mkdirSync(jitDir, { recursive: true })
+    const jitExe = join(jitDir, 'msc-auth.exe')
+    writeFileSync(jitExe, 'jit-apphost-v1')
+    writeFileSync(join(jitDir, 'msc-auth.dll'), 'jit-managed-v1')
+    writeFileSync(join(jitDir, 'msalruntime.dll'), 'msal-native-v1')
+    writeFileSync(join(jitDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
+    writeFileSync(join(jitDir, 'msc-auth.deps.json'), '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}')
+
+    const stageOpts = {
+      platform: 'win32' as const,
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    }
+
+    const initial = ensureShortMscAuthExe(jitExe, stageOpts)
+    expect(initial.startsWith(cacheRoot)).toBe(true)
+    expect(readFileSync(join(dirname(initial), 'msc-auth.runtimeconfig.json'), 'utf8')).toContain('net10.0')
+
+    // Even if msc-auth.dll is updated, dropping runtimeconfig.json leaves an
+    // unrunnable JIT payload that must not replace the intact retained cache.
+    writeFileSync(join(jitDir, 'msc-auth.dll'), 'jit-managed-v2-partial')
+    rmSync(join(jitDir, 'msc-auth.runtimeconfig.json'))
+    expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
+
+    // Restoring runtimeconfig.json while removing deps.json also keeps the intact cache.
+    writeFileSync(join(jitDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
+    rmSync(join(jitDir, 'msc-auth.deps.json'))
+    expect(ensureShortMscAuthExe(jitExe, stageOpts)).toBe(initial)
+    expect(readFileSync(join(dirname(initial), 'msc-auth.dll'), 'utf8')).toBe('jit-managed-v1')
   })
 })
 
@@ -714,6 +794,14 @@ describe('listMscAccounts', () => {
       expect(seenExes[1]!.startsWith(fakeLocalAppData)).toBe(true)
       expect(seenExes[1]!.length).toBeLessThan(deepExe.length)
       expect(existsSync(join(dirname(seenExes[1]!), 'msalruntime.dll'))).toBe(true)
+
+      // Partial cleanup on an override path: msalruntime.dll disappears while
+      // msc-auth.exe remains — resolveMscAuthExe must return the intact
+      // retained staged helper instead of the broken override.
+      rmSync(join(deepDir, 'msalruntime.dll'))
+      expect(existsSync(deepExe)).toBe(true)
+      expect(resolveMscAuthExe()).toBe(seenExes[1]!)
+      expect(resolveMscAuthExe(deepExe)).toBe(seenExes[1]!)
 
       // Even if the original long path is removed (e.g. %TEMP% cleanup),
       // the retained staged path continues serving subsequent calls.

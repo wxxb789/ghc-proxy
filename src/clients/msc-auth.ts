@@ -59,6 +59,10 @@ export class MscAuthError extends Error {
 
 const HELPER_NAME = 'msc-auth.exe'
 const RUNTIME_DLL_NAME = 'msalruntime.dll'
+const EXE_SUFFIX_RE = /\.exe$/i
+const RUNTIME_SUBPATH_RE = /^runtimes\/[^/]+\/native\/msalruntime\.dll$/i
+const JIT_RUNTIMECONFIG_SUFFIX = '.runtimeconfig.json'
+const JIT_DEPS_SUFFIX = '.deps.json'
 const STAGED_PAYLOAD_RE = /\.(?:exe|dll|runtimeconfig\.json|deps\.json|config)$/i
 const GENERATION_SUFFIX_RE = /^[0-9a-f]{8}$/
 const VERSION_SAFE_RE = /[^\w.-]/g
@@ -121,6 +125,23 @@ export interface MscAuthStageOptions {
   version?: string
 }
 
+type PayloadFileStatAndHash = (filePath: string) => { size: number, sha256: string }
+
+const defaultReadPayloadFile: PayloadFileStatAndHash = (filePath) => {
+  const stat = statSync(filePath)
+  if (!stat.isFile()) {
+    throw new Error(`Not a file: ${filePath}`)
+  }
+  return { size: stat.size, sha256: sha256File(filePath) }
+}
+
+let payloadFileReader: PayloadFileStatAndHash = defaultReadPayloadFile
+
+/** Test hook: replace payload stat+hash reader to simulate mid-scan races; `undefined` restores it. */
+export function setMscPayloadFileReader(reader?: PayloadFileStatAndHash): void {
+  payloadFileReader = reader ?? defaultReadPayloadFile
+}
+
 function canonicalizePath(filePath: string): string {
   const normalized = resolve(filePath)
   try {
@@ -135,27 +156,46 @@ function hasRequiredRuntimeDll(
   entries: ReadonlyArray<Pick<PayloadFileEntry, 'relativePath'>>,
 ): boolean {
   return entries.some((entry) => {
-    const fileName = entry.relativePath.split('/').pop() ?? ''
-    return fileName.toLowerCase() === RUNTIME_DLL_NAME
+    const lower = entry.relativePath.toLowerCase()
+    return lower === RUNTIME_DLL_NAME || RUNTIME_SUBPATH_RE.test(lower)
   })
 }
 
+function isJitPayload(
+  exeName: string,
+  entries: ReadonlyArray<Pick<PayloadFileEntry, 'relativePath'>>,
+): boolean {
+  const stem = exeName.replace(EXE_SUFFIX_RE, '').toLowerCase()
+  const managedDll = `${stem}.dll`
+  const runtimeConfig = `${stem}${JIT_RUNTIMECONFIG_SUFFIX}`
+  const depsJson = `${stem}${JIT_DEPS_SUFFIX}`
+  return entries.some((entry) => {
+    const lower = entry.relativePath.toLowerCase()
+    return lower === managedDll || lower === runtimeConfig || lower === depsJson
+  })
+}
+
+function hasRequiredJitMetadata(
+  exeName: string,
+  entries: ReadonlyArray<Pick<PayloadFileEntry, 'relativePath'>>,
+): boolean {
+  const stem = exeName.replace(EXE_SUFFIX_RE, '').toLowerCase()
+  const names = new Set(entries.map(entry => entry.relativePath.toLowerCase()))
+  return names.has(`${stem}${JIT_RUNTIMECONFIG_SUFFIX}`) && names.has(`${stem}${JIT_DEPS_SUFFIX}`)
+}
+
 function samePayloadIdentity(leftExePath: string, rightExePath: string): boolean {
-  try {
-    const leftEntries = collectPayloadEntries(leftExePath)
-    const rightEntries = collectPayloadEntries(rightExePath)
-    if (
-      leftEntries.length === 0
-      || leftEntries.length !== rightEntries.length
-      || !hasRequiredRuntimeDll(leftEntries)
-    ) {
-      return false
-    }
-    return computePayloadDigest(leftEntries) === computePayloadDigest(rightEntries)
-  }
-  catch {
+  const leftEntries = tryCollectPayloadEntries(leftExePath)
+  const rightEntries = tryCollectPayloadEntries(rightExePath)
+  if (
+    !leftEntries
+    || !rightEntries
+    || !isSourcePayloadComplete(basename(leftExePath), leftEntries)
+    || leftEntries.length !== rightEntries.length
+  ) {
     return false
   }
+  return computePayloadDigest(leftEntries) === computePayloadDigest(rightEntries)
 }
 
 export function findShorterHoistedPath(candidate: string): string {
@@ -270,20 +310,30 @@ function collectPayloadEntries(exePath: string): PayloadFileEntry[] {
   const entries: PayloadFileEntry[] = []
   for (const relativePath of [...relativePaths].sort((a, b) => a.localeCompare(b))) {
     const sourcePath = join(sourceDir, ...relativePath.split('/'))
-    const stat = statSync(sourcePath)
-    if (!stat.isFile()) {
-      continue
-    }
+    const { size, sha256 } = payloadFileReader(sourcePath)
     entries.push({
       relativePath,
       sourcePath,
-      size: stat.size,
-      sha256: sha256File(sourcePath),
+      size,
+      sha256,
     })
   }
   return entries
 }
 
+/**
+ * Scans a helper directory and hashes every payload file, returning `undefined`
+ * instead of throwing if a file disappears or becomes unreadable mid-scan
+ * (e.g. concurrent `%TEMP%` cleanup raising `ENOENT`/`EPERM`).
+ */
+function tryCollectPayloadEntries(exePath: string): PayloadFileEntry[] | undefined {
+  try {
+    return collectPayloadEntries(exePath)
+  }
+  catch {
+    return undefined
+  }
+}
 function computePayloadDigest(entries: readonly Pick<PayloadFileEntry, 'relativePath' | 'sha256'>[]): string {
   const hash = createHash('sha256')
   for (const entry of entries) {
@@ -316,10 +366,16 @@ function isStagedDirectoryValid(
 }
 
 function isSourcePayloadComplete(
+  exeName: string,
   entries: readonly PayloadFileEntry[],
   retained?: RetainedStagedHelper,
 ): boolean {
   if (entries.length === 0 || !hasRequiredRuntimeDll(entries)) {
+    return false
+  }
+  const expectsJitMetadata = isJitPayload(exeName, entries)
+    || (retained !== undefined && isJitPayload(exeName, retained.entries))
+  if (expectsJitMetadata && !hasRequiredJitMetadata(exeName, entries)) {
     return false
   }
   if (!retained) {
@@ -344,6 +400,16 @@ function isSourcePayloadComplete(
   return true
 }
 
+function isFreshSourceReadyForReplacement(
+  exePath: string,
+  retained?: RetainedStagedHelper,
+): PayloadFileEntry[] | undefined {
+  const entries = tryCollectPayloadEntries(exePath)
+  if (!entries || !isSourcePayloadComplete(basename(exePath), entries, retained)) {
+    return undefined
+  }
+  return entries
+}
 function resolveAndStageForExecution(
   exePath: string,
   options: MscAuthStageOptions = {},
@@ -538,8 +604,8 @@ export function ensureShortMscAuthExe(exePath: string, options: MscAuthStageOpti
   }
 
   try {
-    const entries = collectPayloadEntries(normalized)
-    if (!isSourcePayloadComplete(entries, retainedEntry)) {
+    const entries = isFreshSourceReadyForReplacement(normalized, retainedEntry)
+    if (!entries) {
       return retained ?? normalized
     }
     const digest = computePayloadDigest(entries)
@@ -601,9 +667,8 @@ export function resolveMscAuthFromCandidates(
     if (existsSync(candidate)) {
       const resolvedCandidate = findShorterHoistedPath(candidate)
       if (retained) {
-        const currentEntries = collectPayloadEntries(resolvedCandidate)
         const retainedRecord = retainedStagedHelpers.get(candidateRetentionKey)
-        if (retainedRecord && !isSourcePayloadComplete(currentEntries, retainedRecord)) {
+        if (retainedRecord && !isFreshSourceReadyForReplacement(resolvedCandidate, retainedRecord)) {
           return retained
         }
       }
@@ -640,13 +705,28 @@ export function resolveMscAuthFromCandidates(
 export function resolveMscAuthExe(explicit?: string): string {
   const override = explicit ?? process.env.GHC_MSC_AUTH_EXE
   if (override) {
-    if (existsSync(override))
-      return override
-    if (process.platform === 'win32') {
-      const retainedOverride = getRetainedStagedHelper(override)
+    const retainedOverride = process.platform === 'win32'
+      ? getRetainedStagedHelper(override)
+      : undefined
+    if (existsSync(override)) {
       if (retainedOverride) {
-        return retainedOverride
+        const retainedRecord = retainedStagedHelpers.get(override)
+        if (retainedRecord) {
+          const freshEntries = isFreshSourceReadyForReplacement(override, retainedRecord)
+          if (!freshEntries || computePayloadDigest(freshEntries) === computePayloadDigest(retainedRecord.entries)) {
+            return retainedOverride
+          }
+          const { stagedExe, retained: refreshed } = resolveAndStageForExecution(override, { maxPathLength: 0 })
+          if (refreshed) {
+            retainedStagedHelpers.set(override, refreshed)
+            return stagedExe
+          }
+        }
       }
+      return override
+    }
+    if (retainedOverride) {
+      return retainedOverride
     }
     throw new MscAuthError(`msc-auth helper override not found: ${override}`, 2)
   }
