@@ -3,7 +3,7 @@ import type { CheckResult, CheckSpec, ExecutedCheck } from './lib/types'
 import process from 'node:process'
 import { packageContentsCheck } from './checks/build'
 import { ciParityCheck, enginesNodeCheck, eolCheck, lockfileCheck, secretsCheck } from './checks/lint'
-import { buildCheck, eslintCheck, harnessTestsCheck, packagedSmokeCheck, typecheckCheck, uiTestsCheck, unitTestsCheck } from './checks/tests'
+import { buildCheck, eslintCheck, harnessTestsCheck, mscAuthTestsCheck, packagedSmokeCheck, typecheckCheck, uiTestsCheck, unitTestsCheck } from './checks/tests'
 import { errorMessage } from './lib/process'
 import { finalize, isDirectRun, renderHuman, renderJson, renderList, resolveRepoRootFrom, selectChecks, validateRegistry } from './lib/runner'
 import { CI_GROUPS, isCiGroup } from './lib/types'
@@ -21,6 +21,7 @@ export const CHECKS: readonly CheckSpec[] = [
   unitTestsCheck,
   uiTestsCheck,
   harnessTestsCheck,
+  mscAuthTestsCheck,
   buildCheck,
   packageContentsCheck,
   packagedSmokeCheck,

@@ -14,6 +14,7 @@ import {
   getMscToken,
   listMscAccounts,
   MscAuthError,
+  resetMscStagedHelperCache,
   resetMscTokenCache,
   resolveMscAuthExe,
   setMscHelperRunner,
@@ -56,6 +57,7 @@ afterEach(() => {
   }
   setMscHelperRunner()
   resetMscTokenCache()
+  resetMscStagedHelperCache()
   for (const dir of temporaryDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -137,6 +139,7 @@ describe('ensureShortMscAuthExe', () => {
     const staged = ensureShortMscAuthExe(exe, {
       platform: 'win32',
       cacheRoot,
+      tempRoots: [],
       version: '0.12.5',
     })
 
@@ -149,16 +152,118 @@ describe('ensureShortMscAuthExe', () => {
     expect(existsSync(join(dirname(staged), 'README.txt'))).toBe(false)
   })
 
+  test('preserves JIT runtimeconfig.json and deps.json payload files when staging', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-jit-'))
+    temporaryDirs.push(root)
+    const cacheRoot = join(root, 'c')
+    const exe = makeDeepHelperPayload(root, {
+      'msc-auth.exe': 'jit-apphost',
+      'msc-auth.dll': 'jit-managed-assembly',
+      'msalruntime.dll': 'msal-native',
+      'msc-auth.runtimeconfig.json': '{"runtimeOptions":{"tfm":"net10.0"}}',
+      'msc-auth.deps.json': '{"runtimeTarget":{"name":".NETCoreApp,Version=v10.0"}}',
+      'msc-auth.exe.config': '<configuration/>',
+      '.build-state.json': '{"sources":[]}',
+      'README.txt': 'ignored',
+    })
+
+    const staged = ensureShortMscAuthExe(exe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [],
+      version: '0.12.5',
+    })
+    const stagedDir = dirname(staged)
+
+    expect(readFileSync(join(stagedDir, 'msc-auth.dll'), 'utf8')).toBe('jit-managed-assembly')
+    expect(readFileSync(join(stagedDir, 'msc-auth.runtimeconfig.json'), 'utf8')).toContain('net10.0')
+    expect(readFileSync(join(stagedDir, 'msc-auth.deps.json'), 'utf8')).toContain('.NETCoreApp')
+    expect(readFileSync(join(stagedDir, 'msc-auth.exe.config'), 'utf8')).toBe('<configuration/>')
+    expect(existsSync(join(stagedDir, '.build-state.json'))).toBe(false)
+    expect(existsSync(join(stagedDir, 'README.txt'))).toBe(false)
+  })
+
+  test('stages short paths residing under %TEMP% and retains verified staged copy if %TEMP% is cleaned', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-temp-'))
+    temporaryDirs.push(root)
+    const fakeTemp = join(root, 'temp-dir')
+    const cacheRoot = join(root, 'persistent-cache')
+    const helperDir = join(fakeTemp, 'bunx-ghc-proxy')
+    mkdirSync(helperDir, { recursive: true })
+    const tempExe = join(helperDir, 'msc-auth.exe')
+    writeFileSync(tempExe, 'bunx-helper')
+    writeFileSync(join(helperDir, 'msalruntime.dll'), 'bunx-dll')
+    expect(tempExe.length).toBeLessThan(180)
+
+    const staged = ensureShortMscAuthExe(tempExe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    })
+
+    expect(staged).not.toBe(tempExe)
+    expect(staged.startsWith(cacheRoot)).toBe(true)
+    expect(readFileSync(staged, 'utf8')).toBe('bunx-helper')
+    expect(readFileSync(join(dirname(staged), 'msalruntime.dll'), 'utf8')).toBe('bunx-dll')
+
+    // Simulate Windows SilentCleanup deleting the original %TEMP% directory.
+    rmSync(fakeTemp, { recursive: true, force: true })
+    expect(existsSync(tempExe)).toBe(false)
+
+    const retained = ensureShortMscAuthExe(tempExe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [fakeTemp],
+      maxPathLength: 260,
+      version: '0.12.5',
+    })
+    expect(retained).toBe(staged)
+    expect(readFileSync(retained, 'utf8')).toBe('bunx-helper')
+  })
+
+  test('verifies full payload in a temp staging directory before atomic publish and leaves no temp dirs behind', () => {
+    const root = mkdtempSync(join(tmpdir(), 'msc-auth-atomic-'))
+    temporaryDirs.push(root)
+    const cacheRoot = join(root, 'c')
+    const exe = makeDeepHelperPayload(root)
+
+    const staged = ensureShortMscAuthExe(exe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [],
+      version: '0.12.5',
+    })
+    const stageDir = dirname(staged)
+
+    // Corrupt the published dir by removing a required file and adding a bogus marker
+    rmSync(join(stageDir, 'msalruntime.dll'))
+    writeFileSync(join(stageDir, 'stale-marker.txt'), 'corrupted-dir')
+
+    const republished = ensureShortMscAuthExe(exe, {
+      platform: 'win32',
+      cacheRoot,
+      tempRoots: [],
+      version: '0.12.5',
+    })
+
+    expect(republished).toBe(staged)
+    expect(readFileSync(join(stageDir, 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v1')
+    // Atomic directory swap replaces the corrupted directory instead of mutating in place
+    expect(existsSync(join(stageDir, 'stale-marker.txt'))).toBe(false)
+  })
+
   test('reuses an intact staged cache hit without rewriting files', () => {
     const root = mkdtempSync(join(tmpdir(), 'msc-auth-hit-'))
     temporaryDirs.push(root)
     const cacheRoot = join(root, 'c')
     const exe = makeDeepHelperPayload(root)
 
-    const first = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, version: '0.12.5' })
+    const first = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
     const firstDllStat = statSync(join(dirname(first), 'msalruntime.dll'))
 
-    const second = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, version: '0.12.5' })
+    const second = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
     const secondDllStat = statSync(join(dirname(second), 'msalruntime.dll'))
 
     expect(second).toBe(first)
@@ -172,20 +277,20 @@ describe('ensureShortMscAuthExe', () => {
     const cacheRoot = join(root, 'c')
     const exe = makeDeepHelperPayload(root)
 
-    const first = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, version: '0.12.5' })
+    const first = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
     const stagedDll = join(dirname(first), 'msalruntime.dll')
 
     // Case 1: missing companion DLL
     rmSync(stagedDll)
     expect(existsSync(stagedDll)).toBe(false)
-    const afterMissing = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, version: '0.12.5' })
+    const afterMissing = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
     expect(afterMissing).toBe(first)
     expect(readFileSync(stagedDll, 'utf8')).toBe('msal-runtime-v1')
 
     // Case 2: corrupted companion DLL (same length, different bytes)
     writeFileSync(stagedDll, 'CORRUPTED-BYTES')
     expect(readFileSync(stagedDll, 'utf8')).toBe('CORRUPTED-BYTES')
-    const afterCorrupt = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, version: '0.12.5' })
+    const afterCorrupt = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
     expect(afterCorrupt).toBe(first)
     expect(readFileSync(stagedDll, 'utf8')).toBe('msal-runtime-v1')
   })
@@ -196,9 +301,9 @@ describe('ensureShortMscAuthExe', () => {
     const cacheRoot = join(root, 'c')
     const exe = makeDeepHelperPayload(root)
 
-    const v1 = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, version: '0.12.5' })
+    const v1 = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
     writeFileSync(join(dirname(exe), 'msalruntime.dll'), 'msal-runtime-v2-upgraded')
-    const v2 = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, version: '0.12.5' })
+    const v2 = ensureShortMscAuthExe(exe, { platform: 'win32', cacheRoot, tempRoots: [], version: '0.12.5' })
 
     expect(v2).not.toBe(v1)
     expect(readFileSync(join(dirname(v2), 'msalruntime.dll'), 'utf8')).toBe('msal-runtime-v2-upgraded')
@@ -211,8 +316,8 @@ describe('ensureShortMscAuthExe', () => {
     const deepExe = makeDeepHelperPayload(root)
     const shortExe = makeFile('short-helper')
 
-    expect(ensureShortMscAuthExe(deepExe, { platform: 'linux', cacheRoot })).toBe(deepExe)
-    expect(ensureShortMscAuthExe(shortExe, { platform: 'win32', cacheRoot, maxPathLength: 260 })).toBe(shortExe)
+    expect(ensureShortMscAuthExe(deepExe, { platform: 'linux', cacheRoot, tempRoots: [] })).toBe(deepExe)
+    expect(ensureShortMscAuthExe(shortExe, { platform: 'win32', cacheRoot, tempRoots: [], maxPathLength: 260 })).toBe(shortExe)
     expect(existsSync(cacheRoot)).toBe(false)
   })
 
@@ -225,6 +330,7 @@ describe('ensureShortMscAuthExe', () => {
     const result = ensureShortMscAuthExe(shortExe, {
       platform: 'win32',
       cacheRoot: longerCacheRoot,
+      tempRoots: [],
       maxPathLength: 10,
     })
     expect(result).toBe(shortExe)
@@ -234,7 +340,11 @@ describe('ensureShortMscAuthExe', () => {
   test('prefers a shorter hoisted node_modules/ghc-proxy copy only when its payload matches', () => {
     const root = mkdtempSync(join(tmpdir(), 'msc-auth-hoisted-'))
     temporaryDirs.push(root)
-    const deepExe = makeDeepHelperPayload(root)
+    const deepExe = makeDeepHelperPayload(root, {
+      'msc-auth.exe': 'helper-binary-v1',
+      'msalruntime.dll': 'msal-runtime-v1',
+      'msc-auth.runtimeconfig.json': '{"runtimeOptions":{"tfm":"net10.0"}}',
+    })
     const hoistedDir = join(root, 'node_modules', 'ghc-proxy', 'dist', 'msc-auth')
     mkdirSync(hoistedDir, { recursive: true })
     const hoistedExe = join(hoistedDir, 'msc-auth.exe')
@@ -243,12 +353,16 @@ describe('ensureShortMscAuthExe', () => {
     writeFileSync(hoistedExe, 'different-version-binary')
     expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
 
-    // Matching exe without matching companion DLL -> must not switch
+    // Matching exe without matching companion payload files -> must not switch
     writeFileSync(hoistedExe, 'helper-binary-v1')
     expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
 
-    // Matching exe and companion DLL -> returns the shorter hoisted path
+    // Matching exe + DLL without matching runtimeconfig -> must not switch
     writeFileSync(join(hoistedDir, 'msalruntime.dll'), 'msal-runtime-v1')
+    expect(findShorterHoistedPath(deepExe)).toBe(deepExe)
+
+    // Full matching payload -> returns the shorter hoisted path
+    writeFileSync(join(hoistedDir, 'msc-auth.runtimeconfig.json'), '{"runtimeOptions":{"tfm":"net10.0"}}')
     expect(findShorterHoistedPath(deepExe)).toBe(hoistedExe)
   })
 })
@@ -430,41 +544,41 @@ describe('listMscAccounts', () => {
     temporaryDirs.push(root)
     const prevLocalAppData = process.env.LOCALAPPDATA
     const fakeLocalAppData = join(root, 'la')
-    process.env.LOCALAPPDATA = fakeLocalAppData
-    const deepDir = join(
-      root,
-      'node_modules',
-      '.mise',
-      'ghc-proxy@0.12.5_@sinclair+typebox@0.34.52_exact-mirror@0.2.9_21be36aa44b01559547a5fad2ff7180c',
-      'node_modules',
-      'ghc-proxy',
-      'dist',
-      'msc-auth',
-    )
-    mkdirSync(deepDir, { recursive: true })
-    const deepExe = join(deepDir, 'msc-auth.exe')
-    writeFileSync(deepExe, 'helper-bytes')
-    writeFileSync(join(deepDir, 'msalruntime.dll'), 'dll-bytes')
-    process.env.GHC_MSC_AUTH_EXE = deepExe
-
-    const seenExes: Array<string> = []
-    setMscHelperRunner(async (exe) => {
-      seenExes.push(exe)
-      if (seenExes.length === 1) {
-        return {
-          stdout: '',
-          stderr: '[msc-auth] GetAccountsAsync failed: wam_runtime_init_failed: Unable to load DLL \'msalruntime\' or one of its dependencies: The filename or extension is too long.',
-          code: 3,
-        }
-      }
-      return {
-        stdout: 'user@example.com\tuid.utid\tlogin.microsoftonline.com\n',
-        stderr: '',
-        code: 0,
-      }
-    })
-
     try {
+      process.env.LOCALAPPDATA = fakeLocalAppData
+      const deepDir = join(
+        root,
+        'node_modules',
+        '.mise',
+        'ghc-proxy@0.12.5_@sinclair+typebox@0.34.52_exact-mirror@0.2.9_21be36aa44b01559547a5fad2ff7180c',
+        'node_modules',
+        'ghc-proxy',
+        'dist',
+        'msc-auth',
+      )
+      mkdirSync(deepDir, { recursive: true })
+      const deepExe = join(deepDir, 'msc-auth.exe')
+      writeFileSync(deepExe, 'helper-bytes')
+      writeFileSync(join(deepDir, 'msalruntime.dll'), 'dll-bytes')
+      process.env.GHC_MSC_AUTH_EXE = deepExe
+
+      const seenExes: Array<string> = []
+      setMscHelperRunner(async (exe) => {
+        seenExes.push(exe)
+        if (seenExes.length === 1) {
+          return {
+            stdout: '',
+            stderr: '[msc-auth] GetAccountsAsync failed: wam_runtime_init_failed: Unable to load DLL \'msalruntime\' or one of its dependencies: The filename or extension is too long.',
+            code: 3,
+          }
+        }
+        return {
+          stdout: 'user@example.com\tuid.utid\tlogin.microsoftonline.com\n',
+          stderr: '',
+          code: 0,
+        }
+      })
+
       const accounts = await listMscAccounts()
       expect(accounts).toEqual([
         { upn: 'user@example.com', homeAccountId: 'uid.utid', environment: 'login.microsoftonline.com' },
@@ -475,6 +589,11 @@ describe('listMscAccounts', () => {
       expect(seenExes[1]!.startsWith(fakeLocalAppData)).toBe(true)
       expect(seenExes[1]!.length).toBeLessThan(deepExe.length)
       expect(existsSync(join(dirname(seenExes[1]!), 'msalruntime.dll'))).toBe(true)
+
+      // Even if the original long path is removed (e.g. %TEMP% cleanup),
+      // the retained staged path continues serving subsequent calls.
+      rmSync(deepDir, { recursive: true, force: true })
+      expect(resolveMscAuthExe()).toBe(seenExes[1]!)
     }
     finally {
       if (prevLocalAppData === undefined) {

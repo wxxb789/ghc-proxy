@@ -20,7 +20,7 @@ import {
   statSync,
 } from 'node:fs'
 import os from 'node:os'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { VERSION } from '~/util/version'
@@ -58,7 +58,7 @@ export class MscAuthError extends Error {
 
 const HELPER_NAME = 'msc-auth.exe'
 const RUNTIME_DLL_NAME = 'msalruntime.dll'
-const STAGED_PAYLOAD_RE = /\.(?:exe|dll)$/i
+const STAGED_PAYLOAD_RE = /\.(?:exe|dll|runtimeconfig\.json|deps\.json|config)$/i
 const VERSION_SAFE_RE = /[^\w.-]/g
 // .NET native DLL probing joins `runtimes\win-x64\native\msalruntime.dll` (39 chars)
 // onto the helper directory, so any helper path beyond 180 chars risks exceeding
@@ -74,12 +74,18 @@ const WINDOWS_LONG_PATH_ERROR_RE = /filename or extension is too long|0x800700ce
 
 const cachedTokens = new Map<string, MscToken>()
 const inflightTokens = new Map<string, Promise<MscToken>>()
+const retainedStagedHelpers = new Map<string, RetainedStagedHelper>()
 let cacheGeneration = 0
 
 export function resetMscTokenCache(): void {
   cachedTokens.clear()
   inflightTokens.clear()
   cacheGeneration += 1
+}
+
+/** Test hook: clear in-process retained staged helper paths. */
+export function resetMscStagedHelperCache(): void {
+  retainedStagedHelpers.clear()
 }
 
 function credentialKey(options: MscTokenOptions): string {
@@ -93,6 +99,12 @@ interface PayloadFileEntry {
   sha256: string
 }
 
+interface RetainedStagedHelper {
+  stagedExe: string
+  stagedDir: string
+  entries: ReadonlyArray<Pick<PayloadFileEntry, 'name' | 'size' | 'sha256'>>
+}
+
 export interface MscAuthStageOptions {
   /** Override cache root directory (defaults to `%LOCALAPPDATA%\ghc-proxy\msc-auth` or `~/.cache/ghc-proxy/msc-auth`). */
   cacheRoot?: string
@@ -100,6 +112,8 @@ export interface MscAuthStageOptions {
   maxPathLength?: number
   /** Override platform check (defaults to `process.platform`). */
   platform?: NodeJS.Platform
+  /** Override temporary root directories checked for ephemeral installs (defaults to `%TEMP%`, `%TMP%`, `os.tmpdir()`). */
+  tempRoots?: readonly string[]
   /** Override version label embedded in the staged directory name. */
   version?: string
 }
@@ -114,38 +128,26 @@ function canonicalizePath(filePath: string): string {
   }
 }
 
-function sameFileIdentity(leftPath: string, rightPath: string): boolean {
+function samePayloadIdentity(leftExePath: string, rightExePath: string): boolean {
   try {
-    if (realpathSync(leftPath) === realpathSync(rightPath)) {
+    if (realpathSync(leftExePath) === realpathSync(rightExePath)) {
       return true
     }
   }
   catch {
-    // Fall back to size + SHA-256 equality when realpath fails.
+    // Fall back to full payload digest equality when realpath fails.
   }
   try {
-    const leftStat = statSync(leftPath)
-    const rightStat = statSync(rightPath)
-    return leftStat.isFile()
-      && rightStat.isFile()
-      && leftStat.size === rightStat.size
-      && sha256File(leftPath) === sha256File(rightPath)
+    const leftEntries = collectPayloadEntries(leftExePath)
+    const rightEntries = collectPayloadEntries(rightExePath)
+    if (leftEntries.length === 0 || leftEntries.length !== rightEntries.length) {
+      return false
+    }
+    return computePayloadDigest(leftEntries) === computePayloadDigest(rightEntries)
   }
   catch {
     return false
   }
-}
-
-function samePayloadIdentity(leftExePath: string, rightExePath: string): boolean {
-  if (!sameFileIdentity(leftExePath, rightExePath)) {
-    return false
-  }
-  const rightDll = join(dirname(rightExePath), RUNTIME_DLL_NAME)
-  if (!existsSync(rightDll)) {
-    return true
-  }
-  const leftDll = join(dirname(leftExePath), RUNTIME_DLL_NAME)
-  return existsSync(leftDll) && sameFileIdentity(leftDll, rightDll)
 }
 
 export function findShorterHoistedPath(candidate: string): string {
@@ -173,6 +175,41 @@ function sha256File(filePath: string): string {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex')
 }
 
+function defaultTempRoots(): string[] {
+  const roots = new Set<string>()
+  for (const candidate of [process.env.TEMP, process.env.TMP, os.tmpdir()]) {
+    const trimmed = candidate?.trim()
+    if (trimmed) {
+      roots.add(resolve(trimmed))
+      roots.add(canonicalizePath(trimmed))
+    }
+  }
+  return [...roots]
+}
+
+function isPathInsideDirectory(targetPath: string, directoryPath: string, caseInsensitive: boolean): boolean {
+  const left = caseInsensitive ? targetPath.toLowerCase() : targetPath
+  const right = caseInsensitive ? directoryPath.toLowerCase() : directoryPath
+  const rel = relative(right, left)
+  return rel === '' || (!rel.startsWith('..') && rel !== '..' && !rel.startsWith(sep) && !rel.includes(':'))
+}
+
+function isUnderTempDirectory(filePath: string, platform: NodeJS.Platform, tempRoots?: readonly string[]): boolean {
+  const roots = tempRoots ? tempRoots.map(root => resolve(root)) : defaultTempRoots()
+  const resolvedTarget = resolve(filePath)
+  const realTarget = canonicalizePath(resolvedTarget)
+  const caseInsensitive = platform === 'win32'
+  for (const root of roots) {
+    if (
+      isPathInsideDirectory(resolvedTarget, root, caseInsensitive)
+      || isPathInsideDirectory(realTarget, root, caseInsensitive)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 function defaultMscAuthCacheRoot(platform: NodeJS.Platform = process.platform): string {
   if (platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA?.trim()
@@ -195,7 +232,10 @@ function collectPayloadEntries(exePath: string): PayloadFileEntry[] {
 
   try {
     for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
-      if (entry.isFile() && STAGED_PAYLOAD_RE.test(entry.name)) {
+      if (
+        entry.isFile()
+        && STAGED_PAYLOAD_RE.test(entry.name)
+      ) {
         names.add(entry.name)
       }
     }
@@ -221,7 +261,7 @@ function collectPayloadEntries(exePath: string): PayloadFileEntry[] {
   return entries
 }
 
-function computePayloadFingerprint(entries: readonly PayloadFileEntry[]): string {
+function computePayloadDigest(entries: readonly Pick<PayloadFileEntry, 'name' | 'sha256'>[]): string {
   const hash = createHash('sha256')
   for (const entry of entries) {
     hash.update(entry.name.toLowerCase())
@@ -229,10 +269,10 @@ function computePayloadFingerprint(entries: readonly PayloadFileEntry[]): string
     hash.update(entry.sha256)
     hash.update('\n')
   }
-  return hash.digest('hex').slice(0, 16)
+  return hash.digest('hex')
 }
 
-function isStagedFileValid(filePath: string, entry: PayloadFileEntry): boolean {
+function isStagedFileValid(filePath: string, entry: Pick<PayloadFileEntry, 'size' | 'sha256'>): boolean {
   try {
     const stat = statSync(filePath)
     if (!stat.isFile() || stat.size !== entry.size) {
@@ -245,24 +285,89 @@ function isStagedFileValid(filePath: string, entry: PayloadFileEntry): boolean {
   }
 }
 
-function stageFileAtomically(sourcePath: string, destinationPath: string): void {
-  const tempPath = `${destinationPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+function isStagedDirectoryValid(
+  directory: string,
+  entries: ReadonlyArray<Pick<PayloadFileEntry, 'name' | 'size' | 'sha256'>>,
+): boolean {
+  return entries.every(entry => isStagedFileValid(join(directory, entry.name), entry))
+}
+
+function resolveAndStageForExecution(
+  exePath: string,
+  options: MscAuthStageOptions = {},
+): { stagedExe: string, retained?: RetainedStagedHelper } {
+  const platform = options.platform ?? process.platform
+  const cacheRoot = options.cacheRoot ?? defaultMscAuthCacheRoot(platform)
+  const normalized = resolveSourceExeForStaging(exePath)
+  const stagedExe = ensureShortMscAuthExe(exePath, options)
+  const retained = retainedStagedHelpers.get(`${normalized}\0${cacheRoot}`)
+  return { stagedExe, retained }
+}
+
+function publishStagedDirectory(
+  cacheRoot: string,
+  stageDir: string,
+  entries: readonly PayloadFileEntry[],
+): boolean {
+  if (isStagedDirectoryValid(stageDir, entries)) {
+    return true
+  }
+
+  mkdirSync(cacheRoot, { recursive: true })
+  const tempDir = join(cacheRoot, `.stage-${basename(stageDir)}-${process.pid}-${randomBytes(6).toString('hex')}`)
   try {
-    copyFileSync(sourcePath, tempPath)
+    mkdirSync(tempDir, { recursive: true })
+    for (const entry of entries) {
+      const destPath = join(tempDir, entry.name)
+      copyFileSync(entry.sourcePath, destPath)
+      if (!isStagedFileValid(destPath, entry)) {
+        return false
+      }
+    }
+    if (!isStagedDirectoryValid(tempDir, entries)) {
+      return false
+    }
+
+    // Replace any incomplete/corrupted preexisting target directory out of the
+    // way before atomically publishing the verified staging directory.
+    if (existsSync(stageDir)) {
+      if (isStagedDirectoryValid(stageDir, entries)) {
+        return true
+      }
+      const quarantineDir = join(cacheRoot, `.stale-${basename(stageDir)}-${process.pid}-${randomBytes(6).toString('hex')}`)
+      try {
+        renameSync(stageDir, quarantineDir)
+        rmSync(quarantineDir, { recursive: true, force: true })
+      }
+      catch {
+        // Another process may be publishing or holding a handle in stageDir;
+        // fall through to publish attempt and final verification.
+      }
+    }
+
     try {
-      renameSync(tempPath, destinationPath)
+      renameSync(tempDir, stageDir)
     }
     catch {
-      // On Windows, renameSync can fail if a concurrent process holds the
-      // destination or raced to publish it; clean up our temp file and let the
-      // caller re-verify destination integrity.
-      rmSync(tempPath, { force: true })
+      // A concurrent process may have published stageDir first; verify below.
     }
+    return isStagedDirectoryValid(stageDir, entries)
   }
-  catch (error) {
-    rmSync(tempPath, { force: true })
-    throw error
+  finally {
+    rmSync(tempDir, { recursive: true, force: true })
   }
+}
+
+function getRetainedStagedHelper(sourceKey: string): string | undefined {
+  const retained = retainedStagedHelpers.get(sourceKey)
+  if (!retained) {
+    return undefined
+  }
+  if (isStagedDirectoryValid(retained.stagedDir, retained.entries)) {
+    return retained.stagedExe
+  }
+  retainedStagedHelpers.delete(sourceKey)
+  return undefined
 }
 
 function resolveSourceExeForStaging(exePath: string): string {
@@ -290,44 +395,50 @@ export function ensureShortMscAuthExe(exePath: string, options: MscAuthStageOpti
   if (platform !== 'win32') {
     return normalized
   }
-  const needsStaging = normalized.length > maxPathLength
+  const underTemp = isUnderTempDirectory(normalized, platform, options.tempRoots)
+  const needsStaging = underTemp
+    || normalized.length > maxPathLength
     || join(dirname(normalized), RUNTIME_DLL_NAME).length > maxPathLength
   if (!needsStaging) {
     return normalized
   }
 
+  const cacheRoot = options.cacheRoot ?? defaultMscAuthCacheRoot(platform)
+  const retentionKey = `${normalized}\0${cacheRoot}`
+  const retained = getRetainedStagedHelper(retentionKey)
+  if (retained && !existsSync(normalized)) {
+    return retained
+  }
+
   try {
     const entries = collectPayloadEntries(normalized)
     if (entries.length === 0) {
-      return normalized
+      return retained ?? normalized
     }
-    const fingerprint = computePayloadFingerprint(entries)
+    const fingerprint = computePayloadDigest(entries).slice(0, 16)
     const versionTag = (options.version ?? VERSION).replace(VERSION_SAFE_RE, '_') || '0'
-    const cacheRoot = options.cacheRoot ?? defaultMscAuthCacheRoot(platform)
     const stageDir = join(cacheRoot, `${versionTag}-${fingerprint}`)
     const stagedExe = join(stageDir, basename(normalized))
 
-    if (stagedExe.length >= normalized.length) {
+    // Short-path staging must shorten the path unless we are relocating an
+    // ephemeral %TEMP% install into a persistent cache directory.
+    if (!underTemp && stagedExe.length >= normalized.length) {
       return normalized
     }
 
-    mkdirSync(stageDir, { recursive: true })
-
-    for (const entry of entries) {
-      const destinationPath = join(stageDir, entry.name)
-      if (isStagedFileValid(destinationPath, entry)) {
-        continue
-      }
-      stageFileAtomically(entry.sourcePath, destinationPath)
-      if (!isStagedFileValid(destinationPath, entry)) {
-        return normalized
-      }
+    if (!publishStagedDirectory(cacheRoot, stageDir, entries)) {
+      return retained ?? normalized
     }
 
+    retainedStagedHelpers.set(retentionKey, {
+      stagedExe,
+      stagedDir: stageDir,
+      entries: entries.map(({ name, size, sha256 }) => ({ name, size, sha256 })),
+    })
     return stagedExe
   }
   catch {
-    return normalized
+    return retained ?? normalized
   }
 }
 
@@ -344,6 +455,12 @@ export function resolveMscAuthExe(explicit?: string): string {
   if (override) {
     if (existsSync(override))
       return override
+    if (process.platform === 'win32') {
+      const retainedOverride = getRetainedStagedHelper(override)
+      if (retainedOverride) {
+        return retainedOverride
+      }
+    }
     throw new MscAuthError(`msc-auth helper override not found: ${override}`, 2)
   }
   const candidates = [
@@ -363,7 +480,24 @@ export function resolveMscAuthExe(explicit?: string): string {
 
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
-      return ensureShortMscAuthExe(findShorterHoistedPath(candidate))
+      if (process.platform !== 'win32') {
+        return candidate
+      }
+      const resolvedCandidate = findShorterHoistedPath(candidate)
+      const { stagedExe, retained } = resolveAndStageForExecution(resolvedCandidate)
+      if (retained) {
+        retainedStagedHelpers.set(candidate, retained)
+      }
+      return stagedExe
+    }
+  }
+
+  if (process.platform === 'win32') {
+    for (const candidate of candidates) {
+      const retained = getRetainedStagedHelper(candidate)
+      if (retained) {
+        return retained
+      }
     }
   }
 
@@ -422,9 +556,12 @@ async function executeHelper(
   try {
     const result = await helperRunner(exe, args, timeoutMs)
     if (result.code !== 0 && process.platform === 'win32' && WINDOWS_LONG_PATH_ERROR_RE.test(result.stderr)) {
-      const staged = ensureShortMscAuthExe(exe, { maxPathLength: 0 })
-      if (staged !== exe && staged !== resolveSourceExeForStaging(exe)) {
-        return helperRunner(staged, args, timeoutMs)
+      const { stagedExe, retained } = resolveAndStageForExecution(exe, { maxPathLength: 0 })
+      if (stagedExe !== exe && stagedExe !== resolveSourceExeForStaging(exe)) {
+        if (retained) {
+          retainedStagedHelpers.set(exe, retained)
+        }
+        return helperRunner(stagedExe, args, timeoutMs)
       }
     }
     return result
@@ -435,9 +572,12 @@ async function executeHelper(
       && error instanceof MscAuthError
       && WINDOWS_LONG_PATH_ERROR_RE.test(error.message)
     ) {
-      const staged = ensureShortMscAuthExe(exe, { maxPathLength: 0 })
-      if (staged !== exe && staged !== resolveSourceExeForStaging(exe)) {
-        return helperRunner(staged, args, timeoutMs)
+      const { stagedExe, retained } = resolveAndStageForExecution(exe, { maxPathLength: 0 })
+      if (stagedExe !== exe && stagedExe !== resolveSourceExeForStaging(exe)) {
+        if (retained) {
+          retainedStagedHelpers.set(exe, retained)
+        }
+        return helperRunner(stagedExe, args, timeoutMs)
       }
     }
     throw error
