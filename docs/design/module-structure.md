@@ -206,10 +206,11 @@ and the single-flight on-demand refresh shared by `lib/token.ts` and
 transient retries, cooldowns, and queue drain scheduling, while
 `clients/upstream-queue-recovery.ts` owns recovery error classes, option
 normalization, `Retry-After` parsing, deadline signals, and effect recording.
-`clients/msc-auth.ts` owns M365 token acquisition, account listing, and
-Dashboard sign-in through the Windows helper process, while
-`clients/msc-auth-payload.ts` owns helper discovery plus MAX_PATH payload
-staging, PE/JIT completeness validation, and staged-directory verification.
+`clients/msc-auth.ts` owns M365 token acquisition, account listing, Dashboard
+sign-in, helper discovery, and `MAX_PATH` payload staging through the Windows
+helper process, while `clients/msc-auth-payload.ts` owns payload entry
+collection, hashing/digest computation, PE/JIT completeness validation, and
+staged-directory verification.
 
 ### `src/core/capi/` -- Copilot API Abstraction
 
