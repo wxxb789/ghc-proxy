@@ -27,5 +27,5 @@ export const harnessTestsCheck = commandCheck('harness-tests', 'Run harness self
 export const typecheckCheck = commandCheck('typecheck', 'Type-check TypeScript and Svelte sources', ['typecheck'], ['run', 'typecheck'], 'tsc and svelte-check passed')
 export const eslintCheck = commandCheck('eslint', 'Run ESLint over tracked sources', ['lint'], ['run', 'lint:all'], 'ESLint passed')
 export const buildCheck = commandCheck('build', 'Build the Dashboard UI, bundle, and Windows helper', ['build', 'node-current', 'windows-bun-floor'], ['run', 'build'], 'Dashboard UI, tsdown, and msc-auth build passed', 900_000)
-export const mscAuthTestsCheck = commandCheck('msc-auth-tests', 'Run Windows msc-auth helper staging and retry tests', ['windows-bun-floor'], ['test', 'tests/msc-auth.test.ts'], 'Windows msc-auth tests passed')
+export const mscAuthTestsCheck = commandCheck('msc-auth-tests', 'Run Windows msc-auth helper staging and retry tests', ['windows-bun-floor'], ['test', 'tests/msc-auth.test.ts', 'tests/msc-auth-token.test.ts'], 'Windows msc-auth tests passed')
 export const packagedSmokeCheck = commandCheck('packaged-smoke', 'Selfcheck the packaged CLI under Bun and Node', ['build', 'node-current', 'windows-bun-floor'], ['run', 'smoke:packaged'], 'Packaged CLI selfcheck passed under Bun and Node', 900_000)

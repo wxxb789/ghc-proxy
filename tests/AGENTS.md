@@ -33,46 +33,37 @@ directory and never picks up the Vitest files. Server-side Dashboard behavior
 (route serving, CSP, the wire contract in
 `tests/dashboard-contract.test.ts`) stays here under `bun test`.
 
-UI helpers live in `ui/src/test/`:
+UI helpers live in `ui/src/test/`. Each file is the source of truth for its
+exact exports:
 
-| File | Exports |
-|------|---------|
-| `setup.ts` | Vitest setup: `jest-dom` matchers plus jsdom shims for `Element.animate` and modal `<dialog>` |
-| `fake-fetch.ts` | `createFakeFetch(routes)` — injected `fetch` with a request log (`log`, `calls()`, `count()`, `clear()`), routes keyed `'METHOD /path'` or bare GET path, unrouted requests answer 404, and `hold(key)` defers a response until released; `jsonError(status, message)` |
-| `fixtures.ts` | Contract-typed payload factories (`overview()`, `accountsRouting()`, `accountsLegacy()`, `m365Ready()`, `m365Absent()`, `model()`, `models()`, `behavior()`, `request()`, `requests()`, `refreshResult()`, …) and `dashboardRoutes(overrides)`, a complete default route table |
-| `fixtures-accounts.ts` | Accounts view harness: `renderAccounts(routes)`, `resetAccountsState()`, `spyLocation(href)` (records whether Live and the auth timer stopped before `replace`), `routingSummary()`, `authSession()` |
+- `setup.ts` — Vitest setup with `jest-dom` matchers and jsdom shims for `Element.animate` and modal `<dialog>`.
+- `fake-fetch.ts` — injected `fetch` double with a route table, request log, hold/release controls, and a JSON error helper.
+- `fixtures.ts` — contract-typed Dashboard payload factories and the complete default route table.
+- `fixtures-accounts.ts` — Accounts-view render harness, state reset, location spy, and routing/auth session fixtures.
 
 Fixtures type their payloads with `import type` from `@contract`
 (`src/routes/dashboard/contract.ts`), so a contract change fails the UI type
 check instead of drifting silently.
 
-## Helper inventory (`tests/helpers.ts`)
+## Test helper files
 
-| Group | Exports |
-|-------|---------|
-| Model builders | `buildModel()`, `buildGptModel()`, `buildVisionModel()`, `buildModelsResponse()`, `buildResponsesResult()` |
-| App factory | `createApp()` — assembles selected real API route plugins under `/v1`; it is not the full production server. The selector includes `messages`, `responses`, `completions`, `embeddings`, `models`, `decisions`, and `all` |
-| Mock factories | `mockNonStreamingResponse()`, `mockStreamingResponse()`, `mockResponses()`, `mockMessages()`, `mockEmbeddings()`, `mockChatCompletions()`, `mockSystemOne()`, `mockGetResponse()`, `mockGetResponseInputItems()`, `mockCreateResponseInputTokens()`, `mockDeleteResponse()`, `mockEmulatorCreateResponses()` |
-| SSE utilities | `parseSse()` |
-| State isolation | `saveStateSnapshot()`, `restoreStateSnapshot()`, `setupDefaultTestState()` |
-| Config isolation | `clearConfig()` — clears only the in-memory cached config object |
-| Assertions | `expectCacheCheckpoints()` |
+Shared domain harnesses live under `tests/helpers/` so multi-file suites share
+lifecycle isolation without duplicating setup. Single-suite harnesses that
+install process-wide `mock.module()` stubs (such as
+`tests/_token-migration-harness.ts`) stay colocated beside their isolated test
+file instead of under `tests/helpers/`.
 
-### Domain test helpers (`tests/helpers/`)
+Exact exports live in the files themselves; read the target file before
+importing. This list is navigation only:
 
-Shared domain-specific harnesses and fixture builders live under `tests/helpers/`
-so multi-file suites share lifecycle isolation without duplicating setup.
-Single-suite harnesses that install process-wide `mock.module()` stubs (such as
-`tests/_token-migration-harness.ts`, exporting `createTokenMigrationHarness()`)
-stay colocated beside their isolated test file instead of under `tests/helpers/`.
-
-| File | Exports |
-|------|---------|
-| `tests/helpers/route-harness.ts` | `useRouteTestHarness()` (state/config/prototype snapshot + restore), `postJson()`, `getJson()`, `cacheModels()`, `buildModelWithEndpoints()`, `buildAnthropicReply()`, `buildChatReply()`, `buildCompletedResponse()` |
-| `tests/helpers/upstream-transport.ts` | `createDeterministicQueue()`, `createTestCopilotClient()`, `createAbortableErrorStream()` |
-| `tests/helpers/pipeline-internals.ts` | `usePipelineTestHarness()`, `observeRequest()`, `makeSingleRegistry()`, `makeParams()`, `makeConfig()`, `makeOverloadError()`, `acceptFallbackTarget()` |
-| `tests/helpers/account-manager.ts` | `DEFAULT_DEVICE_AUTH`, `buildAccountRuntime()`, `buildInitialAccountState()`, `buildBootstrapAccountState()`, `buildAccountManagerDeps()`, `buildAccountProfilePaths()`, `createPersistedAccountFixture()`, `useAccountRuntimeReset()`, `useCachedConfigIsolation()` |
-| `tests/helpers/responses-chat-bridge.ts` | `useResponsesBridgeHarness()`, `enableResponsesBridge()`, `cacheChatOnlyModel()`, `cacheNativeResponsesModel()`, `textChatResponse()`, `toolChatResponse()`, `chatStreamChunk()`, `postBridge()`, `decodeBridgeSse()`, `bridgeTerminalEvents()` |
+- `tests/helpers.ts` — shared model builders, app factory, mock response factories, SSE parsing, state/config isolation, and cache checkpoint assertions.
+- `tests/helpers/route-harness.ts` — route test lifecycle snapshot/restore plus JSON request, model-cache, and response-builder helpers.
+- `tests/helpers/upstream-transport.ts` — deterministic queue and client doubles plus abortable error streams.
+- `tests/helpers/pipeline-internals.ts` — pipeline lifecycle harness, request observation, registry/params/config factories, overload errors, and fallback acceptance helpers.
+- `tests/helpers/account-manager.ts` — account runtime/state/bootstrap/deps/profile-path fixtures, persisted-account fixture, runtime reset, and cached-config isolation.
+- `tests/helpers/responses-chat-bridge.ts` — Responses/Chat bridge lifecycle harness, bridge toggles, model caching, chat response fixtures, and SSE bridge decoding.
+- `tests/helpers/msc-auth.ts` — msc-auth test harness with temp-file and PE-buffer fixtures, helper runner/payload builders, and per-test env/cache reset.
+- `tests/_token-migration-harness.ts` — process-wide `mock.module()` token-migration harness colocated beside its isolated suite.
 
 ## Conventions
 

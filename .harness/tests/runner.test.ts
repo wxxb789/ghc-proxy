@@ -80,7 +80,7 @@ describe('runner invocation', () => {
     expect(Array.isArray(parsed.partial)).toBe(true)
 
     const checks = parsed.checks as Array<Record<string, unknown>>
-    expect(checks.map(check => check.id)).toEqual(['eslint', 'engines-node', 'eol', 'lockfile', 'secrets', 'ci-parity'])
+    expect(checks.map(check => check.id)).toEqual(['eslint', 'engines-node', 'eol', 'lockfile', 'loc', 'secrets', 'ci-parity'])
     for (const check of checks) {
       expect(Object.keys(check)).toEqual(['id', 'status', 'detail', 'ms'])
       expect(['PASS', 'FAIL', 'SKIP', 'BOUNDARY']).toContain(String(check.status))
