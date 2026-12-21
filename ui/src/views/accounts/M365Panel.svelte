@@ -30,7 +30,6 @@
   const busy = app.busy
   const view = $derived(m365.view)
   const onboarding = $derived(m365OnboardingAvailable())
-  /** Endpoint + register mutual exclusion (T:499-535). */
   const locked = $derived(!onboarding || busy.m365Target)
   const endpoints = $derived(view?.endpoints ?? [])
   const brokerAccounts = $derived(m365.probe?.accounts ?? [])
@@ -43,10 +42,6 @@
   const removeReason = $derived(routing.length <= 1
     ? 'The M365 target is the only target and cannot be removed.'
     : routing.some(row => row.kind === 'm365' && row.isDefault) ? 'Choose another default target before removing the M365 target.' : null)
-  /**
-   * Resting text ("Ready.", "Not added.", the cause the callout shows) repeats the header tag:
-   * it stays in the live region but takes no row. Progress, outcomes, errors and the onboarding reason stay visible.
-   */
   const statusResting = $derived(!!view && !m365.statusIsError && (view.registered || onboarding) && m365.status === m365StatusText(view))
 
   function summaryParts(state: M365DashboardState): string[] {
@@ -265,7 +260,6 @@
   .readiness { display: grid; gap: var(--s-1); font-size: 12px; line-height: 16px; color: var(--text-2); }
   /* A toneless line keeps the lamp's 8 px slot, so every line's text starts at the same x. */
   .lamp-slot { flex: none; width: 8px; }
-  /* Separated from the setup flow, spanning both columns. */
   .danger-zone { padding-top: var(--s-4); border-top: 1px solid var(--line); }
   #m365-summary { overflow-wrap: anywhere; color: var(--text-2); }
   @media (max-width: 560px) {

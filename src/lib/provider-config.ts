@@ -57,8 +57,7 @@ export function resolveProviderConfigPath(cliPath?: string): string {
   return resolve(
     cliPath?.trim()
     || process.env.GHC_PROVIDER_CONFIG?.trim()
-    || PATHS.PROVIDER_CONFIG_PATH
-    || resolve(PATHS.APP_DIR, 'provider-config.json'),
+    || PATHS.PROVIDER_CONFIG_PATH,
   )
 }
 
@@ -84,7 +83,6 @@ export function loadProviderConfig(cliPath?: string): ProviderConfigState {
   }
 }
 
-/** Test hook: install an isolated config or restore lazy loading. */
 export function setProviderConfigForTests(config?: ProviderConfig): void {
   cached = config && { path: resolveProviderConfigPath(), config: providerConfigSchema.parse(config) }
 }

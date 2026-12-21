@@ -1,11 +1,3 @@
-/**
- * The one path by which a broker token reaches an M365 route target.
- *
- * Target initialization and the client's per-request refresh both acquire the
- * credential here, so the token projection onto the target's auth and the
- * bounded `unavailable` cause recorded on failure cannot drift. Every write goes
- * to the runtime passed in, never to the ambient request runtime.
- */
 import type { AccountRuntime } from '~/state/account-runtime'
 
 import { HTTPError } from '~/lib/error'
@@ -18,15 +10,15 @@ export type M365CredentialResult
   = | { status: 'ready', accessToken: string }
     | { status: 'unavailable', cause: string }
 
-/**
- * Acquires the target's broker token and projects it onto `runtime.auth`. A
- * failure is recorded on the target and returned, never thrown.
- */
+interface M365CredentialOptions {
+  acquireToken?: typeof getMscToken
+  forceRefresh?: boolean
+  rejectedToken?: string
+}
+
 export async function acquireM365Credential(
   runtime: AccountRuntime,
-  acquireToken: typeof getMscToken = getMscToken,
-  forceRefresh = false,
-  rejectedToken?: string,
+  { acquireToken = getMscToken, forceRefresh = false, rejectedToken }: M365CredentialOptions = {},
 ): Promise<M365CredentialResult> {
   try {
     const { clientId, scope, tenantId } = resolveM365ProviderEndpoint(runtime.auth.m365Endpoint)
@@ -52,7 +44,6 @@ export async function acquireM365Credential(
   }
 }
 
-/** Records the target as unable to serve, with a bounded cause, and returns that cause. */
 export function markM365Unavailable(runtime: AccountRuntime, message: string): string {
   runtime.auth.copilotTokenLastRefreshSucceeded = false
   const cause = message.slice(0, 400)

@@ -51,13 +51,6 @@ export function getModelFallbackConfig(
   }
 }
 
-/**
- * The family fallbacks requests on the current target actually get. The M365
- * gateway rejects the GitHub defaults and ignores `MODEL_FALLBACK_*` and
- * `modelFallback`, so it always maps onto its own catalog — the same table
- * `rewriteModel` applies before strategy selection. Every reader (Messages
- * Chat Completions translation, startup banner, Dashboard) goes through here.
- */
 export function getEffectiveModelFallbackConfig(): ModelFallbackConfig {
   if (authStore.upstream === 'm365') {
     const knownIds = modelCache.getModelIds()

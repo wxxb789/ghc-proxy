@@ -221,17 +221,21 @@ function getDiagnosticHeaders(response: Response): Record<string, string> | unde
   return Object.keys(headers).length > 0 ? headers : undefined
 }
 
-export async function throwUpstreamError(message: string, response: Response): Promise<never> {
-  let rawText = ''
-  try {
-    rawText = await response.text()
-  }
-  catch (error) {
-    consola.debug('Upstream error body could not be read', {
-      status: response.status,
-      url: response.url,
-      error: error instanceof Error ? error.message : String(error),
-    })
+export async function throwUpstreamError(message: string, response: Response, rawText?: string): Promise<never> {
+  // The beta retry probe used to replay a synthetic response with no URL.
+  const url = rawText === undefined ? response.url : ''
+  if (rawText === undefined) {
+    try {
+      rawText = await response.text()
+    }
+    catch (error) {
+      rawText = ''
+      consola.debug('Upstream error body could not be read', {
+        status: response.status,
+        url,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
   let body: HTTPErrorBody
@@ -248,7 +252,7 @@ export async function throwUpstreamError(message: string, response: Response): P
     catch (error) {
       consola.debug('Upstream error body is not valid JSON', {
         status: response.status,
-        url: response.url,
+        url,
         error: error instanceof Error ? error.message : String(error),
         rawBody: previewBody(rawText),
       })
@@ -258,7 +262,7 @@ export async function throwUpstreamError(message: string, response: Response): P
   consola.error('Upstream error:', {
     status: response.status,
     statusText: response.statusText,
-    url: response.url,
+    url,
     body,
     rawBody: rawText ? previewBody(rawText) : '<empty>',
     headers: getDiagnosticHeaders(response),

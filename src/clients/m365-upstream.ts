@@ -12,7 +12,7 @@ import type { Model, ModelsResponse } from '~/types'
 import { randomUUID } from 'node:crypto'
 
 import { HTTPError } from '~/lib/error'
-import { MESSAGES_ENDPOINT, RESPONSES_ENDPOINT } from '~/state/model-cache'
+import { MESSAGES_ENDPOINT, normalizeModelId, RESPONSES_ENDPOINT } from '~/state/model-cache'
 import { sbtCatalog } from './m365-sbt'
 
 const M365_ANTHROPIC_VERSION = '2023-06-01'
@@ -71,10 +71,6 @@ interface GatewayModel {
   }
 }
 
-/**
- * Endpoints the M365 target serves. Anything else the gateway advertises is
- * dropped, so a model is never routed to an endpoint the target refuses.
- */
 const SERVED_ENDPOINTS: ReadonlyArray<string> = [MESSAGES_ENDPOINT, RESPONSES_ENDPOINT]
 
 function stringsOf(value: unknown): string[] {
@@ -126,11 +122,6 @@ function toCatalogModel(entry: GatewayModel): Model | undefined {
 
 const CATALOG_TIMEOUT_MS = 10_000
 
-/**
- * Normalizes a gateway catalog payload into the model list the proxy serves:
- * Anthropic models on `/v1/messages` and OpenAI models on `/responses`.
- * Entries with neither endpoint are dropped.
- */
 export function normalizeM365Catalog(payload: unknown): ModelsResponse {
   const data = (payload as { data?: unknown } | null | undefined)?.data
   const entries = Array.isArray(data) ? data as GatewayModel[] : []
@@ -179,11 +170,6 @@ const FALLBACK_BY_FAMILY: Array<{ prefix: string, key: keyof ModelFallbackConfig
   { prefix: 'claude-haiku-', key: 'claudeHaiku' },
 ]
 
-/**
- * Maps an unadvertised `claude-<family>-*` id to the catalog target for that
- * family. Returns `undefined` for advertised ids and for other vendors, so the
- * caller can leave the request untouched.
- */
 export function m365FallbackFor(modelId: string, knownModelIds: ReadonlyArray<string>): string | undefined {
   if (knownModelIds.includes(modelId)) {
     return undefined
@@ -196,8 +182,8 @@ export function m365FallbackFor(modelId: string, knownModelIds: ReadonlyArray<st
   if (knownModelIds.length === 0 || knownModelIds.includes(preferred)) {
     return preferred
   }
-  const normalizedPreferred = preferred.replaceAll('.', '-')
-  return knownModelIds.find(id => id.replaceAll('.', '-') === normalizedPreferred)
+  const normalizedPreferred = normalizeModelId(preferred)
+  return knownModelIds.find(id => normalizeModelId(id) === normalizedPreferred)
     ?? knownModelIds.find(id => id.startsWith(family.prefix))
 }
 

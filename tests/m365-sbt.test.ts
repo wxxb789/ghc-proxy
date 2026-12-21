@@ -254,7 +254,6 @@ test('enforces >=300s Retry-After floor, Retry-After-Ms, account cooldown, and x
   catch (error) {
     caught = error as { status?: number, headers?: Headers }
   }
-  // Must not replay within recovery budget (300s >= 30s), so only 1 upstream call.
   expect(upstream).toHaveBeenCalledTimes(1)
   expect(caught?.status).toBe(429)
   expect(caught?.headers?.get('retry-after')).toBe('300')
@@ -262,7 +261,6 @@ test('enforces >=300s Retry-After floor, Retry-After-Ms, account cooldown, and x
   expect(caught?.headers?.get('x-request-id')).toBe('sbt-req-429')
   expect(queue.snapshot().accountCooldown).toBe(true)
 
-  // Respects a server Retry-After larger than 300s without lowering it.
   now += 400_000
   const largeUpstream = mock(async () => new Response(JSON.stringify({ error: { message: 'User throttled' } }), {
     status: 429,
@@ -289,21 +287,30 @@ test('enforces >=300s Retry-After floor, Retry-After-Ms, account cooldown, and x
   expect(largeCaught?.headers?.get('retry-after-ms')).toBe('600000')
 })
 
-test('retries M365 requests once when upstream rejects an unsupported anthropic-beta feature', async () => {
+const unsupportedBeta = 'anthropic-beta feature is not supported'
+const namedBetaError = `${unsupportedBeta}: unknown-beta-2026`
+const combinedBetas = 'context-1m-2025-08-07,unknown-beta-2026'
+
+test.each([
+  { name: 'retries with the other beta intact when the rejected beta is named', firstError: namedBetaError, retryError: undefined, expectedBetas: [combinedBetas, 'context-1m-2025-08-07'] },
+  { name: 'returns the second beta error even when the retry still sends a beta', firstError: namedBetaError, retryError: `${unsupportedBeta}: context-1m-2025-08-07`, expectedBetas: [combinedBetas, 'context-1m-2025-08-07'] },
+  { name: 'strips the entire header when the error does not name a beta', firstError: unsupportedBeta, retryError: unsupportedBeta, expectedBetas: [combinedBetas, null] },
+  { name: 'returns an unrelated 400 without retrying', firstError: 'Invalid message content', retryError: undefined, expectedBetas: [combinedBetas] },
+])('$name', async ({ firstError, retryError, expectedBetas }) => {
   setProviderConfigForTests({ m365: { endpoints: [LOKI] } })
   setMsalBrokerLoader(async () => createTestBroker())
   const runtime = createTargetRuntime('m365', 'm365')
   const seenBetas: Array<string | null> = []
   const upstream = mock(async (_url: string | URL | Request, init?: RequestInit) => {
-    const beta = new Headers(init?.headers).get('anthropic-beta')
-    seenBetas.push(beta)
-    if (seenBetas.length === 1) {
+    seenBetas.push(new Headers(init?.headers).get('anthropic-beta'))
+    const message = seenBetas.length === 1 ? firstError : retryError
+    if (message) {
       return Response.json(
-        { type: 'error', error: { type: 'invalid_request_error', message: 'anthropic-beta feature is not supported: unknown-beta-2026' } },
+        { type: 'error', error: { type: 'invalid_request_error', message } },
         { status: 400 },
       )
     }
-    return Response.json({ id: 'msg_ok' }, { status: 200 })
+    return Response.json({ id: 'msg_ok' })
   })
   const client = new CopilotClient(
     runtime.auth,
@@ -311,33 +318,21 @@ test('retries M365 requests once when upstream rejects an unsupported anthropic-
     { runtime, fetch: Object.assign(upstream, { preconnect: fetch.preconnect }) },
   )
 
-  // Targeted strip keeps other beta flags when error body names the offending token.
-  const res = await client.createMessages(
+  const result = client.createMessages(
     { model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] },
-    'context-1m-2025-08-07,unknown-beta-2026',
+    combinedBetas,
   )
-  expect(res).toEqual({ id: 'msg_ok' })
-  expect(seenBetas).toEqual(['context-1m-2025-08-07,unknown-beta-2026', 'context-1m-2025-08-07'])
-
-  // Full strip when error body does not name a specific token, and retries at most once.
-  seenBetas.length = 0
-  const always400 = mock(async (_url: string | URL | Request, init?: RequestInit) => {
-    seenBetas.push(new Headers(init?.headers).get('anthropic-beta'))
-    return Response.json(
-      { type: 'error', error: { type: 'invalid_request_error', message: 'anthropic-beta feature is not supported' } },
-      { status: 400 },
-    )
-  })
-  const client2 = new CopilotClient(
-    runtime.auth,
-    { accountType: 'individual', upstream: 'm365' },
-    { runtime, fetch: Object.assign(always400, { preconnect: fetch.preconnect }) },
-  )
-  await expect(client2.createMessages(
-    { model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] },
-    'some-beta-1,some-beta-2',
-  )).rejects.toMatchObject({ status: 400 })
-  expect(seenBetas).toEqual(['some-beta-1,some-beta-2', null])
+  const expectedError = expectedBetas.length === 1 ? firstError : retryError
+  if (expectedError) {
+    await expect(result).rejects.toMatchObject({
+      status: 400,
+      body: { error: { type: 'invalid_request_error', message: expectedError } },
+    })
+  }
+  else {
+    expect(await result).toEqual({ id: 'msg_ok' })
+  }
+  expect<readonly (string | null)[]>(seenBetas).toEqual(expectedBetas)
 })
 
 test('auto-corrects dashed/dotted SBT model names and falls back within custom SBT catalog', async () => {
@@ -354,26 +349,22 @@ test('auto-corrects dashed/dotted SBT model names and falls back within custom S
   await initializeM365Target(runtime)
 
   runWithAccountRuntime(runtime, () => {
-    // Dotted input resolves to dashed catalog entry.
     expect(rewriteModel('claude-opus-5.5')).toEqual({
       originalModel: 'claude-opus-5.5',
       model: 'claude-opus-5-5',
       reason: 'AUTO_CORRECT',
     })
-    // Unadvertised family member resolves to dashed catalog entry (not hardcoded dotted id).
     expect(rewriteModel('claude-opus-4-6')).toEqual({
       originalModel: 'claude-opus-4-6',
       model: 'claude-opus-5-5',
       reason: 'AUTO_CORRECT',
     })
-    // Family absent from custom catalog does not rewrite to a non-existent model.
     expect(rewriteModel('claude-haiku-4.5')).toEqual({
       originalModel: 'claude-haiku-4.5',
       model: 'claude-haiku-4.5',
     })
   })
 
-  // prepareSbtMessages also accepts dash/dot equivalents directly.
   expect(prepareSbtMessages(SBT, { model: 'claude-opus-5-5', max_tokens: 1024, messages: [] }).upstreamModel)
     .toBe('prod-anthropic-claude-opus-5-5')
   expect(prepareSbtMessages(dashedCatalogEndpoint, { model: 'claude-opus-5.5', max_tokens: 1024, messages: [] }).upstreamModel)

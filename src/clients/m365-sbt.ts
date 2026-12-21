@@ -5,7 +5,7 @@ import type { ModelsResponse } from '~/types'
 import { createHash, randomUUID } from 'node:crypto'
 
 import { throwInvalidRequestError } from '~/lib/error'
-import { MESSAGES_ENDPOINT } from '~/state/model-cache'
+import { MESSAGES_ENDPOINT, normalizeModelId } from '~/state/model-cache'
 
 type SbtModel = NonNullable<M365ProviderEndpointConfig['models']>[number]
 
@@ -26,7 +26,7 @@ const DEFAULT_MODELS: readonly SbtModel[] = [
 
 function model(name: string, stage: 'prod' | 'dev', thinkingMode: 'adaptive' | 'budget', maxOutputTokens: number, contextWindow: number): SbtModel {
   const id = `claude-${name.toLowerCase().replaceAll(' ', '-')}`
-  return { id, upstreamModel: `${stage}-anthropic-${id.replaceAll('.', '-')}`, displayName: `Claude ${name}`, thinkingMode, maxOutputTokens, contextWindow }
+  return { id, upstreamModel: `${stage}-anthropic-${normalizeModelId(id)}`, displayName: `Claude ${name}`, thinkingMode, maxOutputTokens, contextWindow }
 }
 
 function models(config: M365ProviderEndpointConfig): readonly SbtModel[] {
@@ -93,11 +93,10 @@ export function sbtHeaders(
   token: string,
   upstreamModel: string,
   sessionId: string,
-  options: SbtHeaderOptions | string = {},
+  options: SbtHeaderOptions = {},
 ): Record<string, string> {
-  const opts: SbtHeaderOptions = typeof options === 'string' ? { anthropicVersion: options } : options
-  const anthropicVersion = opts.anthropicVersion?.trim() || '2023-06-01'
-  const interactionId = validUuid(opts.interactionId) ?? randomUUID()
+  const anthropicVersion = options.anthropicVersion?.trim() || '2023-06-01'
+  const interactionId = validUuid(options.interactionId) ?? randomUUID()
   const stickyTicket = config.stickyRoute === 'opt-out' ? 'opt-out' : sessionId
   const headers: Record<string, string> = {
     'Authorization': `Bearer ${token}`,
@@ -111,7 +110,7 @@ export function sbtHeaders(
     'x-sticky-route-session-ticket': stickyTicket,
     'X-SessionId': sessionId,
     'X-InteractionId': interactionId,
-    'X-CV': opts.correlationVector?.trim() || randomUUID(),
+    'X-CV': options.correlationVector?.trim() || randomUUID(),
     'X-Taxonomy-Experience': config.taxonomy?.experience ?? 'AppCopilots',
     'X-Taxonomy-Agent': config.taxonomy?.agent ?? 'LLMAPISampleApp',
     'X-Taxonomy-InferenceStep': config.taxonomy?.inferenceStep ?? 'InferenceTest',
@@ -133,11 +132,14 @@ function budgetEffort(budget: number) {
 }
 
 export function prepareSbtMessages(config: M365ProviderEndpointConfig, payload: AnthropicMessagesPayload) {
-  const { model: id, ...body } = payload
+  const { model: id, ...rest } = payload
+  const body: typeof rest & { model?: string } = rest
   const configured = models(config)
-  const normalizedId = id.replaceAll('.', '-')
-  const model = configured.find(entry => entry.id === id)
-    ?? configured.find(entry => entry.id.replaceAll('.', '-') === normalizedId)
+  let model = configured.find(entry => entry.id === id)
+  if (!model) {
+    const normalizedId = normalizeModelId(id)
+    model = configured.find(entry => normalizeModelId(entry.id) === normalizedId)
+  }
   if (!model)
     throwInvalidRequestError(`Model ${id} is not configured for the M365 SBT endpoint.`, 'model')
 
@@ -166,14 +168,14 @@ export function prepareSbtMessages(config: M365ProviderEndpointConfig, payload: 
     }
   }
   else if (model.thinkingMode === 'budget') {
+    let budget: number | undefined
     if (thinking?.type === 'adaptive' || (!thinking && effort)) {
-      const budget = Math.min(BUDGET[effort ?? 'medium'], body.max_tokens - 1)
-      if (budget < BUDGET.low)
-        throwInvalidRequestError('SBT extended thinking requires max_tokens above 1024.', 'max_tokens')
-      body.thinking = { type: 'enabled', budget_tokens: budget }
+      budget = Math.min(BUDGET[effort ?? 'medium'], body.max_tokens - 1)
     }
     else if (thinking?.type === 'enabled' && thinking.budget_tokens >= body.max_tokens) {
-      const budget = body.max_tokens - 1
+      budget = body.max_tokens - 1
+    }
+    if (budget !== undefined) {
       if (budget < BUDGET.low)
         throwInvalidRequestError('SBT extended thinking requires max_tokens above 1024.', 'max_tokens')
       body.thinking = { type: 'enabled', budget_tokens: budget }
@@ -189,6 +191,6 @@ export function prepareSbtMessages(config: M365ProviderEndpointConfig, payload: 
     delete body.top_k
   }
   if (config.sendModelInBody)
-    return { upstreamModel: model.upstreamModel, body: { ...body, model: model.upstreamModel } }
+    body.model = model.upstreamModel
   return { upstreamModel: model.upstreamModel, body }
 }

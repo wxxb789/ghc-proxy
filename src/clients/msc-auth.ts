@@ -116,12 +116,14 @@ export function rejectMscToken(token: string): void {
 }
 
 function isRejectedToken(token: string): boolean {
-  const now = Date.now()
-  const expiresAt = rejectedTokenDigests.get(tokenDigest(token))
+  if (rejectedTokenDigests.size === 0)
+    return false
+  const digest = tokenDigest(token)
+  const expiresAt = rejectedTokenDigests.get(digest)
   if (expiresAt === undefined)
     return false
-  if (expiresAt <= now) {
-    rejectedTokenDigests.delete(tokenDigest(token))
+  if (expiresAt <= Date.now()) {
+    rejectedTokenDigests.delete(digest)
     return false
   }
   return true
@@ -284,7 +286,7 @@ export async function getMscToken(options: MscTokenOptions): Promise<MscToken> {
     return pending.promise
 
   const cached = cachedTokens.get(key)
-  if (!options.forceRefresh && cached && !isRejectedToken(cached.accessToken) && cached.expiresOn.getTime() - Date.now() > REFRESH_SKEW_MS)
+  if (!options.forceRefresh && cached && cached.expiresOn.getTime() - Date.now() > REFRESH_SKEW_MS && !isRejectedToken(cached.accessToken))
     return cached
 
   cachedTokens.delete(key)

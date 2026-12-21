@@ -1,4 +1,5 @@
 import type { CopilotHeaderOptions } from './api-config'
+import type { SbtHeaderOptions } from './m365-sbt'
 import type { ClientAuth, ClientConfig, ClientDeps } from './types'
 import type { QueuedUpstreamResponse, UpstreamRecoveryRecord, UpstreamRequestQueue } from './upstream-queue'
 import type {
@@ -68,11 +69,15 @@ interface RequestOptions {
   retryable?: boolean | 'capacity'
   effectiveModel?: string
   errorMapper?: UpstreamErrorMapper
-  /** Set after a successful 401 refresh so one request refreshes at most once. */
   retriedAfterUnauthorized?: boolean
   rejectedM365Token?: string
-  /** Set after stripping an unsupported anthropic-beta header so one request retries at most once. */
   retriedWithoutBeta?: boolean
+}
+
+export interface CreateMessagesOptions extends SbtHeaderOptions {
+  signal?: AbortSignal
+  requestContext?: Partial<CapiRequestContext>
+  sessionSeed?: string
 }
 
 interface FetchParams {
@@ -82,10 +87,6 @@ interface FetchParams {
 
 export class CopilotClient {
   private auth: ClientAuth
-  /**
-   * Set exactly when the upstream is M365, which records its credential and
-   * availability on the route target it serves.
-   */
   private m365Runtime: AccountRuntime | undefined
   private config: ClientConfig
   private fetchImpl: typeof fetch
@@ -131,7 +132,6 @@ export class CopilotClient {
     return this.m365Endpoint()?.protocol === 'sbt'
   }
 
-  /** Low-level fetch with token check, header injection, and error handling */
   private async request(
     path: string,
     errorMessage: string,
@@ -148,12 +148,10 @@ export class CopilotClient {
         })
       }
       const credential = await waitForRefresh(
-        acquireM365Credential(
-          this.m365Runtime,
-          undefined,
-          options.retriedAfterUnauthorized,
-          options.rejectedM365Token,
-        ),
+        acquireM365Credential(this.m365Runtime, {
+          forceRefresh: options.retriedAfterUnauthorized,
+          rejectedToken: options.rejectedM365Token,
+        }),
         options.signal,
       )
       if (credential.status === 'unavailable') {
@@ -195,8 +193,8 @@ export class CopilotClient {
       options.retryable,
       options.effectiveModel,
     )
-    const response = applyUserThrottleFloor(queuedResponse.response)
-    queuedResponse.response = response
+    let response = applyUserThrottleFloor(queuedResponse.response)
+    let errorText: string | undefined
 
     if (response.status === 401 && this.m365Runtime && !options.retriedAfterUnauthorized && !options.signal?.aborted) {
       queuedResponse.release()
@@ -218,7 +216,7 @@ export class CopilotClient {
       && !options.signal?.aborted
       && options.extraHeaders?.['anthropic-beta']
     ) {
-      const errorText = await response.text().catch(() => '')
+      errorText = await response.text().catch(() => '')
       if (UNSUPPORTED_BETA_RE.test(errorText)) {
         queuedResponse.release()
         const nextBeta = stripUnsupportedBetaHeader(options.extraHeaders['anthropic-beta'], errorText)
@@ -235,11 +233,11 @@ export class CopilotClient {
           retriedWithoutBeta: true,
         })
       }
-      queuedResponse.response = new Response(errorText, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: response.headers,
-      })
+      // Keep the mapper's readable body and the runtime's BOM decoding behavior.
+      if (options.errorMapper || errorText.startsWith('\uFEFF')) {
+        response = new Response(errorText, response)
+        errorText = undefined
+      }
     }
 
     if (
@@ -275,17 +273,16 @@ export class CopilotClient {
       }
     }
 
-    const finalResponse = queuedResponse.response
-    if (!finalResponse.ok) {
+    if (!response.ok) {
       try {
         if (options.errorMapper)
-          throw await options.errorMapper(errorMessage, finalResponse)
-        await throwUpstreamError(errorMessage, finalResponse)
+          throw await options.errorMapper(errorMessage, response)
+        await throwUpstreamError(errorMessage, response, errorText)
       }
       catch (error) {
         if (
           error instanceof HTTPError
-          && finalResponse.status === 529
+          && response.status === 529
           && queuedResponse.recovery
         ) {
           throw new TerminalUpstreamRecoveryError(error, queuedResponse.recovery)
@@ -309,7 +306,6 @@ export class CopilotClient {
       this.config.copilotApiBase = this.auth.copilotApiBase
   }
 
-  /** Fetch and parse JSON response */
   private async requestJson<T>(
     path: string,
     errorMessage: string,
@@ -324,7 +320,6 @@ export class CopilotClient {
     }
   }
 
-  /** POST payload, return parsed JSON or SSE stream based on payload.stream */
   private async requestStreamable<T>(
     path: string,
     payload: { stream?: boolean | null, model?: unknown } | FormData,
@@ -645,14 +640,7 @@ export class CopilotClient {
   async createMessages(
     payload: AnthropicMessagesPayload,
     anthropicBetaHeader?: string,
-    options?: {
-      signal?: AbortSignal
-      requestContext?: Partial<CapiRequestContext>
-      anthropicVersion?: string
-      sessionSeed?: string
-      interactionId?: string
-      correlationVector?: string
-    },
+    options?: CreateMessagesOptions,
   ) {
     const endpoint = this.m365Endpoint()
     if (endpoint?.protocol === 'sbt') {
@@ -661,11 +649,7 @@ export class CopilotClient {
       return this.requestStreamable('/messages', body, 'Failed to create messages', {
         signal: options?.signal,
         effectiveModel: payload.model,
-        buildHeaders: token => sbtHeaders(endpoint, token, upstreamModel, session, {
-          anthropicVersion: options?.anthropicVersion,
-          interactionId: options?.interactionId,
-          correlationVector: options?.correlationVector,
-        }),
+        buildHeaders: token => sbtHeaders(endpoint, token, upstreamModel, session, options),
         extraHeaders: anthropicBetaHeader ? { 'anthropic-beta': anthropicBetaHeader } : undefined,
       })
     }

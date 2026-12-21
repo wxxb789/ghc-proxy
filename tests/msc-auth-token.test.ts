@@ -88,10 +88,8 @@ test('fails fast when broker re-issues a rejected token and evicts it from cache
   await expect(getMscToken({ ...LOKI, forceRefresh: true, rejectedToken: 'bad-token' }))
     .rejects
     .toMatchObject({ name: 'MscAuthError', code: 'token' })
-  // Subsequent normal acquisition must not serve the rejected token from cache.
   expect((await getMscToken(LOKI)).accessToken).toBe('good-token')
   rejectMscToken('good-token')
-  // Next acquisition must call the broker again (cache evicted) and reject if the same token returns.
   calls = 2
   await expect(getMscToken(LOKI)).rejects.toMatchObject({ name: 'MscAuthError', code: 'token' })
 })
