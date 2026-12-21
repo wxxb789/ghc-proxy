@@ -1,7 +1,7 @@
 {
   "name": "ghc-proxy",
   "type": "module",
-  "version": "0.12.6",
+  "version": "0.13.0",
   "description": "GitHub Copilot to OpenAI/Anthropic API proxy - Use Copilot with Claude Code, Cursor, and more",
   "author": "wxxb789 <wxxb789@outlook.com>",
   "homepage": "https://github.com/wxxb789/ghc-proxy",
@@ -63,7 +63,9 @@
     "@azure/msal-node": "^7.2.4",
     "@azure/msal-node-extensions": "^5.6.4"
   },
-  "trustedDependencies": ["keytar"],
+  "trustedDependencies": [
+    "keytar"
+  ],
   "devDependencies": {
     "@antfu/eslint-config": "^7.7.3",
     "@sveltejs/vite-plugin-svelte": "7.3.1",
