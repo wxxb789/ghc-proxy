@@ -36,7 +36,7 @@ are rewritten back to that stable ID when upstream drifts.
 
 Implementation:
 
-- [strategy.ts](../src/routes/responses/strategy.ts)
+- [strategy.ts](../src/slices/responses/strategy.ts)
 
 ### Stable `item_id` Per `output_index`
 
@@ -79,7 +79,7 @@ This keeps late upstream drift from corrupting the tracker state used by child e
 ## Bridge Stream Contract
 
 The `responses-chat-completions` strategy uses
-`src/translator/responses/chat-to-responses.ts` for both non-streaming results
+`src/slices/responses/translators/chat-to-responses.ts` for both non-streaming results
 and Chat SSE chunks. The translator treats the stream as a state machine rather
 than passing JSON through:
 

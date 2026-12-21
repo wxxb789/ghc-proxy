@@ -70,7 +70,7 @@ When a model supports `/responses` but not native `/v1/messages`, the proxy tran
 
 The request-side sequence is: Anthropic -> Responses translation, then the
 shared upstream tail (`shapeResponsesUpstreamPayload()` in
-`src/transform/responses-upstream.ts`): optional compaction slicing, removal of
+`src/core/responses-upstream/upstream.ts`): optional compaction slicing, removal of
 translator-generated assistant `phase`, optional context-management injection,
 per-model Responses parameter filtering, and the Copilot
 `max_output_tokens >= 16` floor. JSON responses use

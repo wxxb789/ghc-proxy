@@ -3,11 +3,6 @@ import type { ExecutionStrategy, SSEOutput } from '~/lib/execution-strategy'
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 import consola from 'consola'
 
-import {
-  LocalModelCooldownError,
-  TerminalUpstreamRecoveryError,
-  UpstreamRequestQueue,
-} from '~/clients/upstream-queue'
 import { runStrategy } from '~/lib/execution-strategy'
 import { disableIdleTimeout } from '~/lib/request-timeout'
 import { createUpstreamSignal, isClientAbortError } from '~/lib/upstream-signal'
@@ -17,6 +12,11 @@ import { createMessageRoutes } from '~/slices/messages/route'
 import { createSystemOneRoutes } from '~/slices/systemone/route'
 import { authStore } from '~/state'
 import { requireOp } from '~/targets'
+import {
+  LocalModelCooldownError,
+  TerminalUpstreamRecoveryError,
+  UpstreamRequestQueue,
+} from '~/targets/upstream-queue'
 import { createDeterministicQueue, createTestGitHubTarget } from './helpers/upstream-transport'
 
 describe('createUpstreamSignal', () => {

@@ -21,8 +21,8 @@
  *    forces the call with a prompt that cannot be answered without it.
  *
  * Re-run this before changing anything in
- * `src/translator/responses/function-schema.ts` or either `strict` writer
- * (`src/routes/responses/handler.ts`, `src/translator/responses/anthropic-to-responses.ts`).
+ * `src/core/responses-upstream/function-schema.ts` or either `strict` writer
+ * (`src/slices/responses/handler.ts`, `src/slices/messages/translators/anthropic-to-responses.ts`).
  *
  * Usage:
  *   bun run scripts/probes/tool-strict.ts

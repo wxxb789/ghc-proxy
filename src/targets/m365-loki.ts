@@ -11,9 +11,9 @@ import type { AccountRuntime } from '~/state/account-runtime'
 import type { ModelsResponse, ResponsesResult } from '~/types'
 
 import { isM365CatalogAccessDenied, markM365Unavailable } from '~/clients/m365-credential'
-import { m365FallbackFor, normalizeM365Catalog } from '~/clients/m365-upstream'
 import { setTargetAvailability } from '~/state/account-runtime'
 
+import { m365FallbackFor, normalizeM365Catalog } from './m365-catalog'
 import {
   createM365Metadata,
   createM365ProtocolHooks,

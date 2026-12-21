@@ -16,7 +16,7 @@ import { RECENT_REQUEST_LIMIT } from '~/observability/request-store'
 
 /**
  * Compile-time drift check between the server's projections and the wire
- * contract the Dashboard UI consumes (`src/routes/dashboard/contract.ts`).
+ * contract the Dashboard UI consumes (`src/slices/dashboard/contract.ts`).
  * A server-side shape change that the UI contract does not describe fails
  * `bun run typecheck` here.
  */

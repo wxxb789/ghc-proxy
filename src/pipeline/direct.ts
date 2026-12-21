@@ -1,13 +1,14 @@
-import type { UpstreamRecoveryRecord } from '~/clients/upstream-queue'
 import type { RouteTarget, TargetCallContext } from '~/targets'
+import type { UpstreamRecoveryRecord } from '~/targets/upstream-queue'
 import type { Model } from '~/types'
 
-import { cacheModels, createRequestRecoveryRecord } from '~/clients/factory'
+import { cacheModels } from '~/clients/factory'
 import { supportsEndpoint } from '~/core/capabilities'
 import { throwInvalidRequestError } from '~/lib/error'
+import { getOrCreateRequestCorrelation } from '~/lib/request-logger'
 import { ClientAbortError, createUpstreamSignalFromConfig, withUpstreamSignal } from '~/lib/upstream-signal'
 import { resolveRequestModel } from '~/pipeline/resolve-model'
-import { getCurrentRouteTarget, modelCache, runtimeStore } from '~/state'
+import { getCurrentRouteTarget, getRequestAccountName, modelCache, runtimeStore } from '~/state'
 
 export interface DirectModelRequirement {
   readonly id: string
@@ -43,6 +44,17 @@ export interface RunDirectUpstreamOptions {
    * `requiredEndpoint`).
    */
   readonly model?: DirectModelRequirement
+}
+
+export function createRequestRecoveryRecord(request: Request): UpstreamRecoveryRecord {
+  const { requestId, callerRequestId } = getOrCreateRequestCorrelation(request)
+  return {
+    requestId,
+    accountName: getRequestAccountName(request),
+    ...(callerRequestId ? { callerRequestId } : {}),
+    callerSignal: request.signal,
+    retryCount: 0,
+  }
 }
 
 async function resolveDirectUpstreamModel(

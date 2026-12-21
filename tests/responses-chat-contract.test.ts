@@ -3,12 +3,12 @@ import type { ResponsesResult } from '~/types'
 
 import { describe, expect, test } from 'bun:test'
 
-import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
 import { createServer } from '~/server'
 import { authStore, configureAccountRuntimes, createAccountRuntime, getCurrentAccountName, modelCache, runtimeStore, runWithAccountRuntime } from '~/state'
+import { TerminalUpstreamRecoveryError } from '~/targets/upstream-queue'
 import { buildModel, buildModelsResponse, buildResponsesResult, mockNonStreamingResponse, mockResponses } from './helpers'
 import {
   cacheChatOnlyModel,

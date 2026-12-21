@@ -4,12 +4,12 @@ import type { PipelineConfig } from '~/pipeline/runner'
 
 import { afterEach, beforeEach } from 'bun:test'
 
-import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { normalizeChatRequestContext } from '~/core/capi'
 import { StrategyRegistry } from '~/dispatch'
 import { HTTPError } from '~/lib/error'
 import { parseOpenAIChatPayload } from '~/slices/chat-completions/schema'
 import { runtimeStore } from '~/state'
+import { TerminalUpstreamRecoveryError } from '~/targets/upstream-queue'
 import { clearConfig, restoreStateSnapshot, saveStateSnapshot, setupDefaultTestState } from '../helpers'
 
 export interface SimplePayload {

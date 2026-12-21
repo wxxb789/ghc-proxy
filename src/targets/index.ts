@@ -6,7 +6,7 @@ export type { GitHubCopilotTargetDeps } from './github-copilot'
 export { createM365LokiTarget } from './m365-loki'
 export { createM365SbtTarget } from './m365-sbt'
 export type { M365TargetDeps } from './m365-shared'
-export { recordGlobalQueueOptions } from './queue-registry'
+export { configureUpstreamRequestQueue } from './queue-registry'
 export { isNonStreamingChatResponse } from './types'
 export type {
   ChatCompletionsCallOptions,

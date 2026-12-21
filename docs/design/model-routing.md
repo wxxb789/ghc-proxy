@@ -191,7 +191,7 @@ fallback, not proof that the chosen model actually advertises
 
 `POST /responses` and `POST /v1/responses` use the centralized
 `resolveResponsesStrategyName()` decision in
-`src/routes/responses/capabilities.ts`:
+`src/slices/responses/capabilities.ts`:
 
 | Model metadata and config | Effective strategy |
 | --- | --- |

@@ -4,9 +4,9 @@ import type { AnthropicResponse } from '~/types/anthropic'
 import { describe, expect, test } from 'bun:test'
 import consola from 'consola'
 
-import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
+import { TerminalUpstreamRecoveryError } from '~/targets/upstream-queue'
 import {
   buildModel,
   buildResponsesResult,

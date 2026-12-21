@@ -13,10 +13,10 @@ import type { AccountRuntime } from '~/state/account-runtime'
 import type { AuthStore } from '~/state/auth'
 
 import { acquireM365Credential, isM365CatalogAccessDenied, markM365Unavailable } from '~/clients/m365-credential'
-import { fetchM365Models, M365_MODELS } from '~/clients/m365-upstream'
 import { getCachedConfig } from '~/lib/config'
 import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 import { createAccountRuntime, setTargetAvailability } from '~/state/account-runtime'
+import { fetchM365Models, M365_MODELS } from '~/targets/m365-catalog'
 
 export interface TargetRuntimeOptions {
   m365Endpoint?: string

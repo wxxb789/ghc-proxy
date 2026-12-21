@@ -1,5 +1,5 @@
-import type { UpstreamRecoveryRecord } from '~/clients/upstream-queue'
 import type { RouteTarget } from '~/targets'
+import type { UpstreamRecoveryRecord } from '~/targets/upstream-queue'
 
 import { cacheModels } from '~/clients/factory'
 import { withUpstreamSignal } from '~/lib/upstream-signal'

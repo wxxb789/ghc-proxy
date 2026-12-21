@@ -2,9 +2,9 @@ import type { CapturedResponsesCall } from './helpers'
 
 import { describe, expect, test } from 'bun:test'
 
-import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
+import { TerminalUpstreamRecoveryError } from '~/targets/upstream-queue'
 import { buildResponsesResult, createApp, mockResponses } from './helpers'
 import {
   buildModelWithEndpoints,

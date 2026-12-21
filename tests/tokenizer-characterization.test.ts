@@ -1,10 +1,10 @@
 import type { stubCurrentTarget } from './helpers/fake-target'
-import type { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import type { CapiChatCompletionsPayload } from '~/core/capi'
 import type { getCachedConfig } from '~/lib/config'
 import type { HTTPError } from '~/lib/error'
 import type { handleCompletionCore } from '~/slices/chat-completions/handler'
 import type * as state from '~/state'
+import type { TerminalUpstreamRecoveryError } from '~/targets/upstream-queue'
 import type { Model } from '~/types'
 
 import { Buffer } from 'node:buffer'
@@ -299,7 +299,7 @@ function virtualEntryPlugin(root: string): Bun.BunPlugin {
         contents: `
           export { handleCompletionCore } from ${source('src/slices/chat-completions/handler.ts')};
           export { HTTPError } from ${source('src/lib/error.ts')};
-          export { TerminalUpstreamRecoveryError } from ${source('src/clients/upstream-queue.ts')};
+          export { TerminalUpstreamRecoveryError } from ${source('src/targets/upstream-queue.ts')};
           export { getCachedConfig } from ${source('src/lib/config.ts')};
           export { stubCurrentTarget } from ${source('tests/helpers/fake-target.ts')};
           import * as state from ${source('src/state/index.ts')};

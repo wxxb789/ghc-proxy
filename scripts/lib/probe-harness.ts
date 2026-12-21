@@ -37,7 +37,7 @@ export function isUnmeasuredStatus(status: number): boolean {
 /**
  * Copilot's OpenAI-compatible chat endpoint. Unlike MESSAGES_ENDPOINT and
  * RESPONSES_ENDPOINT this has no constant in `~/state` — the client inlines it
- * (src/clients/copilot-client.ts) — so probes get it from here.
+ * (src/targets/github-copilot.ts) — so probes get it from here.
  */
 export const CHAT_COMPLETIONS_ENDPOINT = '/chat/completions' as const
 

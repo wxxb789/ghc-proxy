@@ -1,6 +1,7 @@
-import type { UpstreamRequestQueue, UpstreamRequestQueueOptions } from '~/clients/upstream-queue'
+import type { UpstreamRequestQueue, UpstreamRequestQueueOptions } from './upstream-queue'
 
-import { createDefaultUpstreamRequestQueue } from '~/clients/upstream-queue'
+import { getConfiguredAccountRuntimes } from '~/state/account-runtime'
+import { createDefaultUpstreamRequestQueue } from './upstream-queue'
 
 const lastDefinedQueueOptions: Record<keyof UpstreamRequestQueueOptions, { revision: number, value: number } | undefined> = {
   concurrency: undefined,
@@ -49,7 +50,7 @@ export function syncTrackedQueue(
   queue.updateOptions(updates)
 }
 
-export function recordGlobalQueueOptions(
+export function configureUpstreamRequestQueue(
   options: Partial<UpstreamRequestQueueOptions>,
 ): void {
   queueOptionsRevision++
@@ -58,4 +59,6 @@ export function recordGlobalQueueOptions(
     if (value != null)
       lastDefinedQueueOptions[key] = { revision: queueOptionsRevision, value }
   }
+  for (const runtime of getConfiguredAccountRuntimes())
+    runtime.target.syncQueueOptions()
 }

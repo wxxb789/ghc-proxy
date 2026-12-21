@@ -4,7 +4,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 
 import { createTargetRuntime, initializeM365Target } from '~/accounts/target-runtime'
 import { acquireM365Credential } from '~/clients/m365-credential'
-import { M365_MODELS } from '~/clients/m365-upstream'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
@@ -17,6 +16,7 @@ import {
   isM365OnlyRouting,
   resetAccountRuntimes,
 } from '~/state/account-runtime'
+import { M365_MODELS } from '~/targets/m365-catalog'
 
 import { LOKI } from './helpers/m365'
 

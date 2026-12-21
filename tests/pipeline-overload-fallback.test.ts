@@ -3,18 +3,18 @@ import type { PipelineRecovery, SimplePayload } from './helpers/pipeline-interna
 import { describe, expect, test } from 'bun:test'
 import consola from 'consola'
 
-import {
-  FallbackCooldownError,
-  LocalModelCooldownError,
-  TerminalUpstreamRecoveryError,
-  UpstreamRequestQueue,
-} from '~/clients/upstream-queue'
 import { StrategyRegistry } from '~/dispatch'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
 import { runStrategy } from '~/lib/execution-strategy'
 import { runPipeline } from '~/pipeline/runner'
 import { authStore, modelCache, runtimeStore } from '~/state'
+import {
+  FallbackCooldownError,
+  LocalModelCooldownError,
+  TerminalUpstreamRecoveryError,
+  UpstreamRequestQueue,
+} from '~/targets/upstream-queue'
 import { buildModel, buildModelsResponse } from './helpers'
 import {
   acceptFallbackTarget,

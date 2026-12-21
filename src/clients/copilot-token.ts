@@ -1,10 +1,6 @@
 /**
  * Copilot token acquisition shared by the scheduled refresher in
  * `lib/token.ts` and the on-demand refresher in `GitHubCopilotTarget`.
- *
- * This module imports `GitHubClient` directly instead of the `~/clients`
- * barrel so `copilot-client.ts` can depend on it without the
- * `lib/token.ts` → `clients/factory.ts` → `clients` cycle.
  */
 import type { ClientConfig } from './types'
 import type { GetCopilotTokenResponse } from '~/types'

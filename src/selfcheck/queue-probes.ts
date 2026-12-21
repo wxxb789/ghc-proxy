@@ -4,8 +4,8 @@ import type { Dispatcher } from 'undici'
 import { createServer as createHttpServer } from 'node:http'
 import process from 'node:process'
 
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { isRetryableConnectionEstablishmentError } from '~/lib/error'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 import { assertProbe } from './probe-utils'
 
 function createRuntimeProbeQueue(

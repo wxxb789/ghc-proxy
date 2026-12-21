@@ -317,4 +317,4 @@ The server registers `SIGTERM` and `SIGINT` handlers (`src/start.ts`). On signal
 ### Resource Limits
 
 - **Emulator memory cap** — The responses emulator store (`src/state/responses-emulator-state.ts`) enforces a hard cap of 10,000 total entries across all maps (responses, conversations, conversation heads, input items, deletion flags). When a write would exceed the cap, expired entries are pruned first; if still over capacity, the oldest entry in the largest map is evicted. A background sweep runs every 60 seconds to remove expired entries proactively.
-- **Upstream queue depth** — Each account's upstream request queue (`src/clients/upstream-queue.ts`) defaults to 1,000 pending waiters. When that queue is full, new requests for the account are immediately rejected with a `503 overloaded_error` response rather than blocking indefinitely.
+- **Upstream queue depth** — Each account's upstream request queue (`src/targets/upstream-queue.ts`) defaults to 1,000 pending waiters. When that queue is full, new requests that cannot start immediately receive `503 overloaded_error` rather than waiting indefinitely.

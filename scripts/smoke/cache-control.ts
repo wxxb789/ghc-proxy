@@ -803,7 +803,7 @@ async function main() {
   if (scopeProbeResult === 'supported') {
     process.stdout.write(
       '\n⚠ FAIL: Copilot now accepts cache_control.scope!\n'
-      + '  → Remove sanitizeCacheControl workaround in src/routes/messages/strategy-registry.ts\n\n',
+      + '  → Remove sanitizeCacheControl workaround in src/slices/messages/strategy-registry.ts\n\n',
     )
     process.exitCode = 1
   }

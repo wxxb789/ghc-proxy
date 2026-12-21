@@ -38,10 +38,12 @@ context and reads no process-wide table, and no listener exists yet. An
 M365-only process has no manager and publishes its fixed one-target table
 directly.
 
-The client/queue factory (`createCopilotClient`, `getClientConfig`,
-`cacheModels`, `cacheVSCodeVersion`, `configureUpstreamRequestQueue`) lives in
-`src/clients/factory.ts`. It creates one upstream queue per account runtime so
-account and model cooldowns cannot cross account boundaries.
+Per-account target adapters and upstream queues live in `src/targets/`
+(`createRouteTarget` in `src/targets/factory.ts`, queue options/registry in
+`src/targets/queue-registry.ts`, `UpstreamRequestQueue` in
+`src/targets/upstream-queue.ts`), so account and model cooldowns cannot cross
+account boundaries. Metadata helpers (`getClientConfig`, `cacheModels`,
+`cacheVSCodeVersion`) live in `src/clients/factory.ts`.
 
 ### AuthStore (`src/state/auth.ts`)
 
@@ -153,7 +155,7 @@ configStore.getOverloadFallbacks() // defensive copy of all mappings
 configStore.hasOverloadFallbacks()
 ```
 
-Feature/model queries read from `getCachedConfig()` and apply their local defaults. Queue startup values deliberately do not have `ConfigStore` getters: `src/start.ts` merges CLI values with `getCachedConfig()` once and passes milliseconds/counts directly to `configureUpstreamRequestQueue()` in `src/clients/factory.ts`.
+Feature/model queries read from `getCachedConfig()` and apply their local defaults. Queue startup values deliberately do not have `ConfigStore` getters: `src/start.ts` merges CLI values with `getCachedConfig()` once and passes milliseconds/counts to `configureUpstreamRequestQueue()` in `src/targets/queue-registry.ts`.
 
 ## Configuration File (`~/.local/share/ghc-proxy/config.json`)
 

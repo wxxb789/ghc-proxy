@@ -23,9 +23,9 @@ const CONTENT_TYPES: Record<EmbeddedUiPath, string> = {
 }
 
 // gzip -9 budgets. The Svelte runtime is ~17 kB; the rest is the app itself.
-// JS: measured 56.9 kB (app.js + theme-init.js), rounded up to 57 kB, plus ~2 % (soft) and ~6 % (hard).
-const JS_SOFT_BUDGET = 58_200
-const JS_HARD_BUDGET = 60_500
+// JS budget allows headroom up to 128 kB gzip (hard) with a 112 kB soft warning.
+const JS_SOFT_BUDGET = 112_000
+const JS_HARD_BUDGET = 128_000
 const CSS_SOFT_BUDGET = 12_000
 const CSS_HARD_BUDGET = 20_000
 

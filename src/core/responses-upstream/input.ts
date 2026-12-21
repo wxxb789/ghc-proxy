@@ -16,7 +16,7 @@ export const RESPONSES_INPUT_POLICY = {
  * `docs/investigation-responses-404.md`).
  *
  * Neither Responses dispatch path is exempt, so this runs inside the shared
- * upstream tail (`shapeResponsesUpstreamPayload` in `responses-upstream.ts`)
+ * upstream tail (`shapeResponsesUpstreamPayload` in `upstream.ts`)
  * rather than being called by each path. `POST /responses` receives the field
  * from clients replaying prior output; the `/v1/messages` → Responses strategy
  * has the translator *generate* it (see `resolveAssistantPhase` in
