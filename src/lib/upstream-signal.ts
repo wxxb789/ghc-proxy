@@ -35,12 +35,23 @@ export function createUpstreamSignal(
   onClientAbort?: () => void,
 ) {
   const controller = new AbortController()
+  const startedAt = performance.now()
   // No abort reason on purpose: a bare `abort()` yields the standard
   // DOMException `AbortError`, which `isTimeoutLikeError` recognizes. A custom
   // reason would replace it and silently break the 504 mapping.
-  const timeout = timeoutMs > 0
-    ? setTimeout(() => controller.abort(), timeoutMs)
-    : undefined
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const scheduleTimeout = (delayMs: number) => {
+    timeout = setTimeout(() => {
+      const remaining = startedAt + timeoutMs - performance.now()
+      if (remaining > 0) {
+        scheduleTimeout(remaining)
+        return
+      }
+      controller.abort()
+    }, delayMs)
+  }
+  if (timeoutMs > 0)
+    scheduleTimeout(timeoutMs)
 
   const onAbort = () => {
     onClientAbort?.()

@@ -1,13 +1,13 @@
-import type { AnthropicContentBlockDeltaEvent } from '~/translator/anthropic/types'
 import type { ResponseStreamEvent } from '~/types'
+import type { AnthropicContentBlockDeltaEvent } from '~/types/anthropic'
 import { describe, expect, test } from 'bun:test'
 
 import {
   MAX_STRING_WHITESPACE,
   MAX_STRUCTURAL_WHITESPACE,
   updateWhitespaceRunState,
-} from '~/translator/responses/function-call-stream-guard'
-import { ResponsesStreamTranslator } from '~/translator/responses/responses-stream-translator'
+} from '~/core/responses-upstream/function-call-stream-guard'
+import { ResponsesStreamTranslator } from '~/slices/messages/translators/responses-stream-translator'
 
 import { buildResponsesResult } from './helpers'
 

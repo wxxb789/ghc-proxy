@@ -9,29 +9,28 @@ src/
 ├── main.ts                    # CLI entry point (citty commands)
 ├── start.ts                   # Server startup logic
 ├── server.ts                  # Elysia app factory (Bun-native or lazily loaded @elysiajs/node adapter)
+├── slices/                    # Vertical feature slices (VSA)
+│   ├── messages/              # POST /v1/messages + count_tokens (route, handler, schema, beta/compact, strategies, private translators)
+│   ├── responses/             # Responses create, input_tokens, resource ops, emulator, and Chat bridge translators
+│   ├── chat-completions/      # POST /chat/completions (+ /v1) + OpenAIChatAdapter + schema
+│   ├── decisions/             # POST /decisions (+ /v1) + native & System One translators + schema
+│   ├── systemone/             # POST /systemone (+ /v1) + schema + response validator
+│   ├── images/                # POST /images/{generations,edits} + schema
+│   ├── embeddings/            # POST /embeddings (+ /v1) + schema
+│   ├── models/                # GET /models (+ /v1)
+│   ├── dashboard/             # Loopback Dashboard projections, wire contract, embedded UI
+│   └── ops/                   # Loopback-guarded /token and /usage
+├── targets/                   # Route Target seam + 3 adapters (GitHubCopilot, M365Loki, M365Sbt) + shared UpstreamTransport + per-account queues
 ├── accounts/                  # Named-account auth and Dashboard lifecycle management
-├── routes/                    # HTTP route handlers
-│   ├── chat-completions/      # POST /chat/completions (+ /v1 alias)
-│   ├── messages/              # POST /v1/messages
-│   ├── responses/             # Responses create, input_tokens, and resource routes
-│   ├── models/                # GET /models, /v1/models
-│   ├── embeddings/            # POST /embeddings, /v1/embeddings
-│   ├── token/                 # GET /token
-│   ├── usage/                 # GET /usage
-│   ├── dashboard/             # Loopback Dashboard JSON projections, wire contract, and embedded UI serving
-│   └── middleware/            # Request guard (auth, rate limiting) and loopback guard for credential endpoints
-├── translator/                # Protocol translation engines
-│   ├── anthropic/             # Anthropic <-> OpenAI translation
-│   └── responses/             # Anthropic <-> Responses translation
-├── adapters/                  # High-level protocol adapters
-├── clients/                   # Upstream API clients
-├── core/                      # Core domain logic
-│   ├── capi/                  # Copilot API abstraction layer
-│   └── conversation/          # Conversation intermediate model
+├── clients/                   # Shared upstream primitives (GitHubClient, VSCodeClient, WAM/SBT helpers, UpstreamRequestQueue)
+├── core/                      # Cross-slice deep domain kernel
+│   ├── capabilities/          # Shared model capability predicates and compatibility checks
+│   ├── capi/                  # Copilot API plan builder, profile, headers, request context
+│   ├── conversation/          # Canonical ConversationRequest IR shared by all Chat-backed bridges
+│   ├── responses-upstream/    # Shared Responses shaping tail, context management, parameter filters, sanitizers
+│   └── translation/           # Shared TranslationIssue / TranslationPolicy
 ├── state/                     # Decomposed state stores
-├── pipeline/                  # Pipeline runner (runPipeline)
-├── ingest/                    # Protocol registry (parse + validate)
-├── transform/                 # Model resolution + payload sanitizers
+├── pipeline/                  # Generation and direct-upstream runners, model resolution, shared validation, guard helpers
 ├── dispatch/                  # Strategy registry
 ├── deliver/                   # Response delivery + error utilities
 ├── guard/                     # Request auth + rate limiting guard
@@ -44,35 +43,39 @@ src/
 
 ## Module Details
 
-### `src/routes/` -- HTTP Route Handlers
+### `src/slices/` -- HTTP Features
 
 Strategy-backed generative routes use the following pattern:
 
 ```text
-routes/<endpoint>/
+slices/<endpoint>/
 ├── route.ts        # Elysia route definition
 ├── handler.ts      # Orchestration via runPipeline() (ingest, transform, dispatch)
-├── strategy.ts     # ExecutionStrategy implementation(s)
-└── strategy-registry.ts # Per-route strategy selection and execution
+├── schema.ts       # Slice-local request schema and validation
+└── strategy.ts     # ExecutionStrategy implementation (or strategies/ for Messages)
 ```
+
+Messages and Responses also have a `strategy-registry.ts` for per-model
+selection; Chat Completions supplies a single strategy directly.
 
 Small routes such as token, usage, models, and embeddings intentionally use
 only the files they need. Responses resource operations and the Dashboard also
 bypass `runPipeline()` because they are not model-generation dispatches.
-Direct routes that call upstream (models on a cache miss, embeddings, Decisions,
-and the Responses resource operations) wrap that call in `withUpstreamSignal()`
-(`src/lib/upstream-signal.ts`), which refuses a caller that has already
-aborted, links the caller signal to the upstream deadline, and releases both
-afterwards.
+Embeddings, Decisions, and System One use `runDirectUpstream()`. The models
+cache-miss and Responses resource paths call `withUpstreamSignal()` directly.
+This helper refuses an already-aborted caller, links cancellation to the upstream
+deadline, and cleans up the signal afterwards. Images uses the direct streaming
+runner, handing signal cleanup over to `runStrategy()` for streaming delivery.
 
 The messages route is more complex because it has three execution strategies:
 
 ```text
-routes/messages/
+slices/messages/
 ├── route.ts
 ├── handler.ts                      # runPipeline() orchestration with afterIngest/afterTransform hooks
 ├── count-tokens-handler.ts         # Token counting sub-handler
-├── shared.ts                       # Anthropic adapter construction
+├── shared.ts                       # Messages and token-count shared logic
+├── compact-policy.ts               # Slice-local compact small-model routing
 ├── strategy-registry.ts            # Native / Responses / Chat selection and transforms
 └── strategies/
     ├── native-messages.ts          # Direct /v1/messages passthrough
@@ -83,27 +86,29 @@ routes/messages/
 The responses route also has additional handlers:
 
 ```text
-routes/responses/
+slices/responses/
 ├── route.ts
 ├── handler.ts                      # POST /responses create flow
 ├── resource-handler.ts             # Resource parameter parsing and core handlers
 ├── emulator.ts                     # Optional OpenAI-style local state emulation helpers
 ├── resource-dispatcher.ts          # Emulator/upstream dispatch for retrieve, list, delete, input_tokens
 ├── strategy.ts                     # Responses passthrough + stream ID/terminal handling
+├── chat-completions.ts             # Responses-to-Chat bridge strategy
 └── strategy-registry.ts            # Per-model strategy selection for /responses
 ```
 
-(Responses context-management and compaction policies now live in `src/transform/context-management.ts`, not under this route directory.)
+Responses context management and compaction live in `src/core/responses-upstream/`,
+shared with Messages via Responses.
 
 The embeddings route is intentionally small, and the Dashboard owns a separate
 local presentation and account-management surface:
 
 ```text
-routes/embeddings/
+slices/embeddings/
 ├── route.ts                        # OpenAI-compatible /embeddings route
 └── handler.ts                      # Validation + upstream-shape normalization
 
-routes/dashboard/
+slices/dashboard/
 ├── route.ts                        # Loopback access checks, projections, account mutations, and UI asset serving
 ├── handler.ts                      # Sanitized overview/model/behavior/request projections
 ├── contract.ts                     # Self-contained wire types shared with ui/ via `import type`
@@ -147,14 +152,14 @@ validation to `src/accounts/persistence.ts`.
 `src/accounts/device-auth.ts` builds and validates a new isolated account runtime
 before the manager makes it routable.
 
-### `src/translator/` -- Protocol Translation
+### Protocol Translation
 
-#### `translator/anthropic/` -- Anthropic <-> OpenAI
+#### `src/slices/messages/translators/` -- Anthropic <-> OpenAI
 
 Translation building blocks for the Messages Chat-Completions fallback. That
 request path no longer uses a standalone Anthropic -> OpenAI payload mapper;
 it runs Anthropic -> normalized IR -> Conversation -> CAPI through
-`AnthropicMessagesAdapter` (see `src/adapters/`).
+`AnthropicMessagesAdapter` in `anthropic-messages-adapter.ts`.
 
 | Layer         | File(s)                       | Purpose                                           |
 |---------------|-------------------------------|---------------------------------------------------|
@@ -163,18 +168,19 @@ it runs Anthropic -> normalized IR -> Conversation -> CAPI through
 |               | `ir.ts`                       | Normalized request/response type definitions       |
 | Mapping       | `openai-anthropic-mapper.ts`  | Map normalized OpenAI -> Anthropic response        |
 | Streaming     | `anthropic-stream-transducer.ts` | `AnthropicStreamTranslator`, per-index delta buffering, and tool reconstruction |
-| Policy        | `translation-policy.ts`       | `TranslationPolicy` plus `TranslationContext` issue tracking |
-|               | `translation-issue.ts`        | `TranslationIssue`, severity metadata, and `TranslationFailure` |
 
-#### `translator/responses/` -- Anthropic <-> Responses
+#### `src/slices/messages/translators/` -- Anthropic <-> Responses
 
 | File                               | Purpose                                         |
 |------------------------------------|--------------------------------------------------|
 | `anthropic-to-responses.ts`       | Convert Anthropic Messages to Responses items    |
 | `responses-to-anthropic.ts`       | Convert Responses result to Anthropic format     |
 | `responses-stream-translator.ts`  | Stateful streaming event translation             |
-| `signature-codec.ts`              | Pack/unpack opaque reasoning and compaction carriers |
-| `function-schema.ts`              | Normalize function tool parameter schemas for Copilot compatibility |
+
+#### `src/slices/responses/translators/` -- Responses <-> Chat Completions
+
+| File                               | Purpose                                         |
+|------------------------------------|--------------------------------------------------|
 | `responses-to-chat.ts`            | Responses → Chat Completions request translation orchestration |
 | `responses-to-chat-tools.ts`      | Tool declaration parsing, alias registry, and `tool_choice` resolution |
 | `responses-to-chat-input.ts`      | Input item parsing and turn/tool-call history construction |
@@ -182,33 +188,56 @@ it runs Anthropic -> normalized IR -> Conversation -> CAPI through
 | `chat-to-responses.ts`            | Stateful Chat Completions → Responses stream and JSON translator |
 | `chat-to-responses-protocol.ts`   | Upstream frame/usage parsing, tool-call validation, and Responses result builders |
 
-### `src/adapters/` -- Protocol Adapters
+Shared translation issues and policy live in `src/core/translation/`
+(`issue.ts` and `policy.ts`). The Responses signature codec and function-schema
+normalization live in `src/core/responses-upstream/`.
+
+### Slice-Local Protocol Adapters
 
 High-level adapters that wire ingress protocols to the Conversation model and
 CAPI plan builder, then sanitize/map CAPI responses back to the public protocol:
 
-- **`AnthropicMessagesAdapter`** -- Provides `toConversation()`, `toCapiPlan()`, `toTokenCountPayload()`, `fromCapiResponse()`, and `createStreamSerializer()` for the Messages Chat-Completions fallback.
-- **`OpenAIChatAdapter`** -- Provides the request/plan boundary for the public Chat Completions route, plus `fromCapiResponse()` and `serializeStreamChunk()` to remove CAPI-only response fields.
+- **`AnthropicMessagesAdapter`** (`src/slices/messages/translators/anthropic-messages-adapter.ts`) -- Provides `toConversation()`, `toCapiPlan()`, `toTokenCountPayload()`, `fromCapiResponse()`, and `createStreamSerializer()` for the Messages Chat Completions fallback and local token estimation.
+- **`OpenAIChatAdapter`** (`src/slices/chat-completions/openai-chat-adapter.ts`) -- Provides the request/plan boundary for the public Chat Completions route, plus `fromCapiResponse()` and `serializeStreamChunk()` to remove CAPI-only response fields.
 
-### `src/clients/` -- Upstream API Clients
+### `src/targets/` -- Upstream Route Targets
+
+Each `AccountRuntime` owns a stable `RouteTarget`. Its typed `ops` table is
+both the capability check at request admission and the dispatch boundary for
+slices. Per-request signals and recovery records travel in `TargetCallContext`,
+not in mutable target state.
+
+| File | Responsibility |
+|------|----------------|
+| `types.ts`, `capabilities.ts` | Target policy, metadata, and typed operation contract; operation lookup |
+| `factory.ts` | Selects the adapter for a new account runtime |
+| `github-copilot.ts` | GitHub Copilot operations, catalog, and provider hooks |
+| `m365-loki.ts` | M365 Loki Messages and Responses creation, and the Loki catalog |
+| `m365-sbt.ts` | M365 SBT Messages, SBT-specific request shaping, and the static catalog |
+| `m365-shared.ts` | Shared M365 readiness, metadata, and provider request/recovery hooks |
+| `transport.ts`, `queue-registry.ts` | Shared HTTP and streaming transport, one queue per target, and propagation of configured queue options |
+
+### `src/clients/` -- Shared Upstream Primitives
 
 | Client          | Responsibility                                            |
 |-----------------|-----------------------------------------------------------|
-| `CopilotClient` | Main Copilot API client (chat, messages, Responses create/resources/input_tokens, embeddings, models) |
 | `GitHubClient`  | Device code auth, token refresh, user profile             |
 | `VSCodeClient`  | VS Code version detection (used in request headers)       |
 
-`clients/factory.ts` owns configured client/queue creation.
+`clients/factory.ts` coordinates queue option updates and account-scoped model
+cache loading.
 `clients/copilot-token.ts` owns Copilot token acquisition, refresh scheduling,
-and the single-flight on-demand refresh shared by `lib/token.ts` and
-`CopilotClient`.
-`clients/upstream-queue.ts` owns global concurrency, bounded pending depth,
+and the single-flight on-demand refresh shared by `lib/token.ts` and the GitHub
+Copilot target.
+`clients/upstream-queue.ts` owns per-account concurrency, bounded pending depth,
 transient retries, cooldowns, and queue drain scheduling, while
 `clients/upstream-queue-recovery.ts` owns recovery error classes, option
 normalization, `Retry-After` parsing, deadline signals, and effect recording.
 `clients/msc-auth.ts` owns WAM token acquisition, account listing, and interactive
-sign-in. `lib/provider-config.ts` resolves the gateway and credential identity;
-`clients/m365-sbt.ts` owns the static catalog and SBT Messages contract.
+sign-in; `clients/m365-credential.ts` manages credentials for the configured M365
+account. `lib/provider-config.ts` resolves gateway configuration;
+`clients/m365-upstream.ts` normalizes the Loki catalog and defines its fallback,
+and `clients/m365-sbt.ts` owns the static SBT catalog and Messages contract.
 
 ### `src/core/capi/` -- Copilot API Abstraction
 
@@ -273,26 +302,11 @@ direct and do not pass through this model.
 | `cors-policy.ts`            | Loopback-only public CORS; Dashboard, `/token`, and `/usage` are outside it |
 | `peer.ts`                   | Socket peer and loopback hostname checks shared by the Dashboard and credential routes |
 
-Several modules formerly under `src/lib/` were relocated during the consolidation refactor:
-
-- `state.ts` -> decomposed into `src/state/` singletons (no monolithic `AppState` object remains).
-- `responses-emulator-state.ts` -> `src/state/responses-emulator-state.ts`.
+### `src/state/` -- Request-Scoped State
 
 `src/state/account-runtime.ts` binds each request to an account-specific auth
-store, model cache, rate limiter, Responses emulator state, and upstream queue
-selection while keeping existing `~/state` imports stable.
-
-`src/accounts/device-auth.ts` performs isolated device authentication without
-persisting credentials, while `src/accounts/manager.ts` serializes validated
-account additions and default changes before updating the live runtime map.
-- `upstream-request-queue.ts` -> `src/clients/upstream-queue.ts`; `api-config.ts` -> `src/clients/api-config.ts`; `ghe-domain.ts` -> `src/clients/ghe-domain.ts`.
-- `validation/` -> `src/ingest/validation/`.
-- `model-rewrite.ts`, `request-model-policy.ts` -> `src/transform/`.
-- `function-schema.ts` -> `src/translator/responses/function-schema.ts`.
-- `approval.ts` -> `src/guard/approval.ts`.
-- `proxy.ts`, `shell.ts`, `startup-banner.ts` -> `src/cli/`.
-- `async-iterable.ts` (and other small helpers) -> `src/util/`.
-- `rate-limit.ts` -> rate limiting now lives in `src/state/rate-limiter.ts`.
+store, model cache, rate limiter, Responses emulator state, and stable route
+target (including its queue) while keeping `~/state` imports stable.
 
 ### `src/observability/` -- Safe Runtime Projection
 
@@ -339,20 +353,19 @@ prompt content, tool arguments, headers, or raw error messages.
 ```text
 src/
 ├── state/           # Decomposed state singletons (replaced the former global AppState)
-├── pipeline/        # Pipeline runner (runPipeline)
-├── ingest/          # Protocol registry (parse + validate per protocol)
-├── transform/       # Model resolution + payload sanitizers
-├── dispatch/        # Strategy registry
+├── slices/          # Endpoint schemas, transforms, and strategies
+├── pipeline/        # runPipeline, direct runners, model resolution, shared validation
+├── dispatch/        # Strategy registry for slices with per-model selection
 ├── deliver/         # Response delivery + error utilities
 ├── guard/           # Request auth + rate limiting guard
 └── observability/   # Safe operational projection for Dashboard/runtime logs
 ```
 
-These layers co-exist with `src/lib/` and `src/routes/` and provide:
+These layers co-exist with `src/lib/` and provide:
 
 - **A generic pipeline runner** — `src/pipeline/runner.ts` exports `runPipeline()`, which wraps the three core stages (Ingest→Transform→Dispatch) with lifecycle hooks (`afterIngest`, `afterTransform`). Guard is applied separately as an Elysia plugin, and Deliver happens after `runPipeline()` returns. Route handlers call `runPipeline()` instead of orchestrating each stage manually.
 - **Composable alternatives to inline handler logic** — logic that was previously duplicated across route handlers is extracted into named, testable pipeline steps.
-- **Registries instead of hardcoded switch/if-else** — `src/ingest/` and `src/dispatch/` use registry patterns so new protocols and strategies can be added without touching existing handler code.
+- **Slice-owned protocol policy** — each slice supplies its parser and any model policy, plus either a single strategy or a registry for per-model selection. The runner does not select by protocol name.
 - **Decomposed state instead of the global AppState object** — `src/state/` splits the former monolithic `AppState` into focused singleton stores (`authStore`, `configStore`, `modelCache`, `rateLimiter`, `runtimeStore`, `responsesEmulatorState`), each with a single responsibility, all re-exported from `~/state`. No `AppState` interface remains in the codebase. `RuntimeStore` owns request activity; `ConfigStore` exposes typed semantic queries such as `isEmulatorEnabled()`, `isContextManagementEnabled()`, and `getReasoningEffort()`.
 
 ## Test Coverage Layout

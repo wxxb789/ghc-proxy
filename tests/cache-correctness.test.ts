@@ -1,11 +1,10 @@
 import type { CapturedChatCall, CapturedResponsesCall } from './helpers'
-import type { AnthropicResponse } from '~/translator'
 import type { ResponseStreamEvent } from '~/types'
+import type { AnthropicResponse } from '~/types/anthropic'
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
-import { parseResponsesPayload } from '~/ingest/validation'
+import { parseResponsesPayload } from '~/slices/responses/schema'
 import { modelCache } from '~/state'
 import {
   buildGptModel,
@@ -16,24 +15,10 @@ import {
   mockResponses,
   mockStreamingResponse,
   parseSse,
-  restoreStateSnapshot,
-  saveStateSnapshot,
-  setupDefaultTestState,
 } from './helpers'
+import { stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
-const originalCreateChatCompletions = CopilotClient.prototype.createChatCompletions
-const originalCreateResponses = CopilotClient.prototype.createResponses
-const originalState = saveStateSnapshot()
-
-beforeEach(() => {
-  setupDefaultTestState()
-})
-
-afterEach(() => {
-  CopilotClient.prototype.createChatCompletions = originalCreateChatCompletions
-  CopilotClient.prototype.createResponses = originalCreateResponses
-  restoreStateSnapshot(originalState)
-})
+useRouteTestHarness()
 
 describe('cache correctness', () => {
   describe('chat completions path', () => {
@@ -41,29 +26,31 @@ describe('cache correctness', () => {
       const app = createApp()
       const calls: Array<CapturedChatCall> = []
 
-      CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-        id: 'msg_cache_1',
-        object: 'chat.completion',
-        created: 1,
-        model: 'claude-sonnet-4.5',
-        choices: [{
-          index: 0,
-          finish_reason: 'stop',
-          logprobs: null,
-          message: {
-            role: 'assistant',
-            content: 'Hello!',
+      stubCurrentTarget({
+        chatCompletions: mockNonStreamingResponse({
+          id: 'msg_cache_1',
+          object: 'chat.completion',
+          created: 1,
+          model: 'claude-sonnet-4.5',
+          choices: [{
+            index: 0,
+            finish_reason: 'stop',
+            logprobs: null,
+            message: {
+              role: 'assistant',
+              content: 'Hello!',
+            },
+          }],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 10,
+            total_tokens: 110,
+            prompt_tokens_details: {
+              cached_tokens: 80,
+            },
           },
-        }],
-        usage: {
-          prompt_tokens: 100,
-          completion_tokens: 10,
-          total_tokens: 110,
-          prompt_tokens_details: {
-            cached_tokens: 80,
-          },
-        },
-      }, calls)
+        }, calls),
+      })
 
       const response = await app.handle(new Request('http://localhost/v1/messages', {
         method: 'POST',
@@ -88,26 +75,28 @@ describe('cache correctness', () => {
       const app = createApp()
       const calls: Array<CapturedChatCall> = []
 
-      CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-        id: 'msg_cache_2',
-        object: 'chat.completion',
-        created: 1,
-        model: 'claude-sonnet-4.5',
-        choices: [{
-          index: 0,
-          finish_reason: 'stop',
-          logprobs: null,
-          message: {
-            role: 'assistant',
-            content: 'Hello!',
+      stubCurrentTarget({
+        chatCompletions: mockNonStreamingResponse({
+          id: 'msg_cache_2',
+          object: 'chat.completion',
+          created: 1,
+          model: 'claude-sonnet-4.5',
+          choices: [{
+            index: 0,
+            finish_reason: 'stop',
+            logprobs: null,
+            message: {
+              role: 'assistant',
+              content: 'Hello!',
+            },
+          }],
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 10,
+            total_tokens: 110,
           },
-        }],
-        usage: {
-          prompt_tokens: 100,
-          completion_tokens: 10,
-          total_tokens: 110,
-        },
-      }, calls)
+        }, calls),
+      })
 
       const response = await app.handle(new Request('http://localhost/v1/messages', {
         method: 'POST',
@@ -130,26 +119,28 @@ describe('cache correctness', () => {
       const app = createApp()
       const calls: Array<CapturedChatCall> = []
 
-      CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-        id: 'msg_cache_3',
-        object: 'chat.completion',
-        created: 1,
-        model: 'claude-sonnet-4.5',
-        choices: [{
-          index: 0,
-          finish_reason: 'stop',
-          logprobs: null,
-          message: {
-            role: 'assistant',
-            content: 'Done.',
+      stubCurrentTarget({
+        chatCompletions: mockNonStreamingResponse({
+          id: 'msg_cache_3',
+          object: 'chat.completion',
+          created: 1,
+          model: 'claude-sonnet-4.5',
+          choices: [{
+            index: 0,
+            finish_reason: 'stop',
+            logprobs: null,
+            message: {
+              role: 'assistant',
+              content: 'Done.',
+            },
+          }],
+          usage: {
+            prompt_tokens: 200,
+            completion_tokens: 5,
+            total_tokens: 205,
           },
-        }],
-        usage: {
-          prompt_tokens: 200,
-          completion_tokens: 5,
-          total_tokens: 205,
-        },
-      }, calls)
+        }, calls),
+      })
 
       const response = await app.handle(new Request('http://localhost/v1/messages', {
         method: 'POST',
@@ -192,41 +183,43 @@ describe('cache correctness', () => {
       const app = createApp()
       const calls: Array<CapturedChatCall> = []
 
-      CopilotClient.prototype.createChatCompletions = mockStreamingResponse([
-        {
-          id: 'stream_cache_1',
-          object: 'chat.completion.chunk',
-          created: 1,
-          model: 'claude-sonnet-4.5',
-          choices: [{
-            index: 0,
-            delta: { content: 'Hi!' },
-            finish_reason: null,
-            logprobs: null,
-          }],
-        },
-        {
-          id: 'stream_cache_1',
-          object: 'chat.completion.chunk',
-          created: 1,
-          model: 'claude-sonnet-4.5',
-          usage: {
-            prompt_tokens: 90,
-            completion_tokens: 5,
-            total_tokens: 95,
-            prompt_tokens_details: {
-              cached_tokens: 50,
-            },
+      stubCurrentTarget({
+        chatCompletions: mockStreamingResponse([
+          {
+            id: 'stream_cache_1',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'claude-sonnet-4.5',
+            choices: [{
+              index: 0,
+              delta: { content: 'Hi!' },
+              finish_reason: null,
+              logprobs: null,
+            }],
           },
-          choices: [{
-            index: 0,
-            delta: {},
-            finish_reason: 'stop',
-            logprobs: null,
-          }],
-        },
-        '[DONE]',
-      ], calls)
+          {
+            id: 'stream_cache_1',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'claude-sonnet-4.5',
+            usage: {
+              prompt_tokens: 90,
+              completion_tokens: 5,
+              total_tokens: 95,
+              prompt_tokens_details: {
+                cached_tokens: 50,
+              },
+            },
+            choices: [{
+              index: 0,
+              delta: {},
+              finish_reason: 'stop',
+              logprobs: null,
+            }],
+          },
+          '[DONE]',
+        ], calls),
+      })
 
       const response = await app.handle(new Request('http://localhost/v1/messages', {
         method: 'POST',
@@ -269,38 +262,40 @@ describe('cache correctness', () => {
       const calls: Array<CapturedResponsesCall> = []
       modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-5', { supported_endpoints: ['/responses'] })))
 
-      CopilotClient.prototype.createResponses = mockResponses({
-        id: 'resp_cache_1',
-        object: 'response',
-        created_at: 1,
-        model: 'gpt-5',
-        output: [{
-          id: 'msg_1',
-          type: 'message',
-          role: 'assistant',
+      stubCurrentTarget({
+        responses: mockResponses({
+          id: 'resp_cache_1',
+          object: 'response',
+          created_at: 1,
+          model: 'gpt-5',
+          output: [{
+            id: 'msg_1',
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: 'Hello!', annotations: [] }],
+          }],
+          output_text: 'Hello!',
           status: 'completed',
-          content: [{ type: 'output_text', text: 'Hello!', annotations: [] }],
-        }],
-        output_text: 'Hello!',
-        status: 'completed',
-        usage: {
-          input_tokens: 100,
-          output_tokens: 5,
-          total_tokens: 105,
-          input_tokens_details: {
-            cached_tokens: 60,
+          usage: {
+            input_tokens: 100,
+            output_tokens: 5,
+            total_tokens: 105,
+            input_tokens_details: {
+              cached_tokens: 60,
+            },
           },
-        },
-        error: null,
-        incomplete_details: null,
-        instructions: null,
-        metadata: null,
-        parallel_tool_calls: true,
-        temperature: null,
-        tool_choice: 'auto',
-        tools: [],
-        top_p: null,
-      }, calls)
+          error: null,
+          incomplete_details: null,
+          instructions: null,
+          metadata: null,
+          parallel_tool_calls: true,
+          temperature: null,
+          tool_choice: 'auto',
+          tools: [],
+          top_p: null,
+        }, calls),
+      })
 
       const response = await app.handle(new Request('http://localhost/v1/messages', {
         method: 'POST',
@@ -326,130 +321,132 @@ describe('cache correctness', () => {
       const calls: Array<CapturedResponsesCall> = []
       modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-5', { supported_endpoints: ['/responses'] })))
 
-      CopilotClient.prototype.createResponses = mockResponses((async function* () {
-        yield {
-          event: 'response.created',
-          data: JSON.stringify({
-            type: 'response.created',
-            sequence_number: 1,
-            response: {
-              id: 'resp_stream_cache_1',
-              object: 'response',
-              created_at: 1,
-              model: 'gpt-5',
-              output: [],
-              output_text: '',
-              status: 'in_progress',
-              usage: {
-                input_tokens: 100,
-                output_tokens: 0,
-                total_tokens: 100,
-                input_tokens_details: {
-                  cached_tokens: 70,
+      stubCurrentTarget({
+        responses: mockResponses((async function* () {
+          yield {
+            event: 'response.created',
+            data: JSON.stringify({
+              type: 'response.created',
+              sequence_number: 1,
+              response: {
+                id: 'resp_stream_cache_1',
+                object: 'response',
+                created_at: 1,
+                model: 'gpt-5',
+                output: [],
+                output_text: '',
+                status: 'in_progress',
+                usage: {
+                  input_tokens: 100,
+                  output_tokens: 0,
+                  total_tokens: 100,
+                  input_tokens_details: {
+                    cached_tokens: 70,
+                  },
                 },
+                error: null,
+                incomplete_details: null,
+                instructions: null,
+                metadata: null,
+                parallel_tool_calls: true,
+                temperature: null,
+                tool_choice: 'auto',
+                tools: [],
+                top_p: null,
               },
-              error: null,
-              incomplete_details: null,
-              instructions: null,
-              metadata: null,
-              parallel_tool_calls: true,
-              temperature: null,
-              tool_choice: 'auto',
-              tools: [],
-              top_p: null,
-            },
-          } satisfies ResponseStreamEvent),
-        }
-        yield {
-          event: 'response.output_item.added',
-          data: JSON.stringify({
-            type: 'response.output_item.added',
-            sequence_number: 2,
-            output_index: 0,
-            item: {
-              id: 'msg_1',
-              type: 'message',
-              role: 'assistant',
-              status: 'in_progress',
-              content: [],
-            },
-          } satisfies ResponseStreamEvent),
-        }
-        yield {
-          event: 'response.output_text.delta',
-          data: JSON.stringify({
-            type: 'response.output_text.delta',
-            sequence_number: 3,
-            output_index: 0,
-            content_index: 0,
-            delta: 'Hello!',
-          } as ResponseStreamEvent),
-        }
-        yield {
-          event: 'response.output_text.done',
-          data: JSON.stringify({
-            type: 'response.output_text.done',
-            sequence_number: 4,
-            output_index: 0,
-            content_index: 0,
-            text: 'Hello!',
-          } as ResponseStreamEvent),
-        }
-        yield {
-          event: 'response.output_item.done',
-          data: JSON.stringify({
-            type: 'response.output_item.done',
-            sequence_number: 5,
-            output_index: 0,
-            item: {
-              id: 'msg_1',
-              type: 'message',
-              role: 'assistant',
-              status: 'completed',
-              content: [{ type: 'output_text', text: 'Hello!', annotations: [] }],
-            },
-          } satisfies ResponseStreamEvent),
-        }
-        yield {
-          event: 'response.completed',
-          data: JSON.stringify({
-            type: 'response.completed',
-            sequence_number: 6,
-            response: {
-              id: 'resp_stream_cache_1',
-              object: 'response',
-              created_at: 1,
-              model: 'gpt-5',
-              output: [{
+            } satisfies ResponseStreamEvent),
+          }
+          yield {
+            event: 'response.output_item.added',
+            data: JSON.stringify({
+              type: 'response.output_item.added',
+              sequence_number: 2,
+              output_index: 0,
+              item: {
+                id: 'msg_1',
+                type: 'message',
+                role: 'assistant',
+                status: 'in_progress',
+                content: [],
+              },
+            } satisfies ResponseStreamEvent),
+          }
+          yield {
+            event: 'response.output_text.delta',
+            data: JSON.stringify({
+              type: 'response.output_text.delta',
+              sequence_number: 3,
+              output_index: 0,
+              content_index: 0,
+              delta: 'Hello!',
+            } as ResponseStreamEvent),
+          }
+          yield {
+            event: 'response.output_text.done',
+            data: JSON.stringify({
+              type: 'response.output_text.done',
+              sequence_number: 4,
+              output_index: 0,
+              content_index: 0,
+              text: 'Hello!',
+            } as ResponseStreamEvent),
+          }
+          yield {
+            event: 'response.output_item.done',
+            data: JSON.stringify({
+              type: 'response.output_item.done',
+              sequence_number: 5,
+              output_index: 0,
+              item: {
                 id: 'msg_1',
                 type: 'message',
                 role: 'assistant',
                 status: 'completed',
                 content: [{ type: 'output_text', text: 'Hello!', annotations: [] }],
-              }],
-              output_text: 'Hello!',
-              status: 'completed',
-              usage: {
-                input_tokens: 100,
-                output_tokens: 5,
-                total_tokens: 105,
-                input_tokens_details: {
-                  cached_tokens: 70,
-                },
               },
-              error: null,
-              incomplete_details: null,
-              instructions: null,
-              metadata: null,
-              parallel_tool_calls: true,
-              temperature: null,
-              tool_choice: 'auto',
-              tools: [],
-              top_p: null,
-            },
-          } satisfies ResponseStreamEvent),
-        }
-      })(), calls)
+            } satisfies ResponseStreamEvent),
+          }
+          yield {
+            event: 'response.completed',
+            data: JSON.stringify({
+              type: 'response.completed',
+              sequence_number: 6,
+              response: {
+                id: 'resp_stream_cache_1',
+                object: 'response',
+                created_at: 1,
+                model: 'gpt-5',
+                output: [{
+                  id: 'msg_1',
+                  type: 'message',
+                  role: 'assistant',
+                  status: 'completed',
+                  content: [{ type: 'output_text', text: 'Hello!', annotations: [] }],
+                }],
+                output_text: 'Hello!',
+                status: 'completed',
+                usage: {
+                  input_tokens: 100,
+                  output_tokens: 5,
+                  total_tokens: 105,
+                  input_tokens_details: {
+                    cached_tokens: 70,
+                  },
+                },
+                error: null,
+                incomplete_details: null,
+                instructions: null,
+                metadata: null,
+                parallel_tool_calls: true,
+                temperature: null,
+                tool_choice: 'auto',
+                tools: [],
+                top_p: null,
+              },
+            } satisfies ResponseStreamEvent),
+          }
+        })(), calls),
+      })
 
       const response = await app.handle(new Request('http://localhost/v1/messages', {
         method: 'POST',
@@ -481,35 +478,37 @@ describe('cache correctness', () => {
       const calls: Array<CapturedResponsesCall> = []
       modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-5', { supported_endpoints: ['/responses'] })))
 
-      CopilotClient.prototype.createResponses = mockResponses({
-        id: 'resp_cache_2',
-        object: 'response',
-        created_at: 1,
-        model: 'gpt-5',
-        output: [{
-          id: 'msg_1',
-          type: 'message',
-          role: 'assistant',
+      stubCurrentTarget({
+        responses: mockResponses({
+          id: 'resp_cache_2',
+          object: 'response',
+          created_at: 1,
+          model: 'gpt-5',
+          output: [{
+            id: 'msg_1',
+            type: 'message',
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: 'Hello!', annotations: [] }],
+          }],
+          output_text: 'Hello!',
           status: 'completed',
-          content: [{ type: 'output_text', text: 'Hello!', annotations: [] }],
-        }],
-        output_text: 'Hello!',
-        status: 'completed',
-        usage: {
-          input_tokens: 50,
-          output_tokens: 5,
-          total_tokens: 55,
-        },
-        error: null,
-        incomplete_details: null,
-        instructions: null,
-        metadata: null,
-        parallel_tool_calls: true,
-        temperature: null,
-        tool_choice: 'auto',
-        tools: [],
-        top_p: null,
-      }, calls)
+          usage: {
+            input_tokens: 50,
+            output_tokens: 5,
+            total_tokens: 55,
+          },
+          error: null,
+          incomplete_details: null,
+          instructions: null,
+          metadata: null,
+          parallel_tool_calls: true,
+          temperature: null,
+          tool_choice: 'auto',
+          tools: [],
+          top_p: null,
+        }, calls),
+      })
 
       const response = await app.handle(new Request('http://localhost/v1/messages', {
         method: 'POST',
@@ -535,26 +534,28 @@ describe('cache correctness', () => {
       const calls: Array<CapturedChatCall> = []
       modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-4o')))
 
-      CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-        id: 'msg_gpt_1',
-        object: 'chat.completion',
-        created: 1,
-        model: 'gpt-4o',
-        choices: [{
-          index: 0,
-          finish_reason: 'stop',
-          logprobs: null,
-          message: {
-            role: 'assistant',
-            content: 'Hello!',
+      stubCurrentTarget({
+        chatCompletions: mockNonStreamingResponse({
+          id: 'msg_gpt_1',
+          object: 'chat.completion',
+          created: 1,
+          model: 'gpt-4o',
+          choices: [{
+            index: 0,
+            finish_reason: 'stop',
+            logprobs: null,
+            message: {
+              role: 'assistant',
+              content: 'Hello!',
+            },
+          }],
+          usage: {
+            prompt_tokens: 50,
+            completion_tokens: 5,
+            total_tokens: 55,
           },
-        }],
-        usage: {
-          prompt_tokens: 50,
-          completion_tokens: 5,
-          total_tokens: 55,
-        },
-      }, calls)
+        }, calls),
+      })
 
       const response = await app.handle(new Request('http://localhost/v1/messages', {
         method: 'POST',
@@ -599,47 +600,37 @@ describe('cache correctness', () => {
 // 400 "not supported on this model".
 
 describe('gpt-5.6 explicit prompt caching', () => {
-  const originalCreateResponses = CopilotClient.prototype.createResponses
-  const stateSnapshot = saveStateSnapshot()
-
-  beforeEach(() => {
-    setupDefaultTestState()
-  })
-
-  afterEach(() => {
-    CopilotClient.prototype.createResponses = originalCreateResponses
-    restoreStateSnapshot(stateSnapshot)
-  })
-
   function mockWithUsage(
     usage: Record<string, unknown>,
     calls: Array<CapturedResponsesCall>,
   ) {
-    CopilotClient.prototype.createResponses = mockResponses({
-      id: 'resp_cw',
-      object: 'response',
-      created_at: 1,
-      model: 'gpt-5.6-terra',
-      output: [{
-        id: 'msg_1',
-        type: 'message',
-        role: 'assistant',
+    stubCurrentTarget({
+      responses: mockResponses({
+        id: 'resp_cw',
+        object: 'response',
+        created_at: 1,
+        model: 'gpt-5.6-terra',
+        output: [{
+          id: 'msg_1',
+          type: 'message',
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text: 'ok', annotations: [] }],
+        }],
+        output_text: 'ok',
         status: 'completed',
-        content: [{ type: 'output_text', text: 'ok', annotations: [] }],
-      }],
-      output_text: 'ok',
-      status: 'completed',
-      usage,
-      error: null,
-      incomplete_details: null,
-      instructions: null,
-      metadata: null,
-      parallel_tool_calls: true,
-      temperature: null,
-      tool_choice: 'auto',
-      tools: [],
-      top_p: null,
-    } as never, calls)
+        usage,
+        error: null,
+        incomplete_details: null,
+        instructions: null,
+        metadata: null,
+        parallel_tool_calls: true,
+        temperature: null,
+        tool_choice: 'auto',
+        tools: [],
+        top_p: null,
+      } as never, calls),
+    })
   }
 
   test('maps cache_write_tokens to Anthropic cache_creation_input_tokens', async () => {

@@ -70,6 +70,7 @@ export interface ConversationTool {
   name: string
   description?: string
   inputSchema: Record<string, unknown>
+  strict?: boolean
 }
 
 export type ConversationToolChoice
@@ -80,6 +81,20 @@ export type ConversationThinkingConfig
   = | { type: 'disabled' }
     | { type: 'adaptive' }
     | { type: 'enabled', budgetTokens: number }
+
+export interface ConversationResponseFormatJsonSchema {
+  type: 'json_schema'
+  json_schema: {
+    name: string
+    schema: Record<string, unknown>
+    description?: string
+    strict?: boolean
+  }
+}
+
+export type ConversationResponseFormat
+  = | { type: 'json_object' }
+    | ConversationResponseFormatJsonSchema
 
 /**
  * Caller-supplied completion parameters preserved across the adapter pipeline.
@@ -93,7 +108,8 @@ export interface CompletionOptions {
   presencePenalty?: number
   logitBias?: Record<string, number>
   logprobs?: boolean
-  responseFormat?: { type: 'json_object' }
+  responseFormat?: ConversationResponseFormat
+  parallelToolCalls?: boolean
   seed?: number
   /** Explicit reasoning effort. Overrides value inferred from thinking.budgetTokens. */
   reasoningEffort?: ReasoningEffort

@@ -1,8 +1,6 @@
 import os from 'node:os'
 import { beforeEach, describe, expect, mock, test } from 'bun:test'
 
-import { HTTPError } from '../src/lib/error'
-
 const mockConsola = {
   info: mock(() => {}),
   debug: mock(() => {}),
@@ -53,6 +51,8 @@ await mock.module('../src/clients/github-client', () => ({
 }))
 
 const { GitHubClient } = await import('../src/clients/github-client')
+// Load after shared mocks so the error class is the same one the retry policy sees.
+const { HTTPError } = await import('../src/lib/error')
 const { refreshCopilotToken } = await import('../src/lib/token')
 const { authStore, modelCache } = await import('../src/state')
 

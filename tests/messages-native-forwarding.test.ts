@@ -2,16 +2,16 @@ import type { CapturedMessagesCall } from './helpers'
 
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { getCachedConfig } from '~/lib/config'
-import { sanitizeNativeMessagesPayloadForCopilot } from '~/routes/messages/strategies/native-messages'
-import { processAnthropicBetaHeader } from '~/transform/beta-headers'
+import { processAnthropicBetaHeader } from '~/slices/messages/beta-headers'
+import { sanitizeNativeMessagesPayloadForCopilot } from '~/slices/messages/strategies/native-messages'
 import { createApp, mockMessages } from './helpers'
 import {
   buildAnthropicReply,
   buildModelWithEndpoints,
   cacheModels,
   postJson,
+  stubCurrentTarget,
   useRouteTestHarness,
 } from './helpers/route-harness'
 
@@ -20,7 +20,7 @@ useRouteTestHarness()
 function setupNative(modelId: string, mutate?: Parameters<typeof buildModelWithEndpoints>[2]) {
   const calls: Array<CapturedMessagesCall> = []
   cacheModels(buildModelWithEndpoints(modelId, ['/v1/messages'], mutate))
-  CopilotClient.prototype.createMessages = mockMessages(buildAnthropicReply(modelId, 'native'), calls)
+  stubCurrentTarget({ messages: mockMessages(buildAnthropicReply(modelId, 'native'), calls) })
   const post = (body: Record<string, unknown> = {}) => postJson(createApp(), '/v1/messages', {
     model: modelId,
     max_tokens: 256,

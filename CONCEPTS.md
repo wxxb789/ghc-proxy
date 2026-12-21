@@ -69,10 +69,19 @@ The strategy that translates an Anthropic Messages request into an OpenAI Chat C
 
 ### Route target
 A named entry in the hostname routing table that owns one upstream, its
-credential source, its model catalog, and its token lifecycle. GitHub accounts
-and the M365 Copilot gateway are both route targets, so a process can serve
-their requests side by side on one listener. Target identity is stable; the
-hostname that reaches it is editable.
+credential source, its model catalog, its token lifecycle, its independent
+upstream concurrency queue, its admission policy, and the set of upstream
+operations it serves. GitHub Copilot, M365 Loki, and M365 SBT are distinct
+route-target adapters behind one seam, so a process can serve them side by side
+on one listener without leaking upstream branches into routes or gates. Target
+identity is stable; the hostname that reaches it is editable, and reconfiguring
+an account's endpoint rebinds the runtime's target atomically.
+
+### Upstream operation capability
+A slot in a [[Route target]]'s operation table (`ops`). Presence of a capability
+key is the single source of truth for both entry admission and request dispatch:
+a target that omits an operation refuses that path at entry before any upstream
+call or readiness check, so admission gates and dispatch cannot drift.
 
 ### Hostname account selection
 The optional process-entry decision that maps the request URL's normalized DNS

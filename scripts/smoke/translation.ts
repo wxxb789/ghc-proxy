@@ -15,7 +15,7 @@
 
 import { events } from 'fetch-event-stream'
 
-import { AnthropicMessagesAdapter } from '~/adapters'
+import { AnthropicMessagesAdapter } from '~/slices/messages/translators/anthropic-messages-adapter'
 import { hasFlag } from '../lib/probe-args'
 
 const BASE_URL = 'http://localhost:4142'

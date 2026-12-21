@@ -15,7 +15,7 @@ import {
   setTargetAvailability,
 } from '~/state/account-runtime'
 
-import { createTestBroker, LOKI } from './helpers/m365'
+import { createTestBroker, LOKI, SBT } from './helpers/m365'
 
 const loopbackServer = {
   requestIP: () => ({ address: '127.0.0.1' }),
@@ -130,6 +130,22 @@ describe('per-target gates', () => {
     expect(refusal?.status).toBe(400)
     await expect(refusal!.json()).resolves.toMatchObject({
       error: { message: expect.stringContaining('/v1/messages') },
+    })
+  })
+
+  test('refuses both Responses creation paths for SBT while admitting Messages', async () => {
+    setProviderConfigForTests({ m365: { endpoints: [SBT] } })
+    const m365 = activate('m365-only')
+
+    await runWithAccountRuntime(m365, async () => {
+      for (const pathname of ['/responses', '/v1/responses']) {
+        const refusal = await enforceTargetGates(requestTo('m365.localhost', pathname), loopbackServer)
+        expect(refusal?.status).toBe(400)
+        await expect(refusal!.json()).resolves.toEqual({
+          error: { message: expect.stringContaining('/v1/messages'), type: 'invalid_request_error' },
+        })
+      }
+      await expect(enforceTargetGates(requestTo('m365.localhost', '/v1/messages'), loopbackServer)).resolves.toBeUndefined()
     })
   })
 
@@ -255,7 +271,10 @@ interface RouteCase { method: string, path: string }
 // `OPTIONS /*` is the CORS catch-all, not a path a client names.
 const registeredRoutes: Array<RouteCase> = createServer().routes.filter(route => !route.path.includes('*')).map(route => ({ method: route.method, path: route.path.replaceAll(/:\w+/g, 'x') }))
 
-describe('M365 allow-list over every registered route', () => {
+describe('M365 Loki allow-list over every registered route', () => {
+  beforeEach(() => setProviderConfigForTests({ m365: { endpoints: [LOKI] } }))
+  afterEach(() => setProviderConfigForTests())
+
   test('enumerates the proxy-specific routes it must refuse', () => {
     const paths = registeredRoutes.map(route => route.path)
     expect(paths).toEqual(expect.arrayContaining([

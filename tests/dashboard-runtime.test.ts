@@ -3,9 +3,8 @@ import type { CapturedMessagesCall, CapturedResponsesCall } from './helpers'
 
 import { Buffer } from 'node:buffer'
 import { createConnection } from 'node:net'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { getCachedConfig } from '~/lib/config'
 import { listenRuntimeServer } from '~/lib/server-runtime'
 import { createServer } from '~/server'
@@ -15,43 +14,12 @@ import {
   buildGptModel,
   buildModelsResponse,
   buildResponsesResult,
-  clearConfig,
   mockMessages,
   mockResponses,
-  restoreStateSnapshot,
-  saveStateSnapshot,
-  setupDefaultTestState,
 } from './helpers'
+import { stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
-let snapshot: ReturnType<typeof saveStateSnapshot>
-let createChatCompletions: typeof CopilotClient.prototype.createChatCompletions
-let createEmbeddings: typeof CopilotClient.prototype.createEmbeddings
-let createMessages: typeof CopilotClient.prototype.createMessages
-let createResponses: typeof CopilotClient.prototype.createResponses
-let getResponse: typeof CopilotClient.prototype.getResponse
-
-beforeEach(() => {
-  snapshot = saveStateSnapshot()
-  createChatCompletions = CopilotClient.prototype.createChatCompletions
-  createEmbeddings = CopilotClient.prototype.createEmbeddings
-  createMessages = CopilotClient.prototype.createMessages
-  createResponses = CopilotClient.prototype.createResponses
-  getResponse = CopilotClient.prototype.getResponse
-  clearConfig()
-  setupDefaultTestState()
-  runtimeStore.requests.reset()
-})
-
-afterEach(() => {
-  CopilotClient.prototype.createChatCompletions = createChatCompletions
-  CopilotClient.prototype.createEmbeddings = createEmbeddings
-  CopilotClient.prototype.createMessages = createMessages
-  CopilotClient.prototype.createResponses = createResponses
-  CopilotClient.prototype.getResponse = getResponse
-  runtimeStore.requests.reset()
-  clearConfig()
-  restoreStateSnapshot(snapshot)
-})
+useRouteTestHarness({ resetRequests: true })
 
 async function settleResponse(response: Response): Promise<void> {
   await response.text()
@@ -128,10 +96,12 @@ describe('dashboard request lifecycle', () => {
       responsesApiAutoContextManagement: true,
       responsesApiContextManagementModels: ['gpt-5.6-sol'],
     })
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildResponsesResult({ model: 'gpt-5.6-sol', status: 'completed' }),
-      calls,
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildResponsesResult({ model: 'gpt-5.6-sol', status: 'completed' }),
+        calls,
+      ),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/responses', {
       method: 'POST',
@@ -178,10 +148,12 @@ describe('dashboard request lifecycle', () => {
     modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-5.6-sol', {
       supported_endpoints: ['/responses'],
     })))
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildResponsesResult({ model: 'gpt-5.6-sol', status: 'completed' }),
-      calls,
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildResponsesResult({ model: 'gpt-5.6-sol', status: 'completed' }),
+        calls,
+      ),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/responses', {
       method: 'POST',
@@ -229,10 +201,12 @@ describe('dashboard request lifecycle', () => {
       supported_endpoints: ['/responses'],
     })))
     Object.assign(getCachedConfig(), { responsesApiAutoCompactInput: true })
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildResponsesResult({ model: 'gpt-5.6-sol', status: 'completed' }),
-      calls,
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildResponsesResult({ model: 'gpt-5.6-sol', status: 'completed' }),
+        calls,
+      ),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/responses', {
       method: 'POST',
@@ -265,10 +239,12 @@ describe('dashboard request lifecycle', () => {
       supported_endpoints: ['/v1/messages'],
     })))
     Object.assign(getCachedConfig(), { responsesApiAutoCompactInput: true })
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildResponsesResult({ model: 'gpt-5.6-sol', status: 'completed' }),
-      calls,
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildResponsesResult({ model: 'gpt-5.6-sol', status: 'completed' }),
+        calls,
+      ),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/responses', {
       method: 'POST',
@@ -297,16 +273,18 @@ describe('dashboard request lifecycle', () => {
     modelCache.cacheModels(buildModelsResponse(buildGptModel('claude-sonnet-4.5', {
       supported_endpoints: ['/v1/messages'],
     })))
-    CopilotClient.prototype.createMessages = mockMessages({
-      id: 'msg_1',
-      type: 'message',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'ok' }],
-      model: 'claude-sonnet-4.5',
-      stop_reason: 'end_turn',
-      stop_sequence: null,
-      usage: { input_tokens: 1, output_tokens: 1 },
-    }, calls)
+    stubCurrentTarget({
+      messages: mockMessages({
+        id: 'msg_1',
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'ok' }],
+        model: 'claude-sonnet-4.5',
+        stop_reason: 'end_turn',
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }, calls),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/messages', {
       method: 'POST',
@@ -336,14 +314,16 @@ describe('dashboard request lifecycle', () => {
       supported_endpoints: ['/responses'],
     })
     modelCache.cacheModels(buildModelsResponse(model))
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildResponsesResult({
-        model: 'gpt-5.6-sol',
-        status: 'failed',
-        error: { message: 'raw upstream detail' },
-      }),
-      [],
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildResponsesResult({
+          model: 'gpt-5.6-sol',
+          status: 'failed',
+          error: { message: 'raw upstream detail' },
+        }),
+        [],
+      ),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/responses', {
       method: 'POST',
@@ -365,14 +345,16 @@ describe('dashboard request lifecycle', () => {
     modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-5.6-sol', {
       supported_endpoints: ['/responses'],
     })))
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildResponsesResult({
-        model: 'gpt-5.6-sol',
-        status: 'failed',
-        error: { message: 'raw translated upstream detail' },
-      }),
-      [],
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildResponsesResult({
+          model: 'gpt-5.6-sol',
+          status: 'failed',
+          error: { message: 'raw translated upstream detail' },
+        }),
+        [],
+      ),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/messages', {
       method: 'POST',
@@ -402,10 +384,12 @@ describe('dashboard request lifecycle', () => {
     modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-5.6-sol', {
       supported_endpoints: ['/responses'],
     })))
-    CopilotClient.prototype.createResponses = mockResponses(
-      createTerminalLessResponsesStream(),
-      [],
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        createTerminalLessResponsesStream(),
+        [],
+      ),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/responses', {
       method: 'POST',
@@ -432,10 +416,12 @@ describe('dashboard request lifecycle', () => {
     modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-5.6-sol', {
       supported_endpoints: ['/responses'],
     })))
-    CopilotClient.prototype.createResponses = mockResponses(
-      createTerminalLessResponsesStream(),
-      [],
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        createTerminalLessResponsesStream(),
+        [],
+      ),
+    })
 
     const response = await createServer().handle(new Request('http://localhost/v1/messages', {
       method: 'POST',
@@ -473,25 +459,27 @@ describe('dashboard request lifecycle', () => {
     const streamStarted = new Promise<void>((resolve) => {
       markStreamStarted = resolve
     })
-    CopilotClient.prototype.createChatCompletions = (() => Promise.resolve((async function* () {
-      markStreamStarted?.()
-      yield {
-        data: JSON.stringify({
-          id: 'stream_1',
-          object: 'chat.completion.chunk',
-          created: 1,
-          model: 'gpt-5.6-sol',
-          choices: [{
-            index: 0,
-            delta: { content: 'hello' },
-            finish_reason: null,
-            logprobs: null,
-          }],
-        }),
-      }
-      await streamGate
-      throw new Error('raw upstream stream secret')
-    })())) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: () => Promise.resolve((async function* () {
+        markStreamStarted?.()
+        yield {
+          data: JSON.stringify({
+            id: 'stream_1',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'gpt-5.6-sol',
+            choices: [{
+              index: 0,
+              delta: { content: 'hello' },
+              finish_reason: null,
+              logprobs: null,
+            }],
+          }),
+        }
+        await streamGate
+        throw new Error('raw upstream stream secret')
+      })()),
+    })
 
     const listener = await listenRuntimeServer(createServer(), { hostname: '127.0.0.1', port: 0 })
     try {
@@ -543,32 +531,34 @@ describe('dashboard request lifecycle', () => {
     const cancelled = new Promise<void>((resolve) => {
       markCancelled = resolve
     })
-    CopilotClient.prototype.createChatCompletions = ((_payload, options) => {
-      const signal = options?.signal
-      return Promise.resolve((async function* () {
-        yield {
-          data: JSON.stringify({
-            id: 'stream_abort',
-            object: 'chat.completion.chunk',
-            created: 1,
-            model: 'gpt-5.6-sol',
-            choices: [{
-              index: 0,
-              delta: { content: 'hello' },
-              finish_reason: null,
-              logprobs: null,
-            }],
-          }),
-        }
-        if (!signal?.aborted) {
-          await new Promise<void>((resolve) => {
-            signal?.addEventListener('abort', () => resolve(), { once: true })
-          })
-        }
-        markCancelled?.()
-        throw signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError')
-      })())
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: (_payload, options) => {
+        const signal = options?.signal
+        return Promise.resolve((async function* () {
+          yield {
+            data: JSON.stringify({
+              id: 'stream_abort',
+              object: 'chat.completion.chunk',
+              created: 1,
+              model: 'gpt-5.6-sol',
+              choices: [{
+                index: 0,
+                delta: { content: 'hello' },
+                finish_reason: null,
+                logprobs: null,
+              }],
+            }),
+          }
+          if (!signal?.aborted) {
+            await new Promise<void>((resolve) => {
+              signal?.addEventListener('abort', () => resolve(), { once: true })
+            })
+          }
+          markCancelled?.()
+          throw signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError')
+        })())
+      },
+    })
 
     const listener = await listenRuntimeServer(createServer(), { hostname: '127.0.0.1', port: 0 })
     try {
@@ -636,19 +626,21 @@ describe('dashboard request lifecycle', () => {
     const cancelled = new Promise<void>((resolve) => {
       markCancelled = resolve
     })
-    CopilotClient.prototype.createChatCompletions = (async (_payload, options) => {
-      const signal = options?.signal
-      if (!signal)
-        throw new Error('no signal reached the client')
-      markStarted?.()
-      if (!signal.aborted) {
-        await new Promise<void>((resolve) => {
-          signal.addEventListener('abort', () => resolve(), { once: true })
-        })
-      }
-      markCancelled?.()
-      throw signal.reason
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async (_payload, options) => {
+        const signal = options?.signal
+        if (!signal)
+          throw new Error('no signal reached the client')
+        markStarted?.()
+        if (!signal.aborted) {
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          })
+        }
+        markCancelled?.()
+        throw signal.reason
+      },
+    })
 
     const controller = new AbortController()
     const responsePromise = createServer().handle(new Request('http://localhost/v1/chat/completions', {
@@ -689,18 +681,20 @@ describe('dashboard request lifecycle', () => {
     const started = new Promise<void>((resolve) => {
       markStarted = resolve
     })
-    CopilotClient.prototype.createEmbeddings = (async (_payload, options) => {
-      const signal = options?.signal
-      if (!signal)
-        throw new Error('no signal reached the client')
-      markStarted?.()
-      if (!signal.aborted) {
-        await new Promise<void>((resolve) => {
-          signal.addEventListener('abort', () => resolve(), { once: true })
-        })
-      }
-      throw signal.reason
-    }) as typeof CopilotClient.prototype.createEmbeddings
+    stubCurrentTarget({
+      embeddings: async (_payload, options) => {
+        const signal = options?.signal
+        if (!signal)
+          throw new Error('no signal reached the client')
+        markStarted?.()
+        if (!signal.aborted) {
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          })
+        }
+        throw signal.reason
+      },
+    })
 
     const controller = new AbortController()
     const responsePromise = createServer().handle(new Request('http://localhost/v1/embeddings', {
@@ -730,18 +724,22 @@ describe('dashboard request lifecycle', () => {
     const started = new Promise<void>((resolve) => {
       markStarted = resolve
     })
-    CopilotClient.prototype.getResponse = (async (_responseId, options) => {
-      const signal = options?.signal
-      if (!signal)
-        throw new Error('no signal reached the client')
-      markStarted?.()
-      if (!signal.aborted) {
-        await new Promise<void>((resolve) => {
-          signal.addEventListener('abort', () => resolve(), { once: true })
-        })
-      }
-      throw signal.reason
-    }) as typeof CopilotClient.prototype.getResponse
+    stubCurrentTarget({
+      responseResources: {
+        retrieve: async (_responseId, _params, options) => {
+          const signal = options?.signal
+          if (!signal)
+            throw new Error('no signal reached the client')
+          markStarted?.()
+          if (!signal.aborted) {
+            await new Promise<void>((resolve) => {
+              signal.addEventListener('abort', () => resolve(), { once: true })
+            })
+          }
+          throw signal.reason
+        },
+      },
+    })
 
     const controller = new AbortController()
     const responsePromise = createServer().handle(new Request(

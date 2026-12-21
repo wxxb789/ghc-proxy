@@ -2,7 +2,8 @@
 
 The M365 route target uses a Microsoft work account through Windows Web Account
 Manager (WAM). It can run beside GitHub targets or alone with
-`start --upstream m365`. It does not use GitHub credentials.
+`start --upstream m365`. It does not use GitHub credentials. Each M365 account
+runtime owns its selected Loki or SBT adapter and an isolated upstream queue.
 
 ## Provider configuration
 
@@ -60,8 +61,12 @@ no tenant match. Sign in or choose the home account ID in the Dashboard if the
 broker cannot select a unique account. Dashboard account changes replace the
 active route target and persist the selection; removal does not sign out the
 Windows account. Broker tokens are cached in memory by application, scope,
-tenant and account selectors. A gateway 401 triggers one forced refresh and
-retry; subsequent failures are returned to the caller.
+tenant and account selectors. A gateway `401` triggers one forced refresh and
+retry; a second `401` is returned to the caller.
+
+The Loki and SBT adapters in `src/targets/` share WAM request and recovery
+hooks (`m365-shared.ts`). Those hooks handle authentication refresh; the
+shared transport handles queueing, capacity recovery, and streaming.
 
 ## Protocols
 
@@ -128,9 +133,12 @@ gateway rejects `stream: null` with `400 {"code":"invalid_body"}` ("stream must
 be a boolean"), so the shared Responses upstream tail
 (`shapeResponsesUpstreamPayload`) omits a null `stream` on both paths.
 
-`src/clients/m365-upstream.ts` retains a static catalog for transient discovery
-failures. It lists the verified Claude models only; the GPT ids change with the
-gateway and have no measured limits, so they appear only from a live catalog.
+Loki catalog refreshes use `src/targets/m365-loki.ts`; bootstrap and readiness
+recovery use `src/accounts/target-runtime.ts`. On a discovery outage during
+initialization, the latter uses the fallback catalog in
+`src/clients/m365-upstream.ts`. It lists the verified Claude models only; the
+GPT ids change with the gateway and have no measured limits, so they appear
+only from a live catalog.
 A catalog 401/403 is an authorization failure, not a discovery outage:
 initialization and later metadata refreshes retain `unavailable` and ask the
 operator to select an account with gateway access and a Copilot subscription.
@@ -188,15 +196,18 @@ target rather than the process:
   `127.0.0.1` only.
 
 After the loopback check, `enforceTargetGates` (`src/lib/target-gates.ts`)
-applies an allow-list to the path, with one trailing slash dropped:
+maps the path, with one trailing slash dropped, to a capability in the
+selected target's typed `ops` table. That table also drives dispatch: Loki
+provides `messages` and `responses`, while SBT provides `messages` only.
+An unsupported path is refused before any readiness check.
 
 | Path | Decision |
 |------|----------|
-| `/v1/messages`, `/v1/messages/count_tokens` | Inference: admitted while the target is available |
-| `/responses`, `/v1/responses` | Inference (Responses creation): supported on Loki, not SBT |
+| `/v1/messages`, `/v1/messages/count_tokens` | Admitted on either protocol when the target is ready |
+| `/responses`, `/v1/responses` | Responses creation: Loki checks readiness; SBT returns an OpenAI-format `400` directing callers to `/v1/messages` |
 | `/`, `/health`, `/models`, `/v1/models` | Not inference: continue to their handlers |
 | `/dashboard`, `/dashboard/...` | Not inference: continue to the Dashboard guard |
-| Anything else | `400` naming `/v1/messages` and `/v1/responses` |
+| Anything else | `400` listing supported inference endpoints: `/v1/messages` and `/v1/responses` for Loki, `/v1/messages` for SBT |
 
 "Anything else" covers Chat Completions, Responses resources (retrieve,
 delete, `input_items`, `input_tokens`), Embeddings, Decisions (`/decisions`,
@@ -204,12 +215,15 @@ delete, `input_items`, `input_tokens`), Embeddings, Decisions (`/decisions`,
 Microsoft delegated credential, so `/token` would hand it to any local caller,
 and `/usage` would call GitHub's quota endpoint without a GitHub credential
 (the M365 target has none). A route added to `src/server.ts` later is refused
-here until it is added to the allow-list on purpose; `tests/target-gates.test.ts`
-checks every registered route of the real server against the list.
+here unless its path is mapped to an admitted capability or explicitly
+exempted. `tests/target-gates.test.ts` checks the real server's registered route
+paths for Loki and separately checks the SBT Responses refusals.
 
-An unavailable target answers inference requests with 503 and its recorded
-cause, after one acquisition retry so a recovered broker restores service
-without a restart.
+For supported inference paths, a previously unavailable target retries
+acquisition through the broker's single-flight path so a recovered broker
+restores service without a restart. If it remains unavailable, the gate
+returns `503` with the recorded cause. Unsupported operations still return
+`400`, even when the target is unavailable.
 
 ### Error dialect
 

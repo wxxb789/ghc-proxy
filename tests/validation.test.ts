@@ -1,13 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import {
-  parseDecisionsRequest,
-  parseEmbeddingRequest,
-  parseOpenAIChatPayload,
-  parseSystemOneRequest,
-} from '~/ingest/validation'
+import { TranslationFailure } from '~/core/translation/issue'
 import { HTTPError, withTranslationErrors } from '~/lib/error'
-import { TranslationFailure } from '~/translator/anthropic/translation-issue'
+import { parseOpenAIChatPayload } from '~/slices/chat-completions/schema'
+import { parseDecisionsRequest } from '~/slices/decisions/schema'
+import { parseEmbeddingRequest } from '~/slices/embeddings/schema'
+import { parseSystemOneRequest } from '~/slices/systemone/schema'
 
 export function expectUnsupportedTopK(run: () => unknown, apiName: string) {
   try {

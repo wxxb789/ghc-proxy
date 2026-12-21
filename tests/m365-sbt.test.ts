@@ -1,16 +1,16 @@
 import { afterEach, expect, mock, test } from 'bun:test'
 
 import { createTargetRuntime, initializeM365Target } from '~/accounts/target-runtime'
-import { CopilotClient } from '~/clients'
 import { prepareSbtMessages } from '~/clients/m365-sbt'
 import { fetchM365Models } from '~/clients/m365-upstream'
 import { setMsalBrokerLoader } from '~/clients/msc-auth'
 import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { setProviderConfigForTests } from '~/lib/provider-config'
-import { checkMessagesFallbackTarget } from '~/routes/messages/fallback-eligibility'
-import { handleMessagesCore } from '~/routes/messages/handler'
-import { getTargetAvailability, runWithAccountRuntime } from '~/state/account-runtime'
-import { rewriteModel } from '~/transform/model-rewrite'
+import { rewriteModel } from '~/pipeline/model-rewrite'
+import { checkMessagesFallbackTarget } from '~/slices/messages/fallback-eligibility'
+import { handleMessagesCore } from '~/slices/messages/handler'
+import { getTargetAvailability, rebindAccountTarget, runWithAccountRuntime } from '~/state/account-runtime'
+import { createM365LokiTarget, createM365SbtTarget, requireOp } from '~/targets'
 import { BROKER_ACCOUNT, brokerResult, createTestBroker, LOKI, SBT } from './helpers/m365'
 
 afterEach(() => {
@@ -42,8 +42,8 @@ test('uses a static Messages-only catalog and honors configured catalog replacem
   const runtime = createTargetRuntime('m365', 'm365')
   await initializeM365Target(runtime)
   expect(getTargetAvailability(runtime)).toMatchObject({ status: 'ready' })
-  const client = new CopilotClient(runtime.auth, { accountType: 'individual', upstream: 'm365' }, { runtime, fetch: Object.assign(noFetch, { preconnect: fetch.preconnect }) })
-  const custom = await client.getModels()
+  const target = createM365SbtTarget(runtime, { fetch: Object.assign(noFetch, { preconnect: fetch.preconnect }) })
+  const custom = await target.getModels()
   expect(custom.data.map(model => model.id)).toEqual(['custom-model'])
   expect(custom.data[0]).toMatchObject({ name: 'Custom model', capabilities: { limits: { max_output_tokens: 100, max_context_window_tokens: 1000 } } })
   expect(runtime.models.getModelIds()).toEqual(['custom-model'])
@@ -59,8 +59,8 @@ test.each([200, 401])('dispatches /messages and retries exactly once with a new 
     { status: request.mock.calls.length === 1 ? 401 : status },
   ))
   const runtime = createTargetRuntime('m365', 'm365')
-  const client = new CopilotClient(runtime.auth, { accountType: 'individual', upstream: 'm365' }, { runtime, fetch: Object.assign(request, { preconnect: fetch.preconnect }) })
-  const result = client.createMessages({ model: 'claude-opus-5.5', messages: [{ role: 'user', content: 'hello' }], max_tokens: 8192, thinking: { type: 'enabled', budget_tokens: 4096 } }, 'beta-example', { sessionSeed: 'conversation-seed', anthropicVersion: '2023-06-01' })
+  const target = createM365SbtTarget(runtime, { fetch: Object.assign(request, { preconnect: fetch.preconnect }) })
+  const result = requireOp(target, 'messages')({ model: 'claude-opus-5.5', messages: [{ role: 'user', content: 'hello' }], max_tokens: 8192, thinking: { type: 'enabled', budget_tokens: 4096 } }, { anthropicBetaHeader: 'beta-example', sessionSeed: 'conversation-seed', anthropicVersion: '2023-06-01' })
   if (status === 200)
     expect(await result).toEqual({ id: 'message' })
   else
@@ -115,7 +115,6 @@ test('forwards scenarioGuid, opt-out sticky route, body model, and client attrib
   setMsalBrokerLoader(async () => createTestBroker())
   const runtime = createTargetRuntime('m365', 'm365')
   await initializeM365Target(runtime)
-  const previousFetch = globalThis.fetch
   const dispatch = mock(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({
     id: 'message',
     type: 'message',
@@ -125,31 +124,26 @@ test('forwards scenarioGuid, opt-out sticky route, body model, and client attrib
     stop_reason: 'end_turn',
     usage: { input_tokens: 1, output_tokens: 1 },
   }))
-  globalThis.fetch = Object.assign(dispatch, { preconnect: previousFetch.preconnect })
-  try {
-    await runWithAccountRuntime(runtime, () => handleMessagesCore({
-      requestId: 'sbt-attribution-test',
-      signal: new AbortController().signal,
-      headers: new Headers({
-        'x-claude-code-prompt-id': promptId,
-        'x-claude-code-session-id': sessionId,
-        'x-cv': 'client-cv-1',
-      }),
-      body: { model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] },
-    }))
-    expect(dispatch).toHaveBeenCalledTimes(1)
-    const [, init] = dispatch.mock.calls[0]!
-    const headers = new Headers(init?.headers)
-    expect(headers.get('X-ScenarioGUID')).toBe(scenarioGuid)
-    expect(headers.get('x-sticky-route-session-ticket')).toBe('opt-out')
-    expect(headers.get('X-InteractionId')).toBe(promptId)
-    expect(headers.get('X-SessionId')).toBe(sessionId)
-    expect(headers.get('X-CV')).toBe('client-cv-1')
-    expect(JSON.parse(String(init?.body)).model).toBe('prod-anthropic-claude-opus-5-5')
-  }
-  finally {
-    globalThis.fetch = previousFetch
-  }
+  rebindAccountTarget(runtime, { fetch: Object.assign(dispatch, { preconnect: fetch.preconnect }) })
+  await runWithAccountRuntime(runtime, () => handleMessagesCore({
+    requestId: 'sbt-attribution-test',
+    signal: new AbortController().signal,
+    headers: new Headers({
+      'x-claude-code-prompt-id': promptId,
+      'x-claude-code-session-id': sessionId,
+      'x-cv': 'client-cv-1',
+    }),
+    body: { model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] },
+  }))
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  const [, init] = dispatch.mock.calls[0]!
+  const headers = new Headers(init?.headers)
+  expect(headers.get('X-ScenarioGUID')).toBe(scenarioGuid)
+  expect(headers.get('x-sticky-route-session-ticket')).toBe('opt-out')
+  expect(headers.get('X-InteractionId')).toBe(promptId)
+  expect(headers.get('X-SessionId')).toBe(sessionId)
+  expect(headers.get('X-CV')).toBe('client-cv-1')
+  expect(JSON.parse(String(init?.body)).model).toBe('prod-anthropic-claude-opus-5-5')
 })
 
 test('converts adaptive effort for budget models without discarding output format or raising max_tokens', () => {
@@ -172,7 +166,6 @@ test('preserves the requested reasoning effort through the native Messages route
   setMsalBrokerLoader(async () => createTestBroker())
   const runtime = createTargetRuntime('m365', 'm365')
   await initializeM365Target(runtime)
-  const previousFetch = globalThis.fetch
   const dispatch = mock(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({
     id: 'message',
     type: 'message',
@@ -182,23 +175,18 @@ test('preserves the requested reasoning effort through the native Messages route
     stop_reason: 'end_turn',
     usage: { input_tokens: 1, output_tokens: 1 },
   }))
-  globalThis.fetch = Object.assign(dispatch, { preconnect: previousFetch.preconnect })
-  try {
-    await runWithAccountRuntime(runtime, () => handleMessagesCore({
-      requestId: 'sbt-thinking-test',
-      signal: new AbortController().signal,
-      headers: new Headers({ 'anthropic-version': '2025-01-01', 'x-conversation-id': 'route-seed' }),
-      body: { model: 'claude-haiku-4.5', max_tokens: 8192, thinking: { type: 'adaptive' }, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'hello' }] },
-    }))
-    expect(dispatch).toHaveBeenCalledTimes(1)
-    const [url, init] = dispatch.mock.calls[0]!
-    expect(url).toBe(`${SBT.endpoint}/messages`)
-    expect(JSON.parse(String(init?.body))).toMatchObject({ thinking: { type: 'enabled', budget_tokens: 1024 } })
-    expect(new Headers(init?.headers).get('anthropic-version')).toBe('2025-01-01')
-  }
-  finally {
-    globalThis.fetch = previousFetch
-  }
+  rebindAccountTarget(runtime, { fetch: Object.assign(dispatch, { preconnect: fetch.preconnect }) })
+  await runWithAccountRuntime(runtime, () => handleMessagesCore({
+    requestId: 'sbt-thinking-test',
+    signal: new AbortController().signal,
+    headers: new Headers({ 'anthropic-version': '2025-01-01', 'x-conversation-id': 'route-seed' }),
+    body: { model: 'claude-haiku-4.5', max_tokens: 8192, thinking: { type: 'adaptive' }, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'hello' }] },
+  }))
+  expect(dispatch).toHaveBeenCalledTimes(1)
+  const [url, init] = dispatch.mock.calls[0]!
+  expect(url).toBe(`${SBT.endpoint}/messages`)
+  expect(JSON.parse(String(init?.body))).toMatchObject({ thinking: { type: 'enabled', budget_tokens: 1024 } })
+  expect(new Headers(init?.headers).get('anthropic-version')).toBe('2025-01-01')
 })
 
 test('allows overload fallback for SBT structured-output requests', async () => {
@@ -241,15 +229,14 @@ test('enforces >=300s Retry-After floor, Retry-After-Ms, account cooldown, and x
       'request-id': 'sbt-req-429',
     },
   }))
-  const client = new CopilotClient(
-    runtime.auth,
-    { accountType: 'individual', upstream: 'm365' },
-    { runtime, requestQueue: queue, fetch: Object.assign(upstream, { preconnect: fetch.preconnect }) },
-  )
+  const target = createM365SbtTarget(runtime, {
+    queue,
+    fetch: Object.assign(upstream, { preconnect: fetch.preconnect }),
+  })
 
   let caught: { status?: number, headers?: Headers } | undefined
   try {
-    await client.createMessages({ model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] })
+    await requireOp(target, 'messages')({ model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] })
   }
   catch (error) {
     caught = error as { status?: number, headers?: Headers }
@@ -270,14 +257,13 @@ test('enforces >=300s Retry-After floor, Retry-After-Ms, account cooldown, and x
       'x-ms-throttle-scope': 'user',
     },
   }))
-  const largeClient = new CopilotClient(
-    runtime.auth,
-    { accountType: 'individual', upstream: 'm365' },
-    { runtime, requestQueue: queue, fetch: Object.assign(largeUpstream, { preconnect: fetch.preconnect }) },
-  )
+  const largeRetryTarget = createM365SbtTarget(runtime, {
+    queue,
+    fetch: Object.assign(largeUpstream, { preconnect: fetch.preconnect }),
+  })
   let largeCaught: { status?: number, headers?: Headers } | undefined
   try {
-    await largeClient.createMessages({ model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] })
+    await requireOp(largeRetryTarget, 'messages')({ model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] })
   }
   catch (error) {
     largeCaught = error as { status?: number, headers?: Headers }
@@ -312,15 +298,11 @@ test.each([
     }
     return Response.json({ id: 'msg_ok' })
   })
-  const client = new CopilotClient(
-    runtime.auth,
-    { accountType: 'individual', upstream: 'm365' },
-    { runtime, fetch: Object.assign(upstream, { preconnect: fetch.preconnect }) },
-  )
+  const target = createM365LokiTarget(runtime, { fetch: Object.assign(upstream, { preconnect: fetch.preconnect }) })
 
-  const result = client.createMessages(
+  const result = requireOp(target, 'messages')(
     { model: 'claude-opus-5.5', max_tokens: 1024, messages: [{ role: 'user', content: 'hi' }] },
-    combinedBetas,
+    { anthropicBetaHeader: combinedBetas },
   )
   const expectedError = expectedBetas.length === 1 ? firstError : retryError
   if (expectedError) {

@@ -1,15 +1,13 @@
 import type { CapturedChatCall, CapturedResponsesCall } from './helpers'
 import type { CapiChatCompletionResponse } from '~/core/capi'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { CopilotClient } from '~/clients'
+import { beforeEach, describe, expect, test } from 'bun:test'
 import { getCachedConfig } from '~/lib/config'
-import { modelCache, runtimeStore } from '~/state'
-import { buildModel, buildModelsResponse, buildResponsesResult, clearConfig, createApp, mockNonStreamingResponse, mockResponses, restoreStateSnapshot, saveStateSnapshot, setupDefaultTestState } from './helpers'
+import { modelCache } from '~/state'
+import { buildModel, buildModelsResponse, buildResponsesResult, createApp, mockNonStreamingResponse, mockResponses } from './helpers'
+import { stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
-const snapshot = saveStateSnapshot()
-const originalConfig = structuredClone(getCachedConfig())
-const originalChat = CopilotClient.prototype.createChatCompletions
-const originalResponses = CopilotClient.prototype.createResponses
+useRouteTestHarness({ resetRequests: true })
+
 const chatResult: CapiChatCompletionResponse = {
   id: 'chatcmpl_test',
   object: 'chat.completion',
@@ -20,19 +18,7 @@ const chatResult: CapiChatCompletionResponse = {
 }
 
 beforeEach(() => {
-  setupDefaultTestState()
-  clearConfig()
-  runtimeStore.requests.reset()
   modelCache.cacheModels(buildModelsResponse(buildModel('gemini-test', { supported_endpoints: ['/chat/completions'] })))
-})
-
-afterEach(() => {
-  CopilotClient.prototype.createChatCompletions = originalChat
-  CopilotClient.prototype.createResponses = originalResponses
-  restoreStateSnapshot(snapshot)
-  clearConfig()
-  Object.assign(getCachedConfig(), originalConfig)
-  runtimeStore.requests.reset()
 })
 
 function post(body: Record<string, unknown>) {
@@ -47,7 +33,7 @@ describe('Responses via Chat Completions', () => {
   test('opt-in translates the request and returns a Responses object', async () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(chatResult, calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(chatResult, calls) })
     const response = await post({ temperature: 0.5, top_p: 0.8, parallel_tool_calls: false })
     expect(response.status).toBe(200)
     const body = await response.json() as Record<string, unknown>
@@ -60,7 +46,7 @@ describe('Responses via Chat Completions', () => {
 
   test('disabled by default, without a Chat dispatch', async () => {
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(chatResult, calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(chatResult, calls) })
     expect((await post({})).status).toBe(400)
     expect(calls).toHaveLength(0)
   })
@@ -68,7 +54,7 @@ describe('Responses via Chat Completions', () => {
   test('requires explicit store=false when the local emulator is disabled', async () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(chatResult, calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(chatResult, calls) })
 
     const response = await createApp('responses').handle(new Request('http://localhost/v1/responses', {
       method: 'POST',
@@ -83,7 +69,7 @@ describe('Responses via Chat Completions', () => {
   test('preserves caller CAPI context on the translated path', async () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(chatResult, calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(chatResult, calls) })
     const response = await createApp('responses').handle(new Request('http://localhost/v1/responses', {
       method: 'POST',
       headers: {
@@ -116,8 +102,10 @@ describe('Responses via Chat Completions', () => {
     modelCache.cacheModels(buildModelsResponse(buildModel('gemini-test', { supported_endpoints: ['/responses', '/chat/completions'] })))
     const chatCalls: Array<CapturedChatCall> = []
     const nativeCalls: Array<CapturedResponsesCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(chatResult, chatCalls)
-    CopilotClient.prototype.createResponses = mockResponses(buildResponsesResult({ status: 'completed' }), nativeCalls)
+    stubCurrentTarget({
+      chatCompletions: mockNonStreamingResponse(chatResult, chatCalls),
+      responses: mockResponses(buildResponsesResult({ status: 'completed' }), nativeCalls),
+    })
     expect((await post({ tools: [{ type: 'web_search' }] })).status).toBe(200)
     expect(nativeCalls).toHaveLength(1)
     expect(chatCalls).toHaveLength(0)
@@ -127,16 +115,18 @@ describe('Responses via Chat Completions', () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     let advancedAfterFailure = 0
     let cleanupCalls = 0
-    CopilotClient.prototype.createChatCompletions = async () => (async function* () {
-      try {
-        yield { data: JSON.stringify({ choices: [{ index: 0, delta: { content: 17 }, finish_reason: null }] }) }
-        advancedAfterFailure++
-        yield { data: '[DONE]' }
-      }
-      finally {
-        cleanupCalls++
-      }
-    })()
+    stubCurrentTarget({
+      chatCompletions: async () => (async function* () {
+        try {
+          yield { data: JSON.stringify({ choices: [{ index: 0, delta: { content: 17 }, finish_reason: null }] }) }
+          advancedAfterFailure++
+          yield { data: '[DONE]' }
+        }
+        finally {
+          cleanupCalls++
+        }
+      })(),
+    })
     const response = await post({ stream: true })
     const body = await response.text()
     expect(body).toContain('response.failed')
@@ -147,14 +137,16 @@ describe('Responses via Chat Completions', () => {
   test('rejects newly returned tools that only exist in history', async () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-      ...chatResult,
-      choices: [{ index: 0, finish_reason: 'tool_calls', logprobs: null, message: {
-        role: 'assistant',
-        content: null,
-        tool_calls: [{ id: 'new-call', type: 'function', function: { name: 'retired', arguments: '{}' } }],
-      } }],
-    }, calls)
+    stubCurrentTarget({
+      chatCompletions: mockNonStreamingResponse({
+        ...chatResult,
+        choices: [{ index: 0, finish_reason: 'tool_calls', logprobs: null, message: {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'new-call', type: 'function', function: { name: 'retired', arguments: '{}' } }],
+        } }],
+      }, calls),
+    })
     const response = await post({ input: [
       { type: 'function_call', call_id: 'old-call', name: 'retired', arguments: '{}' },
       { type: 'function_call_output', call_id: 'old-call', output: 'done' },
@@ -168,14 +160,16 @@ describe('Responses via Chat Completions', () => {
   test('round-trips a forced custom text tool through public ingress', async () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-      ...chatResult,
-      choices: [{ index: 0, finish_reason: 'tool_calls', logprobs: null, message: {
-        role: 'assistant',
-        content: null,
-        tool_calls: [{ id: 'write-call', type: 'function', function: { name: 'write_note', arguments: '{"input":"note"}' } }],
-      } }],
-    }, calls)
+    stubCurrentTarget({
+      chatCompletions: mockNonStreamingResponse({
+        ...chatResult,
+        choices: [{ index: 0, finish_reason: 'tool_calls', logprobs: null, message: {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{ id: 'write-call', type: 'function', function: { name: 'write_note', arguments: '{"input":"note"}' } }],
+        } }],
+      }, calls),
+    })
     const response = await post({
       tools: [{ type: 'custom', name: 'write_note', format: { type: 'text' } }],
       tool_choice: { type: 'custom', name: 'write_note' },
@@ -189,18 +183,20 @@ describe('Responses via Chat Completions', () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     getCachedConfig().useFunctionApplyPatch = true
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-      ...chatResult,
-      choices: [{ index: 0, finish_reason: 'tool_calls', logprobs: null, message: {
-        role: 'assistant',
-        content: null,
-        tool_calls: [{
-          id: 'patch-call',
-          type: 'function',
-          function: { name: 'apply_patch', arguments: '{"input":"*** Begin Patch\\n*** End Patch"}' },
-        }],
-      } }],
-    }, calls)
+    stubCurrentTarget({
+      chatCompletions: mockNonStreamingResponse({
+        ...chatResult,
+        choices: [{ index: 0, finish_reason: 'tool_calls', logprobs: null, message: {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{
+            id: 'patch-call',
+            type: 'function',
+            function: { name: 'apply_patch', arguments: '{"input":"*** Begin Patch\\n*** End Patch"}' },
+          }],
+        } }],
+      }, calls),
+    })
 
     const response = await post({
       tools: [{ type: 'custom', name: 'apply_patch' }],
@@ -218,7 +214,7 @@ describe('Responses via Chat Completions', () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     getCachedConfig().useFunctionApplyPatch = false
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(chatResult, calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(chatResult, calls) })
 
     const response = await post({
       tools: [{ type: 'custom', name: 'apply_patch' }],
@@ -233,18 +229,20 @@ describe('Responses via Chat Completions', () => {
     getCachedConfig().responsesChatCompletionsFallback = true
     getCachedConfig().useFunctionApplyPatch = true
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-      ...chatResult,
-      choices: [{ index: 0, finish_reason: 'tool_calls', logprobs: null, message: {
-        role: 'assistant',
-        content: null,
-        tool_calls: [{
-          id: 'patch-call',
-          type: 'function',
-          function: { name: 'apply_patch', arguments: '{"input":"*** Begin Patch\\n*** End Patch"}' },
-        }],
-      } }],
-    }, calls)
+    stubCurrentTarget({
+      chatCompletions: mockNonStreamingResponse({
+        ...chatResult,
+        choices: [{ index: 0, finish_reason: 'tool_calls', logprobs: null, message: {
+          role: 'assistant',
+          content: null,
+          tool_calls: [{
+            id: 'patch-call',
+            type: 'function',
+            function: { name: 'apply_patch', arguments: '{"input":"*** Begin Patch\\n*** End Patch"}' },
+          }],
+        } }],
+      }, calls),
+    })
 
     const response = await post({
       tools: [{ type: 'custom', name: 'apply_patch' }],

@@ -2,14 +2,14 @@ import type { CapiRequestContext } from './types'
 
 import type { ConversationTurn } from '~/core/conversation'
 import type {
-  AnthropicCountTokensPayload,
-  AnthropicMessagesPayload,
-} from '~/translator'
-import type {
   ChatCompletionsPayload,
   ResponsesInputTokensPayload,
   ResponsesPayload,
 } from '~/types'
+import type {
+  AnthropicCountTokensPayload,
+  AnthropicMessagesPayload,
+} from '~/types/anthropic'
 import { randomUUID } from 'node:crypto'
 
 import { readHeader } from './headers'

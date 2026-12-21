@@ -1,18 +1,15 @@
-import type { CapturedDecisionsCall, StateSnapshot } from './helpers'
+import type { CapturedDecisionsCall } from './helpers'
 
 import { setImmediate } from 'node:timers/promises'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
-import { handleSystemOneCore } from '~/routes/systemone/handler'
 import { createServer } from '~/server'
-import { modelCache, runtimeStore } from '~/state'
+import { handleSystemOneCore } from '~/slices/systemone/handler'
+import { getCurrentAccountRuntime, modelCache, rebindAccountTarget, runtimeStore } from '~/state'
+import { createGitHubCopilotTarget } from '~/targets'
+import { buildModel, buildModelsResponse, mockSystemOne } from './helpers'
+import { stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
-import { buildModel, buildModelsResponse, mockSystemOne, restoreStateSnapshot, saveStateSnapshot, setupDefaultTestState } from './helpers'
-
-const originalFetch = globalThis.fetch
-const originalCreateSystemOne = CopilotClient.prototype.createSystemOne
-const originalGetModels = CopilotClient.prototype.getModels
 const models = buildModelsResponse(buildModel('microsoft-decision-1', { supported_endpoints: ['/v1/systemone'] }))
 const body = { model: 'microsoft-decision-1', state: 'evidence', questions: { q0: { type: 'noul' } } }
 const upstream = {
@@ -30,21 +27,10 @@ function post(payload: unknown, path = '/v1/systemone') {
 }
 
 describe('System One route', () => {
-  let snapshot: StateSnapshot
+  useRouteTestHarness({ resetRequests: true })
 
   beforeEach(() => {
-    snapshot = saveStateSnapshot()
-    setupDefaultTestState()
     modelCache.cacheModels(models)
-    runtimeStore.requests.reset()
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-    CopilotClient.prototype.createSystemOne = originalCreateSystemOne
-    CopilotClient.prototype.getModels = originalGetModels
-    restoreStateSnapshot(snapshot)
-    runtimeStore.requests.reset()
   })
 
   test('preserves arbitrary keys and response fields while recording the effective model', async () => {
@@ -61,7 +47,7 @@ describe('System One route', () => {
       },
     }
     const calls: Array<CapturedDecisionsCall> = []
-    CopilotClient.prototype.createSystemOne = mockSystemOne(reply, calls)
+    stubCurrentTarget({ systemOne: mockSystemOne(reply, calls) })
     const response = await post({ model: 'microsoft.decision.1', state, questions }, '/systemone')
 
     expect(response.status).toBe(200)
@@ -80,12 +66,14 @@ describe('System One route', () => {
   test('does not load the catalog for an invalid payload; loads it for the next valid request', async () => {
     modelCache.clearModels()
     let catalogLoads = 0
-    CopilotClient.prototype.getModels = async () => {
-      catalogLoads++
-      return models
-    }
     const calls: Array<CapturedDecisionsCall> = []
-    CopilotClient.prototype.createSystemOne = mockSystemOne(upstream, calls)
+    stubCurrentTarget({
+      getModels: async () => {
+        catalogLoads++
+        return models
+      },
+      systemOne: mockSystemOne(upstream, calls),
+    })
 
     const invalid = await post({ ...body, stream: false })
     expect(invalid.status).toBe(400)
@@ -103,15 +91,17 @@ describe('System One route', () => {
     const firstLoad = Promise.withResolvers<typeof models>()
     const firstCaller = new AbortController()
     let catalogLoads = 0
-    CopilotClient.prototype.getModels = async (options) => {
-      if (++catalogLoads !== 1)
-        return models
-      const signal = options?.signal
-      signal?.addEventListener('abort', () => firstLoad.reject(signal.reason), { once: true })
-      firstStarted.resolve()
-      return firstLoad.promise
-    }
-    CopilotClient.prototype.createSystemOne = mockSystemOne(upstream, [])
+    stubCurrentTarget({
+      getModels: async (options) => {
+        if (++catalogLoads !== 1)
+          return models
+        const signal = options?.signal
+        signal?.addEventListener('abort', () => firstLoad.reject(signal.reason), { once: true })
+        firstStarted.resolve()
+        return firstLoad.promise
+      },
+      systemOne: mockSystemOne(upstream, []),
+    })
 
     const request = new Request('http://localhost/v1/systemone', { signal: firstCaller.signal })
     const first = Promise.allSettled([handleSystemOneCore({ body, request })])
@@ -136,7 +126,7 @@ describe('System One route', () => {
 
   test('rejects unknown models without inference', async () => {
     const calls: Array<CapturedDecisionsCall> = []
-    CopilotClient.prototype.createSystemOne = mockSystemOne(upstream, calls)
+    stubCurrentTarget({ systemOne: mockSystemOne(upstream, calls) })
     const response = await post({ ...body, model: 'missing' })
     expect(response.status).toBe(400)
     expect(await response.json()).toMatchObject({ error: { type: 'invalid_request_error', param: 'model' } })
@@ -151,7 +141,7 @@ describe('System One route', () => {
     { label: 'invalid probability under an own __proto__ key', answers: { q0: { type: 'choice', choice: 'yes', confidence: 1, probabilities: { ['__proto__']: -1, yes: 1 } } } },
     { label: 'inverted box', answers: { q0: { type: 'box', box: { top: 2, bottom: 1, left: 0, right: 1 }, confidence: null } } },
   ])('returns 502 for $label', async ({ answers }) => {
-    CopilotClient.prototype.createSystemOne = mockSystemOne({ ...upstream, answers }, [])
+    stubCurrentTarget({ systemOne: mockSystemOne({ ...upstream, answers }, []) })
     const response = await post(body)
     expect(response.status).toBe(502)
     expect(await response.json()).toMatchObject({
@@ -160,9 +150,11 @@ describe('System One route', () => {
   })
 
   test('returns a 502 translation error for a non-JSON upstream response', async () => {
-    CopilotClient.prototype.createSystemOne = async () => {
-      throw new SyntaxError('Not JSON')
-    }
+    stubCurrentTarget({
+      systemOne: async () => {
+        throw new SyntaxError('Not JSON')
+      },
+    })
     const response = await post(body)
     expect(response.status).toBe(502)
     expect(await response.json()).toMatchObject({
@@ -171,12 +163,14 @@ describe('System One route', () => {
   })
 
   test('preserves upstream status, Retry-After and native paths but drops rejected evidence', async () => {
-    globalThis.fetch = Object.assign(async () => Response.json({
+    const runtime = getCurrentAccountRuntime()
+    const fetchImpl = Object.assign(async () => Response.json({
       detail: [
         { loc: ['body', 'questions', 'q0', 'criteria'], msg: 'bad criteria', input: 'private' },
         { loc: ['body', 'state'], msg: 'bad state', input: { secret: true } },
       ],
-    }, { status: 422, headers: { 'Retry-After': '11' } }), { preconnect: originalFetch.preconnect })
+    }, { status: 422, headers: { 'Retry-After': '11' } }), { preconnect: fetch.preconnect })
+    rebindAccountTarget(runtime, createGitHubCopilotTarget(runtime, { fetch: fetchImpl }))
     const response = await post(body)
     expect(response.status).toBe(422)
     expect(response.headers.get('retry-after')).toBe('11')
@@ -197,11 +191,13 @@ describe('System One route', () => {
   test('tags a cancelled upstream body read as a client abort', async () => {
     const controller = new AbortController()
     const request = new Request('http://localhost/v1/systemone', { signal: controller.signal })
-    CopilotClient.prototype.createSystemOne = async (_payload, options) => {
-      controller.abort()
-      expect(options?.signal?.aborted).toBe(true)
-      throw new DOMException('interrupted body read', 'AbortError')
-    }
+    stubCurrentTarget({
+      systemOne: async (_payload, options) => {
+        controller.abort()
+        expect(options?.signal?.aborted).toBe(true)
+        throw new DOMException('interrupted body read', 'AbortError')
+      },
+    })
     await expect(handleSystemOneCore({ body, request })).rejects.toMatchObject({ ghcProxyClientAbort: true })
   })
 })

@@ -1,4 +1,10 @@
+import type { stubCurrentTarget } from './helpers/fake-target'
+import type { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import type { CapiChatCompletionsPayload } from '~/core/capi'
+import type { getCachedConfig } from '~/lib/config'
+import type { HTTPError } from '~/lib/error'
+import type { handleCompletionCore } from '~/slices/chat-completions/handler'
+import type * as state from '~/state'
 import type { Model } from '~/types'
 
 import { Buffer } from 'node:buffer'
@@ -148,7 +154,7 @@ async function runProbe() {
   await Bun.write(bundledPath, build.outputs[0]!)
 
   const bundled = await import(pathToFileURL(bundledPath).href) as ProbeBundle
-  const { handleCompletionCore, CopilotClient, HTTPError, TerminalUpstreamRecoveryError, state, getCachedConfig } = bundled
+  const { handleCompletionCore, HTTPError, TerminalUpstreamRecoveryError, state, getCachedConfig, stubCurrentTarget } = bundled
 
   state.authStore.copilotToken = 'offline-token'
   state.authStore.copilotTokenExpiresAt = Date.now() + 60_000
@@ -170,55 +176,58 @@ async function runProbe() {
 
   const calls: CapturedCall[] = []
   let fallbackSourceCalls = 0
-  const originalCreateChatCompletions = CopilotClient.prototype.createChatCompletions
+  const runtime = state.getCurrentAccountRuntime()
+  const originalTarget = runtime.target
 
-  CopilotClient.prototype.createChatCompletions = (async (payload) => {
-    calls.push({
-      ...(payload.max_tokens == null ? {} : { maxTokens: payload.max_tokens }),
-      model: payload.model,
-      ...(payload.stream == null ? {} : { stream: payload.stream }),
-      toolCount: payload.tools?.length ?? 0,
-    })
+  stubCurrentTarget({
+    chatCompletions: async (payload) => {
+      calls.push({
+        ...(payload.max_tokens == null ? {} : { maxTokens: payload.max_tokens }),
+        model: payload.model,
+        ...(payload.stream == null ? {} : { stream: payload.stream }),
+        toolCount: payload.tools?.length ?? 0,
+      })
 
-    if (payload.model === 'source' && fallbackSourceCalls++ === 0) {
-      throw new TerminalUpstreamRecoveryError(
-        new HTTPError(529, {
-          error: { message: 'source overloaded', type: 'overloaded_error' },
-        }),
-        { requestId: 'tokenizer-probe-fallback', retryCount: 1, sourceModel: 'source' },
-      )
-    }
-
-    if (payload.stream) {
-      return (async function* () {
-        yield {
-          data: JSON.stringify({
-            id: 'chatcmpl_tokenizer_probe_stream',
-            object: 'chat.completion.chunk',
-            created: 1,
-            model: payload.model,
-            choices: [],
-            usage: expectedUsage,
+      if (payload.model === 'source' && fallbackSourceCalls++ === 0) {
+        throw new TerminalUpstreamRecoveryError(
+          new HTTPError(529, {
+            error: { message: 'source overloaded', type: 'overloaded_error' },
           }),
-        }
-        yield { data: '[DONE]' }
-      })()
-    }
+          { requestId: 'tokenizer-probe-fallback', retryCount: 1, sourceModel: 'source' },
+        )
+      }
 
-    return {
-      id: 'chatcmpl_tokenizer_probe',
-      object: 'chat.completion',
-      created: 1,
-      model: payload.model,
-      choices: [{
-        index: 0,
-        finish_reason: 'stop',
-        logprobs: null,
-        message: { role: 'assistant', content: 'ok' },
-      }],
-      usage: expectedUsage,
-    }
-  }) as typeof originalCreateChatCompletions
+      if (payload.stream) {
+        return (async function* () {
+          yield {
+            data: JSON.stringify({
+              id: 'chatcmpl_tokenizer_probe_stream',
+              object: 'chat.completion.chunk',
+              created: 1,
+              model: payload.model,
+              choices: [],
+              usage: expectedUsage,
+            }),
+          }
+          yield { data: '[DONE]' }
+        })()
+      }
+
+      return {
+        id: 'chatcmpl_tokenizer_probe',
+        object: 'chat.completion',
+        created: 1,
+        model: payload.model,
+        choices: [{
+          index: 0,
+          finish_reason: 'stop',
+          logprobs: null,
+          message: { role: 'assistant', content: 'ok' },
+        }],
+        usage: expectedUsage,
+      }
+    },
+  })
 
   try {
     const nonStreaming = await runChat(handleCompletionCore, {
@@ -261,19 +270,19 @@ async function runProbe() {
     })}\n`)
   }
   finally {
-    CopilotClient.prototype.createChatCompletions = originalCreateChatCompletions
+    state.rebindAccountTarget(runtime, originalTarget)
     state.runtimeStore.requests.reset()
     await unlink(bundledPath)
   }
 }
 
 interface ProbeBundle {
-  handleCompletionCore: typeof import('~/routes/chat-completions/handler').handleCompletionCore
-  CopilotClient: typeof import('~/clients').CopilotClient
-  HTTPError: typeof import('~/lib/error').HTTPError
-  TerminalUpstreamRecoveryError: typeof import('~/clients/upstream-queue').TerminalUpstreamRecoveryError
-  state: typeof import('~/state')
-  getCachedConfig: typeof import('~/lib/config').getCachedConfig
+  handleCompletionCore: typeof handleCompletionCore
+  HTTPError: typeof HTTPError
+  TerminalUpstreamRecoveryError: typeof TerminalUpstreamRecoveryError
+  state: typeof state
+  getCachedConfig: typeof getCachedConfig
+  stubCurrentTarget: typeof stubCurrentTarget
 }
 
 function virtualEntryPlugin(root: string): Bun.BunPlugin {
@@ -288,11 +297,11 @@ function virtualEntryPlugin(root: string): Bun.BunPlugin {
       builder.onLoad({ filter: /.*/, namespace: 'tokenizer-probe-entry' }, () => ({
         loader: 'ts',
         contents: `
-          export { handleCompletionCore } from ${source('src/routes/chat-completions/handler.ts')};
-          export { CopilotClient } from ${source('src/clients/index.ts')};
+          export { handleCompletionCore } from ${source('src/slices/chat-completions/handler.ts')};
           export { HTTPError } from ${source('src/lib/error.ts')};
           export { TerminalUpstreamRecoveryError } from ${source('src/clients/upstream-queue.ts')};
           export { getCachedConfig } from ${source('src/lib/config.ts')};
+          export { stubCurrentTarget } from ${source('tests/helpers/fake-target.ts')};
           import * as state from ${source('src/state/index.ts')};
           export { state };
         `,
@@ -346,7 +355,7 @@ function weatherTool(): NonNullable<CapiChatCompletionsPayload['tools']>[number]
 }
 
 async function runChat(
-  handleCompletionCore: typeof import('~/routes/chat-completions/handler').handleCompletionCore,
+  handleCompletionCore: typeof import('~/slices/chat-completions/handler').handleCompletionCore,
   body: Record<string, unknown>,
   requestId: string,
 ) {

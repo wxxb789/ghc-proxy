@@ -1,12 +1,12 @@
 import type { AccountManagementSnapshot } from '~/accounts/manager'
-import type { DashboardAccountManagement } from '~/routes/dashboard/route'
+import type { DashboardAccountManagement } from '~/slices/dashboard/route'
 
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { AccountManagementError } from '~/accounts/manager'
 import { createTargetRuntime } from '~/accounts/target-runtime'
 import { MscAuthError, setMsalBrokerLoader } from '~/clients/msc-auth'
 import { setProviderConfigForTests } from '~/lib/provider-config'
-import { createDashboardRoutes } from '~/routes/dashboard/route'
+import { createDashboardRoutes } from '~/slices/dashboard/route'
 import { createAccountRuntime, resetAccountRuntimes } from '~/state'
 
 import {

@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 
-import { parseDecisionsRequest } from '~/ingest/validation'
+import { TranslationFailure } from '~/core/translation/issue'
 import { HTTPError } from '~/lib/error'
-import { TranslationFailure } from '~/translator/anthropic/translation-issue'
-import { normalizeDecisionsUpstreamError } from '~/translator/decisions/errors'
-import { translateDecisionsRequest } from '~/translator/decisions/openai-to-systemone'
-import { assertSystemOneRequestSupported } from '~/translator/decisions/policy'
-import { translateDecisionsResponse } from '~/translator/decisions/systemone-to-openai'
+import { parseDecisionsRequest } from '~/slices/decisions/schema'
+import { normalizeDecisionsUpstreamError } from '~/slices/decisions/translators/errors'
+import { translateDecisionsRequest } from '~/slices/decisions/translators/openai-to-systemone'
+import { assertSystemOneRequestSupported } from '~/slices/decisions/translators/policy'
+import { translateDecisionsResponse } from '~/slices/decisions/translators/systemone-to-openai'
 
 function decisionsRequest(overrides: Record<string, unknown> = {}) {
   return {

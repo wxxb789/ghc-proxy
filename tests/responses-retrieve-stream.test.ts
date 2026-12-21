@@ -1,26 +1,9 @@
 import type { CapturedGetResponseCall } from './helpers'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
+import { createApp, mockGetResponse } from './helpers'
+import { stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
-import { CopilotClient } from '~/clients'
-
-import {
-  createApp,
-  mockGetResponse,
-  restoreStateSnapshot,
-  saveStateSnapshot,
-} from './helpers'
-
-const originalGetResponse = CopilotClient.prototype.getResponse
-const stateSnapshot = saveStateSnapshot()
-
-beforeEach(() => {
-  restoreStateSnapshot(stateSnapshot)
-})
-
-afterEach(() => {
-  CopilotClient.prototype.getResponse = originalGetResponse
-  restoreStateSnapshot(stateSnapshot)
-})
+useRouteTestHarness()
 
 function storedResponse() {
   return {
@@ -37,7 +20,7 @@ function storedResponse() {
 describe('GET /responses/{id} stream query', () => {
   test('rejects stream=true instead of parsing an SSE body as JSON', async () => {
     const calls: Array<CapturedGetResponseCall> = []
-    CopilotClient.prototype.getResponse = mockGetResponse(storedResponse(), calls)
+    stubCurrentTarget({ responseResources: { retrieve: mockGetResponse(storedResponse(), calls) } })
 
     const response = await createApp('responses').handle(
       new Request('http://localhost/v1/responses/resp_123?stream=true'),
@@ -54,7 +37,7 @@ describe('GET /responses/{id} stream query', () => {
 
   test('stream=false is still forwarded upstream and returns JSON', async () => {
     const calls: Array<CapturedGetResponseCall> = []
-    CopilotClient.prototype.getResponse = mockGetResponse(storedResponse(), calls)
+    stubCurrentTarget({ responseResources: { retrieve: mockGetResponse(storedResponse(), calls) } })
 
     const response = await createApp('responses').handle(
       new Request('http://localhost/v1/responses/resp_123?stream=false&include=reasoning.encrypted_content'),

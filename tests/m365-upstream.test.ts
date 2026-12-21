@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
 import { fetchM365Models, M365_FALLBACKS, M365_MODELS, m365FallbackFor, m365Headers } from '~/clients/m365-upstream'
-import { resolveMessagesStrategyName } from '~/routes/messages/strategy-registry'
-import { resolveResponsesStrategyName } from '~/routes/responses/capabilities'
+import { supportsEndpoint } from '~/core/capabilities'
+import { resolveStrippedResponsesParams } from '~/core/responses-upstream/parameter-filter'
+import { resolveMessagesStrategyName } from '~/slices/messages/strategy-registry'
+import { resolveResponsesStrategyName } from '~/slices/responses/capabilities'
 import { modelCache } from '~/state'
-import { resolveStrippedResponsesParams } from '~/transform/parameter-filter'
 
 import { LOKI } from './helpers/m365'
 
@@ -53,8 +54,8 @@ describe('m365 model catalog', () => {
     modelCache.cacheModels(M365_MODELS)
     for (const id of ids) {
       const model = modelCache.findById(id)
-      expect(modelCache.supportsEndpoint(model, '/v1/messages')).toBe(true)
-      expect(modelCache.supportsEndpoint(model, '/responses')).toBe(false)
+      expect(supportsEndpoint(model, '/v1/messages')).toBe(true)
+      expect(supportsEndpoint(model, '/responses')).toBe(false)
     }
     expect(modelCache.findById('claude-sonnet-4-5-20250929')).toBeUndefined()
   })

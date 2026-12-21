@@ -66,7 +66,7 @@ const PARALLEL_RUNTIME_PROBES = [
   ['dashboard-node-listener-boundary', probeDashboardNodeListenerBoundary],
 ] as const
 
-// Probes that swap process-global account runtimes or CopilotClient.prototype
+// Probes that swap process-global account runtimes or route targets
 // must execute sequentially in order.
 const SEQUENTIAL_RUNTIME_PROBES = [
   ['account-hostname-routing', probeAccountHostnameRouting],

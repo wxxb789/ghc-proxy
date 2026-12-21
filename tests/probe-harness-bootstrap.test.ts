@@ -20,15 +20,15 @@ mock.module('../src/lib/paths', () => ({
 }))
 
 const { bootstrapProbe } = await import('../scripts/lib/probe-harness')
-const { CopilotClient, GitHubClient } = await import('../src/clients')
+const { GitHubClient } = await import('../src/clients')
 const { getCachedConfig } = await import('../src/lib/config')
-const { authStore, modelCache } = await import('../src/state')
+const { authStore, getCurrentAccountRuntime, modelCache, rebindAccountTarget } = await import('../src/state')
 
 const originalFetch = globalThis.fetch
 const originalGetGitHubUser = GitHubClient.prototype.getGitHubUser
 const originalGetCopilotToken = GitHubClient.prototype.getCopilotToken
 const originalGetDeviceCode = GitHubClient.prototype.getDeviceCode
-const originalGetModels = CopilotClient.prototype.getModels
+let originalTarget = getCurrentAccountRuntime().target
 const originalConsolaLevel = consola.level
 let cachedConfigSnapshot: Record<string, unknown> = {}
 let authStoreSnapshot = snapshotAuthStore()
@@ -73,6 +73,7 @@ function restoreAuthStore(snapshot: ReturnType<typeof snapshotAuthStore>) {
 
 describe('bootstrapProbe', () => {
   beforeEach(async () => {
+    originalTarget = getCurrentAccountRuntime().target
     authStoreSnapshot = snapshotAuthStore()
     modelsSnapshot = modelCache.getModels()
     vsCodeVersionSnapshot = modelCache.getVSCodeVersion()
@@ -87,7 +88,7 @@ describe('bootstrapProbe', () => {
     GitHubClient.prototype.getGitHubUser = originalGetGitHubUser
     GitHubClient.prototype.getCopilotToken = originalGetCopilotToken
     GitHubClient.prototype.getDeviceCode = originalGetDeviceCode
-    CopilotClient.prototype.getModels = originalGetModels
+    rebindAccountTarget(getCurrentAccountRuntime(), originalTarget)
     globalThis.fetch = originalFetch
     consola.level = originalConsolaLevel
     const cachedConfig = getCachedConfig() as Record<string, unknown>
@@ -131,7 +132,10 @@ describe('bootstrapProbe', () => {
       deviceFlowCalls++
       throw new Error('device flow must not start')
     }
-    CopilotClient.prototype.getModels = async () => ({ data: [], object: 'list' })
+    rebindAccountTarget(getCurrentAccountRuntime(), {
+      ...originalTarget,
+      getModels: async () => ({ data: [], object: 'list' }),
+    })
 
     const cleanup = await bootstrapProbe({ silent: true })
     cleanup()

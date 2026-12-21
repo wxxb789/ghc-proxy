@@ -1,31 +1,25 @@
-import type { UpstreamRecoveryRecord, UpstreamRequestQueueOptions, UpstreamRequestQueueSnapshot } from './upstream-queue'
+import type { UpstreamRecoveryRecord, UpstreamRequestQueueOptions } from './upstream-queue'
 import type { ClientConfig } from '~/clients'
 import type { ModelCache } from '~/state/model-cache'
+import type { RouteTarget } from '~/targets'
 
 import consola from 'consola'
-import { CopilotClient, getVSCodeVersion } from '~/clients'
+import { getVSCodeVersion } from '~/clients'
 import { getOrCreateRequestCorrelation } from '~/lib/request-logger'
 import { getCurrentAccountRuntime, getRequestAccountName } from '~/state'
 import { getConfiguredAccountRuntimes } from '~/state/account-runtime'
-import { configureAccountQueueOptions, getOrCreateAccountQueue } from './account-queue'
+import { recordGlobalQueueOptions } from '~/targets'
 import { buildGitHubUrls } from './ghe-domain'
-import { createDefaultUpstreamRequestQueue } from './upstream-queue'
 
 const coldModelLoads = new WeakMap<ModelCache, Promise<void>>()
 let vsCodeVersionPromise: Promise<string> | undefined
 
-function getUpstreamRequestQueue() {
-  return getOrCreateAccountQueue(getCurrentAccountRuntime(), createDefaultUpstreamRequestQueue)
-}
-
 export function configureUpstreamRequestQueue(
   options: Partial<UpstreamRequestQueueOptions>,
 ): void {
-  configureAccountQueueOptions(options, getConfiguredAccountRuntimes())
-}
-
-export function getUpstreamRequestQueueSnapshot(): UpstreamRequestQueueSnapshot {
-  return getUpstreamRequestQueue().snapshot()
+  recordGlobalQueueOptions(options)
+  for (const runtime of getConfiguredAccountRuntimes())
+    runtime.target.syncQueueOptions()
 }
 
 export function getClientConfig(): ClientConfig {
@@ -40,22 +34,6 @@ export function getClientConfig(): ClientConfig {
     githubBaseUrl: baseUrl,
     githubApiBaseUrl: apiBaseUrl,
   }
-}
-
-export function createCopilotClient(
-  recovery?: UpstreamRecoveryRecord,
-  options: {
-    offerLocalModelCooldown?: (effectiveModel: string) => boolean
-    fallbackAttempt?: boolean
-  } = {},
-): CopilotClient {
-  const runtime = getCurrentAccountRuntime()
-  return new CopilotClient(runtime.auth, getClientConfig(), {
-    runtime,
-    requestQueue: getUpstreamRequestQueue(),
-    recovery,
-    ...options,
-  })
 }
 
 export function createRequestRecoveryRecord(request: Request): UpstreamRecoveryRecord {
@@ -90,12 +68,14 @@ async function waitForColdModelLoad(load: Promise<void>, signal?: AbortSignal): 
 }
 
 export async function cacheModels(
-  client?: CopilotClient,
-  options: { signal?: AbortSignal } = {},
+  target?: Pick<RouteTarget, 'getModels'>,
+  options: { signal?: AbortSignal, recovery?: UpstreamRecoveryRecord } = {},
 ): Promise<void> {
-  const { models } = getCurrentAccountRuntime()
+  const runtime = getCurrentAccountRuntime()
+  const { models } = runtime
+  const activeTarget = target ?? runtime.target
   if (models.getModels()?.data.length) {
-    const response = await (client ?? createCopilotClient()).getModels(options)
+    const response = await activeTarget.getModels(options)
     models.cacheModels(response)
     return
   }
@@ -109,7 +89,7 @@ export async function cacheModels(
   }
 
   options.signal?.throwIfAborted()
-  const load = (client ?? createCopilotClient()).getModels(options).then((response) => {
+  const load = activeTarget.getModels(options).then((response) => {
     models.cacheModels(response)
   }).finally(() => coldModelLoads.delete(models))
   coldModelLoads.set(models, load)

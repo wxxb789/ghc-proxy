@@ -1,37 +1,17 @@
-import type { StateSnapshot } from './helpers'
-
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-
-import { CopilotClient } from '~/clients'
+import { beforeEach, describe, expect, test } from 'bun:test'
 
 import { listenRuntimeServer } from '~/lib/server-runtime'
 import { createServer } from '~/server'
 import { modelCache, runtimeStore } from '~/state'
-import {
-  buildGptModel,
-  buildModelsResponse,
-  restoreStateSnapshot,
-  saveStateSnapshot,
-  setupDefaultTestState,
-} from './helpers'
+import { buildGptModel, buildModelsResponse } from './helpers'
+import { stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
-let snapshot: StateSnapshot
-let createChatCompletions: typeof CopilotClient.prototype.createChatCompletions
+useRouteTestHarness({ resetRequests: true })
 
 beforeEach(() => {
-  snapshot = saveStateSnapshot()
-  createChatCompletions = CopilotClient.prototype.createChatCompletions
-  setupDefaultTestState()
   modelCache.cacheModels(buildModelsResponse(buildGptModel('gpt-5.6-sol', {
     supported_endpoints: ['/chat/completions'],
   })))
-  runtimeStore.requests.reset()
-})
-
-afterEach(() => {
-  CopilotClient.prototype.createChatCompletions = createChatCompletions
-  runtimeStore.requests.reset()
-  restoreStateSnapshot(snapshot)
 })
 
 function chatChunk(): { data: string } {
@@ -90,12 +70,14 @@ describe('streamed request completion', () => {
     const firstChunkPulled = Promise.withResolvers<void>()
     const releaseStream = Promise.withResolvers<void>()
 
-    CopilotClient.prototype.createChatCompletions = (() => Promise.resolve((async function* () {
-      yield chatChunk()
-      firstChunkPulled.resolve()
-      await releaseStream.promise
-      throw new Error('raw upstream stream secret')
-    })())) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: () => Promise.resolve((async function* () {
+        yield chatChunk()
+        firstChunkPulled.resolve()
+        await releaseStream.promise
+        throw new Error('raw upstream stream secret')
+      })()),
+    })
 
     const listener = await listenRuntimeServer(createServer(), { hostname: '127.0.0.1', port: 0 })
     try {
@@ -146,12 +128,14 @@ describe('streamed request completion', () => {
     const holdOpen = Promise.withResolvers<void>()
     const controller = new AbortController()
 
-    CopilotClient.prototype.createChatCompletions = (() => Promise.resolve((async function* () {
-      yield chatChunk()
-      firstChunkPulled.resolve()
-      await holdOpen.promise
-      yield chatChunk()
-    })())) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: () => Promise.resolve((async function* () {
+        yield chatChunk()
+        firstChunkPulled.resolve()
+        await holdOpen.promise
+        yield chatChunk()
+      })()),
+    })
 
     const listener = await listenRuntimeServer(createServer(), { hostname: '127.0.0.1', port: 0 })
     try {

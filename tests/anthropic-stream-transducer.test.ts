@@ -8,10 +8,10 @@ import type {
   AnthropicMessageDeltaEvent,
   AnthropicMessageStopEvent,
   AnthropicStreamEventData,
-} from '~/translator/anthropic/types'
+} from '~/types/anthropic'
 import { describe, expect, test } from 'bun:test'
 
-import { AnthropicStreamTranslator } from '~/translator/anthropic/anthropic-stream-transducer'
+import { AnthropicStreamTranslator } from '~/slices/messages/translators/anthropic-stream-transducer'
 
 // ---------------------------------------------------------------------------
 // Helpers

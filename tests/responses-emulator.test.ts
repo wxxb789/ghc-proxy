@@ -3,11 +3,10 @@ import type { ResponsesResult, ResponseStreamEvent } from '~/types'
 
 import { describe, expect, setSystemTime, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
-import { prepareEmulatorRequest } from '~/routes/responses/emulator'
+import { prepareEmulatorRequest } from '~/slices/responses/emulator'
 import { responsesEmulatorState } from '~/state'
 import { createResponsesEmulatorState } from '~/state/responses-emulator-state'
 import { buildResponsesResult, createApp, mockEmulatorCreateResponses, parseSse } from './helpers'
@@ -17,6 +16,7 @@ import {
   cacheModels,
   getJson,
   postJson,
+  stubCurrentTarget,
   useRouteTestHarness,
 } from './helpers/route-harness'
 
@@ -29,10 +29,14 @@ function setupEmulator(ttlSeconds = 4 * 60 * 60, extraModels: Array<string> = []
   const reject = (method: string) => {
     throw new Error(`Unexpected upstream ${method} call while responsesOfficialEmulator is enabled`)
   }
-  CopilotClient.prototype.getResponse = (() => reject('getResponse')) as typeof CopilotClient.prototype.getResponse
-  CopilotClient.prototype.getResponseInputItems = (() => reject('getResponseInputItems')) as typeof CopilotClient.prototype.getResponseInputItems
-  CopilotClient.prototype.createResponseInputTokens = (() => reject('createResponseInputTokens')) as typeof CopilotClient.prototype.createResponseInputTokens
-  CopilotClient.prototype.deleteResponse = (() => reject('deleteResponse')) as typeof CopilotClient.prototype.deleteResponse
+  stubCurrentTarget({
+    responseResources: {
+      retrieve: () => reject('getResponse'),
+      listInputItems: () => reject('getResponseInputItems'),
+      createInputTokens: () => reject('createResponseInputTokens'),
+      delete: () => reject('deleteResponse'),
+    },
+  })
   cacheModels(
     buildModelWithEndpoints('gpt-5', ['/responses']),
     ...extraModels.map(id => buildModelWithEndpoints(id, ['/responses'])),
@@ -72,7 +76,7 @@ describe('responses official emulator', () => {
   test('/v1/responses official emulator persists create, retrieve, and input_items state', async () => {
     const { post, get } = setupEmulator()
     const calls: Array<CapturedResponsesCall> = []
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([buildCompletedResponse('gpt-5', 'world', { id: 'resp_emu_1' })], calls)
+    stubCurrentTarget({ responses: mockEmulatorCreateResponses([buildCompletedResponse('gpt-5', 'world', { id: 'resp_emu_1' })], calls) })
 
     const createRes = await post({ input: [{ type: 'message', role: 'user', content: 'hello' }] })
     const created = await createRes.json() as ResponsesResult
@@ -103,7 +107,7 @@ describe('responses official emulator', () => {
     const { post, get } = setupEmulator()
     const calls: Array<CapturedResponsesCall> = []
     const expectedInput = [{ type: 'message', role: 'user', content: 'hello' }]
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_filtered', model: 'gpt-5', status: 'completed', output_text: 'ok', usage: null })], calls)
+    stubCurrentTarget({ responses: mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_filtered', model: 'gpt-5', status: 'completed', output_text: 'ok', usage: null })], calls) })
 
     const res = await post({ input: [{ type: 'item_reference', id: 'item_unresolvable' }, ...expectedInput] })
     expect(res.status).toBe(200)
@@ -119,9 +123,11 @@ describe('responses official emulator', () => {
       { type: 'compaction', id: 'cmp_latest', encrypted_content: 'enc_latest' },
       { type: 'message', role: 'user', content: 'after' },
     ]
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([
-      streamEvents({ type: 'response.completed', sequence_number: 1, response: buildResponsesResult({ id: 'resp_emu_compacted', model: 'gpt-5', status: 'completed', output_text: 'ok', usage: null }) }),
-    ], calls)
+    stubCurrentTarget({
+      responses: mockEmulatorCreateResponses([
+        streamEvents({ type: 'response.completed', sequence_number: 1, response: buildResponsesResult({ id: 'resp_emu_compacted', model: 'gpt-5', status: 'completed', output_text: 'ok', usage: null }) }),
+      ], calls),
+    })
 
     const res = await post({ stream: true, input: [{ type: 'message', role: 'user', content: 'before' }, ...expectedInput] })
     await res.text()
@@ -137,16 +143,18 @@ describe('responses official emulator', () => {
       responsesApiParameterFilters: [{ models: ['target'], params: ['input'] }],
     })
     const calls: Array<CapturedResponsesCall> = []
-    CopilotClient.prototype.createResponses = (async (payload, options) => {
-      calls.push({ payload, options })
-      if (calls.length === 1) {
-        throw new TerminalUpstreamRecoveryError(
-          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
-          { requestId: 'responses-emulator-fallback', retryCount: 1, sourceModel: 'source' },
-        )
-      }
-      return buildResponsesResult({ id: 'resp_emu_fallback', model: 'target', status: 'completed', output_text: 'ok', usage: null })
-    }) as typeof CopilotClient.prototype.createResponses
+    stubCurrentTarget({
+      responses: async (payload, options) => {
+        calls.push({ payload, options })
+        if (calls.length === 1) {
+          throw new TerminalUpstreamRecoveryError(
+            new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
+            { requestId: 'responses-emulator-fallback', retryCount: 1, sourceModel: 'source' },
+          )
+        }
+        return buildResponsesResult({ id: 'resp_emu_fallback', model: 'target', status: 'completed', output_text: 'ok', usage: null })
+      },
+    })
 
     expect((await post({ model: 'source', input: [{ type: 'message', role: 'user', content: 'hello' }] })).status).toBe(200)
     expect(calls).toHaveLength(2)
@@ -157,7 +165,7 @@ describe('responses official emulator', () => {
 
   test('/v1/responses official emulator returns decorated create results even when store=false', async () => {
     const { post, get } = setupEmulator()
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_nostore', model: 'gpt-5', status: 'completed', output_text: 'ok', usage: null })], [])
+    stubCurrentTarget({ responses: mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_nostore', model: 'gpt-5', status: 'completed', output_text: 'ok', usage: null })], []) })
 
     const res = await post({ store: false, input: [{ type: 'message', role: 'user', content: 'ephemeral' }] })
     const created = await res.json() as ResponsesResult
@@ -171,7 +179,7 @@ describe('responses official emulator', () => {
   test('/v1/responses official emulator decorates from the original payload and persists exactly once (non-stream)', async () => {
     const { post, get } = setupEmulator()
     const calls: Array<CapturedResponsesCall> = []
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_once', model: 'gpt-5', status: 'completed', output_text: 'pinned', usage: null })], calls)
+    stubCurrentTarget({ responses: mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_once', model: 'gpt-5', status: 'completed', output_text: 'pinned', usage: null })], calls) })
 
     const originalSet = responsesEmulatorState.setResponse.bind(responsesEmulatorState)
     let setCount = 0
@@ -199,12 +207,14 @@ describe('responses official emulator', () => {
   test('/v1/responses official emulator persists streamed terminal responses for later retrieval', async () => {
     const { post, get } = setupEmulator()
     const calls: Array<CapturedResponsesCall> = []
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([
-      streamEvents(
-        { type: 'response.created', sequence_number: 1, response: buildResponsesResult({ id: 'resp_stream_1', model: 'gpt-5', status: 'in_progress' }) },
-        { type: 'response.completed', sequence_number: 2, response: buildCompletedResponse('gpt-5', 'streamed', { id: 'resp_stream_1', usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } }) },
-      ),
-    ], calls)
+    stubCurrentTarget({
+      responses: mockEmulatorCreateResponses([
+        streamEvents(
+          { type: 'response.created', sequence_number: 1, response: buildResponsesResult({ id: 'resp_stream_1', model: 'gpt-5', status: 'in_progress' }) },
+          { type: 'response.completed', sequence_number: 2, response: buildCompletedResponse('gpt-5', 'streamed', { id: 'resp_stream_1', usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } }) },
+        ),
+      ], calls),
+    })
 
     const res = await post({ stream: true, input: [{ type: 'message', role: 'user', content: 'hello' }] })
     const events = parseSse(await res.text())
@@ -224,13 +234,15 @@ describe('responses official emulator', () => {
   test('/v1/responses official emulator allows continuing from the conversation emitted in streamed created events', async () => {
     const { post } = setupEmulator()
     const calls: Array<CapturedResponsesCall> = []
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([
-      streamEvents(
-        { type: 'response.created', sequence_number: 0, response: buildResponsesResult({ id: 'resp_stream_continue_1', model: 'gpt-5', status: 'in_progress', usage: null }) },
-        { type: 'response.completed', sequence_number: 1, response: buildCompletedResponse('gpt-5', 'streamed first', { id: 'resp_stream_continue_1' }) },
-      ),
-      buildResponsesResult({ id: 'resp_stream_continue_2', model: 'gpt-5', status: 'completed', output_text: 'streamed second', usage: null }),
-    ], calls)
+    stubCurrentTarget({
+      responses: mockEmulatorCreateResponses([
+        streamEvents(
+          { type: 'response.created', sequence_number: 0, response: buildResponsesResult({ id: 'resp_stream_continue_1', model: 'gpt-5', status: 'in_progress', usage: null }) },
+          { type: 'response.completed', sequence_number: 1, response: buildCompletedResponse('gpt-5', 'streamed first', { id: 'resp_stream_continue_1' }) },
+        ),
+        buildResponsesResult({ id: 'resp_stream_continue_2', model: 'gpt-5', status: 'completed', output_text: 'streamed second', usage: null }),
+      ], calls),
+    })
 
     const firstEvents = parseSse(await (await post({ stream: true, input: [{ type: 'message', role: 'user', content: 'hello' }] })).text())
     const conversation = (JSON.parse(firstEvents.find(e => e.event === 'response.created')!.data!) as Extract<ResponseStreamEvent, { type: 'response.created' }>).response.conversation
@@ -252,10 +264,12 @@ describe('responses official emulator', () => {
   ])('/v1/responses official emulator $name', async ({ mode, replyText, firstPrompt, secondPrompt, expectedPrevId }) => {
     const { post, get } = setupEmulator()
     const calls: Array<CapturedResponsesCall> = []
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([
-      buildCompletedResponse('gpt-5', replyText, { id: 'resp_emu_1' }),
-      buildResponsesResult({ id: 'resp_emu_2', model: 'gpt-5', status: 'completed', output_text: 'done', usage: null }),
-    ], calls)
+    stubCurrentTarget({
+      responses: mockEmulatorCreateResponses([
+        buildCompletedResponse('gpt-5', replyText, { id: 'resp_emu_1' }),
+        buildResponsesResult({ id: 'resp_emu_2', model: 'gpt-5', status: 'completed', output_text: 'done', usage: null }),
+      ], calls),
+    })
 
     const first = await (await post({ input: [{ type: 'message', role: 'user', content: firstPrompt }] })).json() as ResponsesResult
     const secondRes = await post({
@@ -284,7 +298,7 @@ describe('responses official emulator', () => {
   ])('/v1/responses official emulator $name', async ({ body }) => {
     const { post } = setupEmulator()
     const calls: Array<CapturedResponsesCall> = []
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([], calls)
+    stubCurrentTarget({ responses: mockEmulatorCreateResponses([], calls) })
 
     expect((await post(body)).status).toBe(400)
     expect(calls).toHaveLength(0)
@@ -292,7 +306,7 @@ describe('responses official emulator', () => {
 
   test('/v1/responses official emulator delete semantics remove stored state', async () => {
     const { post, get, del } = setupEmulator()
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_1', model: 'gpt-5', status: 'completed', usage: null })], [])
+    stubCurrentTarget({ responses: mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_1', model: 'gpt-5', status: 'completed', usage: null })], []) })
     const created = await (await post({ input: [{ type: 'message', role: 'user', content: 'hello' }] })).json() as ResponsesResult
 
     const delRes = await del(`/v1/responses/${created.id}`)
@@ -304,7 +318,7 @@ describe('responses official emulator', () => {
 
   test('/v1/responses official emulator expires responses after the configured 4h TTL', async () => {
     const { post, get } = setupEmulator(4 * 60 * 60)
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_1', model: 'gpt-5', status: 'completed', usage: null })], [])
+    stubCurrentTarget({ responses: mockEmulatorCreateResponses([buildResponsesResult({ id: 'resp_emu_1', model: 'gpt-5', status: 'completed', usage: null })], []) })
 
     const baseTime = new Date('2026-04-02T00:00:00.000Z')
     setSystemTime(baseTime)
@@ -330,7 +344,7 @@ describe('responses official emulator', () => {
 
   test('/v1/responses/input_tokens official emulator estimates tokens from continued history', async () => {
     const { post } = setupEmulator()
-    CopilotClient.prototype.createResponses = mockEmulatorCreateResponses([buildCompletedResponse('gpt-5', 'assistant context', { id: 'resp_emu_1' })], [])
+    stubCurrentTarget({ responses: mockEmulatorCreateResponses([buildCompletedResponse('gpt-5', 'assistant context', { id: 'resp_emu_1' })], []) })
 
     const first = await (await post({ input: [{ type: 'message', role: 'user', content: 'hello' }] })).json() as ResponsesResult
     const tokenRes = await post({ previous_response_id: first.id, input: [{ type: 'message', role: 'user', content: 'follow up' }] }, '/v1/responses/input_tokens')

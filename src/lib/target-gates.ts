@@ -1,30 +1,57 @@
 /**
  * Per-target request gates.
  *
- * A hostname selects a target; the target's own upstream then decides what the
- * request may reach. The M365 gateway serves a personal Microsoft credential,
- * so requests to it are limited to loopback peers and to an allow-list: the
- * Messages endpoint family and Responses creation for inference, plus the
- * root, health, the target's model list, and Dashboard paths, which are not
- * inference and continue to their own handlers and their own guard. Every
- * other path, including Responses resources, the proxy-specific `/token` and
- * `/usage`, is refused. An unavailable target answers inference requests with
- * its recorded cause.
+ * A hostname selects a route target; the target's own policy and `ops` table
+ * decide what the request may reach. Because `ops` is also the dispatch table,
+ * entry admission and execution cannot drift (e.g., M365 SBT omits
+ * `ops.responses`, so `/responses` is refused here with 400).
  */
-import { initializeM365Target } from '~/accounts/target-runtime'
-import { isMessagesPath, normalizeRequestPathname, pathRefusalResponse } from '~/lib/error-dialect'
+import type { UpstreamCapability } from '~/targets'
+
+import { normalizeRequestPathname, pathRefusalResponse } from '~/lib/error-dialect'
 import { isLoopbackAddress, resolveRequestPeer } from '~/lib/peer'
-import { getCurrentAccountRuntime, getTargetAvailability } from '~/state/account-runtime'
+import { getCurrentRouteTarget } from '~/state/account-runtime'
 
-const M365_NON_INFERENCE_PATHS = new Set(['/', '/health', '/models', '/v1/models'])
-const M365_RESPONSES_PATHS = new Set(['/responses', '/v1/responses'])
-const M365_UNSERVED_PATH_MESSAGE
-  = 'The Microsoft 365 target serves the Anthropic Messages endpoint and Responses creation only; use /v1/messages or /v1/responses.'
+const NON_INFERENCE_PATHS: Record<string, true> = {
+  '/': true,
+  '/health': true,
+  '/models': true,
+  '/v1/models': true,
+}
 
-function isM365NonInferencePath(pathname: string): boolean {
-  return M365_NON_INFERENCE_PATHS.has(pathname)
+const PATH_CAPABILITY: Record<string, UpstreamCapability | 'proxy-admin'> = {
+  '/v1/messages': 'messages',
+  '/v1/messages/count_tokens': 'messages',
+  '/responses': 'responses',
+  '/v1/responses': 'responses',
+  '/chat/completions': 'chatCompletions',
+  '/v1/chat/completions': 'chatCompletions',
+  '/embeddings': 'embeddings',
+  '/v1/embeddings': 'embeddings',
+  '/images/generations': 'images',
+  '/v1/images/generations': 'images',
+  '/images/edits': 'images',
+  '/v1/images/edits': 'images',
+  '/decisions': 'decisions',
+  '/v1/decisions': 'decisions',
+  '/systemone': 'systemOne',
+  '/v1/systemone': 'systemOne',
+  '/token': 'proxy-admin',
+  '/usage': 'proxy-admin',
+}
+
+function isNonInferencePath(pathname: string): boolean {
+  return Object.hasOwn(NON_INFERENCE_PATHS, pathname)
     || pathname === '/dashboard'
     || pathname.startsWith('/dashboard/')
+}
+
+function resolvePathCapability(pathname: string): UpstreamCapability | 'proxy-admin' | undefined {
+  if (Object.hasOwn(PATH_CAPABILITY, pathname))
+    return PATH_CAPABILITY[pathname]
+  if (pathname.startsWith('/responses/') || pathname.startsWith('/v1/responses/'))
+    return 'responseResources'
+  return undefined
 }
 
 interface RequestIpServer {
@@ -32,48 +59,49 @@ interface RequestIpServer {
 }
 
 /**
- * Returns a refusal for a request the selected M365 target must not serve, or
- * undefined when the request may proceed. Non-M365 targets are untouched.
+ * Returns a refusal for a request the selected route target must not serve, or
+ * undefined when the request may proceed.
  */
 export async function enforceTargetGates(
   request: Request,
   server: RequestIpServer | null | undefined,
 ): Promise<Response | undefined> {
-  const runtime = getCurrentAccountRuntime()
-  if (runtime.auth.upstream !== 'm365')
-    return undefined
-
+  const target = getCurrentRouteTarget()
   const pathname = normalizeRequestPathname(new URL(request.url).pathname)
 
-  const peer = resolveRequestPeer(request, server)
-  if (peer.live && (!peer.address || !isLoopbackAddress(peer.address))) {
-    return pathRefusalResponse(
-      pathname,
-      403,
-      'The Microsoft 365 target is reachable from the local machine only.',
-    )
+  if (target.policy.loopbackOnly) {
+    const peer = resolveRequestPeer(request, server)
+    if (peer.live && (!peer.address || !isLoopbackAddress(peer.address))) {
+      return pathRefusalResponse(
+        pathname,
+        403,
+        'The Microsoft 365 target is reachable from the local machine only.',
+      )
+    }
   }
 
-  if (isM365NonInferencePath(pathname))
+  if (isNonInferencePath(pathname))
     return undefined
 
-  if (!isMessagesPath(pathname) && !M365_RESPONSES_PATHS.has(pathname))
-    return pathRefusalResponse(pathname, 400, M365_UNSERVED_PATH_MESSAGE)
+  const required = resolvePathCapability(pathname)
+  if (required === 'proxy-admin' || required === undefined) {
+    // Targets with restricted operation tables (e.g. M365) reject unknown paths
+    // explicitly at entry; unrestricted GitHub targets fall through to 404.
+    return target.policy.allowProxyAdminPaths
+      ? undefined
+      : pathRefusalResponse(pathname, 400, target.policy.unsupportedPathMessage)
+  }
 
-  if (getTargetAvailability(runtime)?.status !== 'unavailable')
-    return undefined
+  if (!target.ops[required])
+    return pathRefusalResponse(pathname, 400, target.policy.unsupportedPathMessage)
 
-  // A recovered broker must restore service without a restart, so an
-  // unavailable target retries acquisition through the broker's single-flight
-  // path before the request is refused.
-  await initializeM365Target(runtime)
-  const availability = getTargetAvailability(runtime)
-  if (availability?.status === 'ready')
+  const readiness = await target.ensureReady()
+  if (readiness.status === 'ready')
     return undefined
 
   return pathRefusalResponse(
     pathname,
     503,
-    `The Microsoft 365 target is unavailable: ${availability?.cause ?? 'unknown cause'}`,
+    `The Microsoft 365 target is unavailable: ${readiness.cause}`,
   )
 }

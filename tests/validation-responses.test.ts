@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import consola from 'consola'
 
+import { getCachedConfig } from '~/lib/config'
+import { HTTPError } from '~/lib/error'
 import {
   parseResponsesInputTokensPayload,
   parseResponsesPayload,
-} from '~/ingest/validation'
-import { getCachedConfig } from '~/lib/config'
-import { HTTPError } from '~/lib/error'
+} from '~/slices/responses/schema'
 import { REASONING_EFFORT_VALUES } from '~/types'
 
 function baseResponses(overrides: Record<string, unknown> = {}) {

@@ -2,23 +2,20 @@ import type { AccountRuntime } from '~/state'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GitHubClient } from '~/clients'
-import {
-  configureUpstreamRequestQueue,
-  createCopilotClient,
-  getUpstreamRequestQueueSnapshot,
-} from '~/clients/factory'
+import { configureUpstreamRequestQueue } from '~/clients/factory'
 import { runGuard } from '~/guard'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { refreshCopilotToken } from '~/lib/token'
 import { createRecoveryRecord } from '~/pipeline/runner'
-import { dashboardQuotaCache } from '~/routes/dashboard/handler'
 import { createServer } from '~/server'
+import { dashboardQuotaCache } from '~/slices/dashboard/handler'
 import {
   authStore,
   configureAccountRuntimes,
   createAccountRuntime,
   getCurrentAccountName,
   modelCache,
+  rebindAccountTarget,
   resetAccountRuntimes,
   responsesEmulatorState,
   runtimeStore,
@@ -291,7 +288,7 @@ describe('request account routing', () => {
 
   test('keeps account cooldown state isolated from other accounts', async () => {
     configureUpstreamRequestQueue({ maxRetries: 0 })
-    globalThis.fetch = (async (_input, init) => {
+    const fetchImpl = Object.assign(async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const authorization = new Headers(init?.headers).get('authorization')
       if (authorization === 'Bearer copilot-account1') {
         return Response.json(
@@ -300,25 +297,14 @@ describe('request account routing', () => {
         )
       }
       return Response.json(buildModelsResponse(buildGptModel('default-model')))
-    }) as typeof fetch
+    }, { preconnect: fetch.preconnect })
+    rebindAccountTarget(account1Runtime, { fetch: fetchImpl })
+    rebindAccountTarget(defaultRuntime, { fetch: fetchImpl })
 
-    await expect(runWithAccountRuntime(
-      account1Runtime,
-      () => createCopilotClient().getModels(),
-    )).rejects.toMatchObject({ status: 429 })
-
-    expect(runWithAccountRuntime(
-      account1Runtime,
-      () => getUpstreamRequestQueueSnapshot().accountCooldown,
-    )).toBe(true)
-    expect(runWithAccountRuntime(
-      defaultRuntime,
-      () => getUpstreamRequestQueueSnapshot().accountCooldown,
-    )).toBe(false)
-    await expect(runWithAccountRuntime(
-      defaultRuntime,
-      () => createCopilotClient().getModels(),
-    )).resolves.toMatchObject({ data: [{ id: 'default-model' }] })
+    await expect(account1Runtime.target.getModels()).rejects.toMatchObject({ status: 429 })
+    expect(account1Runtime.target.getQueueSnapshot().accountCooldown).toBe(true)
+    expect(defaultRuntime.target.getQueueSnapshot().accountCooldown).toBe(false)
+    await expect(defaultRuntime.target.getModels()).resolves.toMatchObject({ data: [{ id: 'default-model' }] })
   })
 
   test('keeps local request throttling isolated per account', async () => {

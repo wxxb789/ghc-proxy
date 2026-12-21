@@ -3,9 +3,9 @@ import type { Model, ResponsesPayload, ResponsesResult } from '~/types'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
+import { createResponsesTerminalObservers, shapeResponsesUpstreamPayload } from '~/core/responses-upstream/upstream'
 import { getCachedConfig } from '~/lib/config'
 import { runtimeStore } from '~/state'
-import { createResponsesTerminalObservers, shapeResponsesUpstreamPayload } from '~/transform/responses-upstream'
 
 import { buildGptModel, buildResponsesResult, clearConfig } from './helpers'
 

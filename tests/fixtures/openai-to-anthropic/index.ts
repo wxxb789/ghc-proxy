@@ -1,5 +1,5 @@
 import type { CapiChatCompletionResponse } from '~/core/capi'
-import type { AnthropicResponse } from '~/translator'
+import type { AnthropicResponse } from '~/types/anthropic'
 
 export interface OpenAIToAnthropicFixture {
   name: string

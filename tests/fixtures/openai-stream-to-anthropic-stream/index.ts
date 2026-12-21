@@ -1,5 +1,5 @@
-import type { AnthropicStreamEventData } from '~/translator'
 import type { ChatCompletionChunk } from '~/types'
+import type { AnthropicStreamEventData } from '~/types/anthropic'
 
 export interface OpenAIStreamFixture {
   name: string

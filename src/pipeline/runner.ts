@@ -1,18 +1,18 @@
-import type { CopilotClient } from '~/clients'
+import type { ModelPayload, ModelPolicyStep } from './resolve-model'
 import type { UpstreamRecoveryRecord } from '~/clients/upstream-queue'
-import type { StrategyRegistry } from '~/dispatch'
-import type { ProtocolId, RequestMeta } from '~/ingest'
+import type { CapiRequestContext } from '~/core/capi'
+import type { StrategyEntry, StrategyRegistry } from '~/dispatch'
 import type { ExecutionResult } from '~/lib/execution-strategy'
 import type { ModelMappingInfo } from '~/lib/request-logger'
+import type { ProxyEffectId } from '~/observability/effects'
 import type { FallbackEligibility } from '~/pipeline/fallback-eligibility'
+import type { RouteTarget, TargetCallContext } from '~/targets'
 import type { Model } from '~/types'
 
-import { createCopilotClient } from '~/clients/factory'
 import {
   FallbackCooldownError,
   TerminalUpstreamRecoveryError,
 } from '~/clients/upstream-queue'
-import { protocolRegistry } from '~/ingest'
 import { HTTPError, isRetryableConnectionEstablishmentError } from '~/lib/error'
 import {
   appendModelStepInPlace,
@@ -23,10 +23,19 @@ import {
   createUpstreamDeadlineFromConfig,
   createUpstreamSignalFromConfig,
 } from '~/lib/upstream-signal'
-import { effectForStrategy } from '~/observability/effects'
 import { asRecord } from '~/pipeline/fallback-eligibility'
-import { configStore, getCurrentRoutedAccountName, MESSAGES_ENDPOINT, modelCache, RESPONSES_ENDPOINT, runtimeStore } from '~/state'
-import { resolveRequestModel } from '~/transform/resolve-model'
+import { resolveRequestModel } from '~/pipeline/resolve-model'
+import { configStore, getCurrentRoutedAccountName, getCurrentRouteTarget, modelCache, runtimeStore } from '~/state'
+
+export interface RequestMeta {
+  betaHeaders?: string[]
+  requestContext?: Partial<CapiRequestContext>
+}
+
+export interface ParsedRequest<TPayload> {
+  payload: TPayload
+  meta: RequestMeta
+}
 
 export interface PipelineParams {
   body: unknown
@@ -53,20 +62,34 @@ export interface TransformContext<TPayload> {
   selectedModel: Model | undefined
 }
 
-export interface PipelineConfig<TPayload, TStrategyCtx> {
-  protocol: ProtocolId
+export type PipelineConfig<TPayload extends ModelPayload, TStrategyCtx> = PipelineHooks<TPayload, TStrategyCtx> & (
+  | { strategy: Pick<StrategyEntry<TStrategyCtx>, 'name' | 'execute'>, strategyRegistry?: never }
+  | { strategy?: never, strategyRegistry: StrategyRegistry<TStrategyCtx> }
+)
+
+interface PipelineHooks<TPayload extends ModelPayload, TStrategyCtx> {
+  /** Slice-local typed request parser + metadata extractor. */
+  parse: (body: unknown, headers: Headers) => ParsedRequest<TPayload>
+  /** Slice model policy, run after model rewrites. */
+  modelPolicy?: (payload: TPayload, meta: RequestMeta) => ModelPolicyStep | undefined
   /**
-   * Apply compact small-model routing. Only `/v1/messages` sends an
-   * Anthropic-shaped payload for the policy to inspect.
+   * Optional predicate for slices whose effective model can be rewritten during
+   * strategy execution (e.g. Messages Chat family fallback), so the runner
+   * preserves the pristine payload even when the base model has no direct rule.
    */
-  applyModelPolicy?: boolean
-  strategyRegistry: StrategyRegistry<TStrategyCtx>
+  preservePristineWhen?: (baseSourceModel: string) => boolean
+  /**
+   * Maps a selected strategy name to the Dashboard proxy-effect id to record.
+   * Eliminates protocol-string branching inside the shared runner.
+   */
+  strategyEffect?: (strategyName: string) => ProxyEffectId | undefined
   buildStrategyContext: (ctx: {
     payload: TPayload
     meta: RequestMeta
     headers: Headers
     selectedModel: Model | undefined
-    copilotClient: CopilotClient
+    routeTarget: RouteTarget
+    callContext: TargetCallContext
     upstreamSignal: ReturnType<typeof createUpstreamSignalFromConfig>
     modelMapping: ModelMappingInfo
     recovery: UpstreamRecoveryRecord
@@ -97,17 +120,13 @@ export interface PipelineConfig<TPayload, TStrategyCtx> {
   checkFallbackTarget: (payload: TPayload, target: Model) => FallbackEligibility
 }
 
-export async function runPipeline<TPayload, TStrategyCtx>(
+export async function runPipeline<TPayload extends ModelPayload, TStrategyCtx>(
   params: PipelineParams,
   config: PipelineConfig<TPayload, TStrategyCtx>,
 ): Promise<PipelineResult> {
   const upstreamDeadlineMonotonicMs = createUpstreamDeadlineFromConfig()
   const recovery = createRecoveryRecord(params)
-  const ingested = protocolRegistry.ingest<TPayload>(
-    config.protocol,
-    params.body,
-    params.headers,
-  )
+  const ingested = config.parse(params.body, params.headers)
   const meta = ingested.meta
 
   const payload = config.afterIngest
@@ -115,7 +134,7 @@ export async function runPipeline<TPayload, TStrategyCtx>(
     : ingested.payload
   const baseSourceModel = resolveBaseModel(payload, meta, config)
   const fallbackPossible = shouldPreservePristinePayload(
-    config.protocol,
+    config,
     baseSourceModel,
   )
   const pristinePayload = fallbackPossible
@@ -257,7 +276,7 @@ interface AttemptOptions {
   fallbackAttempt?: boolean
 }
 
-async function prepareAttempt<TPayload, TStrategyCtx>(
+async function prepareAttempt<TPayload extends ModelPayload, TStrategyCtx>(
   payload: TPayload,
   meta: RequestMeta,
   params: PipelineParams,
@@ -266,10 +285,10 @@ async function prepareAttempt<TPayload, TStrategyCtx>(
   upstreamDeadlineMonotonicMs: number | null,
   options: AttemptOptions = {},
 ): Promise<PreparedAttempt> {
+  const modelPolicy = config.modelPolicy
   const resolved = resolveRequestModel({
-    payload: payload as { model: string },
-    betaHeaders: meta.betaHeaders,
-    applyPolicy: config.applyModelPolicy,
+    payload,
+    modelPolicy: modelPolicy && ((rewritten: TPayload) => modelPolicy(rewritten, meta)),
   })
   const baseModel = resolved.model
   const selectedModel = options.target ?? resolved.resolvedModel
@@ -283,7 +302,7 @@ async function prepareAttempt<TPayload, TStrategyCtx>(
 
   try {
     if (options.target)
-      (payload as { model: string }).model = options.target.id
+      payload.model = options.target.id
 
     if (config.afterTransform)
       await config.afterTransform({ payload, meta, headers: params.headers, selectedModel })
@@ -300,23 +319,27 @@ async function prepareAttempt<TPayload, TStrategyCtx>(
     upstreamDeadlineMonotonicMs,
     () => runtimeStore.requests.markAborted(params.requestId),
   )
-  const copilotClient = createCopilotClient(recovery, {
+  const routeTarget = getCurrentRouteTarget()
+  const callContext: TargetCallContext = {
+    signal: upstreamSignal.signal,
+    recovery,
     offerLocalModelCooldown: options.offerLocalModelCooldown,
     fallbackAttempt: options.fallbackAttempt,
-  })
+  }
   try {
     const ctx = config.buildStrategyContext({
       payload,
       meta,
       headers: params.headers,
       selectedModel,
-      copilotClient,
+      routeTarget,
+      callContext,
       upstreamSignal,
       modelMapping,
       recovery,
     })
-    const entry = config.strategyRegistry.select(selectedModel, ctx)
-    const strategyEffect = effectForStrategy(config.protocol, entry.name)
+    const entry = config.strategy ?? config.strategyRegistry.select(selectedModel, ctx)
+    const strategyEffect = config.strategyEffect?.(entry.name)
     let observabilityCommitted = !deferObservability
     let observabilityDiscarded = false
     if (!deferObservability) {
@@ -373,41 +396,34 @@ async function prepareAttempt<TPayload, TStrategyCtx>(
   }
 }
 
-function resolveBaseModel<TPayload, TStrategyCtx>(
+function resolveBaseModel<TPayload extends ModelPayload, TStrategyCtx>(
   pristinePayload: TPayload,
   meta: RequestMeta,
   config: PipelineConfig<TPayload, TStrategyCtx>,
 ): string {
-  const payload = { ...pristinePayload as { model: string } }
+  const modelPolicy = config.modelPolicy
   return resolveRequestModel({
-    payload,
-    betaHeaders: meta.betaHeaders,
-    applyPolicy: config.applyModelPolicy,
+    payload: { ...pristinePayload },
+    modelPolicy: modelPolicy && ((rewritten: TPayload) => modelPolicy(rewritten, meta)),
   }).model
 }
 
-function shouldPreservePristinePayload(
-  protocol: ProtocolId,
+function shouldPreservePristinePayload<TPayload extends ModelPayload, TStrategyCtx>(
+  config: PipelineConfig<TPayload, TStrategyCtx>,
   baseSourceModel: string,
 ): boolean {
   if (configStore.getOverloadFallback(baseSourceModel)?.trim())
     return true
-  if (protocol !== 'anthropic-messages' || !configStore.hasOverloadFallbacks())
+  if (!configStore.hasOverloadFallbacks())
     return false
-
-  const model = modelCache.findById(baseSourceModel)
-  return !model
-    || (
-      !modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
-      && !modelCache.supportsEndpoint(model, RESPONSES_ENDPOINT)
-    )
+  return config.preservePristineWhen?.(baseSourceModel) ?? false
 }
 
 type FallbackValidation
   = | { ok: true, target: Model }
     | { ok: false, reason: string }
 
-function validateFallback<TPayload, TStrategyCtx>(
+function validateFallback<TPayload extends ModelPayload, TStrategyCtx>(
   config: PipelineConfig<TPayload, TStrategyCtx>,
   payload: TPayload,
   sourceModel: string,

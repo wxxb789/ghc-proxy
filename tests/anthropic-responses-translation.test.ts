@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import { TranslationFailure } from '~/translator/anthropic/translation-issue'
-import { translateAnthropicToResponsesPayload } from '~/translator/responses/anthropic-to-responses'
+import { TranslationFailure } from '~/core/translation/issue'
+import { translateAnthropicToResponsesPayload } from '~/slices/messages/translators/anthropic-to-responses'
 import { useRouteTestHarness } from './helpers/route-harness'
 
 useRouteTestHarness()

@@ -87,13 +87,13 @@ Each translation method returns `SSEOutput | SSEOutput[] | null`:
 ### Chat Completions Strategy
 
 ```text
-routes/chat-completions/strategy.ts
+src/slices/chat-completions/strategy.ts
 ```
 
 The public Chat Completions path is adapter-backed rather than a raw proxy:
 
 - `OpenAIChatAdapter.toCapiPlan()` normalizes the OpenAI payload through the Conversation model and builds the CAPI execution plan.
-- `execute()` calls `CopilotClient.createChatCompletions()` with that plan and its normalized request context.
+- `execute()` calls the selected target's `chatCompletions` operation with the plan payload and normalized request context.
 - `translateResult()` calls `OpenAIChatAdapter.fromCapiResponse()` to strip CAPI-only response fields.
 - `translateStreamChunk()` preserves SSE metadata and `[DONE]`, while parsed data chunks pass through `OpenAIChatAdapter.serializeStreamChunk()`.
 
@@ -102,17 +102,19 @@ still notifies request observability for non-client-cancellation failures.
 
 ### Messages Strategies
 
-Three strategies in `routes/messages/strategies/`. Every registry entry's
+Three strategies in `src/slices/messages/strategies/`. Every registry entry's
 `canHandle` delegates to `resolveMessagesStrategyName()`, so the selection
 order is defined once and the Dashboard and fallback eligibility read the same
 decision:
 
 #### 1. Native Messages (`native-messages.ts`)
 
-Near-passthrough to Copilot's `/v1/messages` endpoint. The registry performs
-native compatibility reconciliation before constructing the strategy: thinking
-shape/history, output config/format, mutually exclusive sampling parameters,
-cache-control metadata, and output-token limits. The strategy then removes the
+Near-passthrough through the target's `messages` operation. The registry
+reconciles thinking history, mutually exclusive sampling parameters,
+cache-control metadata, and output-token limits before constructing the
+strategy. It applies Copilot-specific thinking and output-config sanitizers
+only for GitHub Copilot and M365 Loki; M365 SBT shapes its own payload in the
+adapter. The strategy then removes the
 runtime-only top-level `citations` field and flattens mixed search-result tool
 content before forwarding response events with minimal transformation.
 
@@ -123,7 +125,7 @@ observed but does not synthesize an Anthropic event.
 
 Translates Anthropic Messages ↔ Responses format:
 
-- `execute()` → translates request via `anthropic-to-responses`, runs the shared upstream tail (`shapeResponsesUpstreamPayload()`), calls `CopilotClient.createResponses()`
+- The registry translates the request via `anthropic-to-responses` and runs the shared upstream tail (`shapeResponsesUpstreamPayload()`); `execute()` calls the target's `responses` operation.
 - `translateStreamChunk()` → uses `ResponsesStreamTranslator` to emit Anthropic-format SSE events
 - `onStreamDone()` → turns an unterminated stream into a terminal Anthropic error event
 - `onStreamError()` → translates caught stream/parser failures into an Anthropic error event
@@ -133,7 +135,7 @@ Translates Anthropic Messages ↔ Responses format:
 
 Full Anthropic ↔ OpenAI translation:
 
-- `execute()` → normalizes via adapter, builds CAPI plan, calls `CopilotClient.createChatCompletions()`
+- The registry normalizes through the adapter and builds the CAPI plan; `execute()` calls the target's `chatCompletions` operation.
 - `translateStreamChunk()` → uses `AnthropicStreamTranslator` with per-index transducers
 - `onStreamDone()` → emits `message_delta`/`message_stop` and includes final upstream usage when present
 - `onStreamError()` → uses the stream translator to emit an Anthropic error event
@@ -141,18 +143,18 @@ Full Anthropic ↔ OpenAI translation:
 ### Responses Strategy
 
 ```text
-routes/responses/strategy.ts
+src/slices/responses/strategy.ts
 ```
 
-Passes OpenAI Responses format through to Copilot. The route's
+Passes OpenAI Responses format through to the selected target. The route's
 `afterTransform()` hook applies tool normalization and the fixed input policy,
 validates the model, runs the shared upstream tail
-(`shapeResponsesUpstreamPayload()` in `src/transform/responses-upstream.ts`:
+(`shapeResponsesUpstreamPayload()` in `src/core/responses-upstream/upstream.ts`:
 compaction, `phase` stripping, context management, per-model parameter filters,
 and the output-token floor), and clamps reasoning effort before the strategy
 runs. The strategy itself:
 
-- calls `CopilotClient.createResponses()`;
+- calls the target's `responses` operation;
 - stabilizes response/item IDs across streamed events;
 - applies optional emulator response decoration and persistence callbacks;
 - recognizes `response.completed`, `response.incomplete`, and `response.failed` as terminal events; and
@@ -171,7 +173,7 @@ the CAPI execution plan, a request-local tool alias map, and any explicit
 translation issues. The registry then selects
 `responses-chat-completions`:
 
-- `execute()` calls `CopilotClient.createChatCompletions()` with the existing
+- `execute()` calls the target's `chatCompletions` operation with the existing
   request context, account routing, queue, timeout, and linked upstream signal;
 - `translateResult()` maps one Chat completion into a Responses JSON result;
 - `translateStreamChunk()` feeds each Chat chunk to the stateful
@@ -202,7 +204,7 @@ orchestrator.
 ### Signature
 
 ```typescript
-async function runPipeline<TPayload, TStrategyCtx>(
+async function runPipeline<TPayload extends ModelPayload, TStrategyCtx>(
   params: PipelineParams,
   config: PipelineConfig<TPayload, TStrategyCtx>,
 ): Promise<PipelineResult>
@@ -214,13 +216,13 @@ The two type parameters let each route keep its own payload and strategy context
 
 `runPipeline` executes the Ingest -> Transform -> Dispatch stages in order:
 
-1. **Ingest** -- calls `protocolRegistry.ingest()` for the configured protocol ID, producing a validated `payload` and `RequestMeta`.
+1. **Ingest** -- calls the slice's `parse(body, headers)` callback, producing a validated `payload` and `RequestMeta`.
 2. **afterIngest hook** (optional) -- runs immediately after parsing and must return the payload that continues through the pipeline. Routes use it for debug/header processing or to replace the payload (the Responses emulator supplies its expanded upstream payload here).
-3. **Transform** -- calls `resolveRequestModel()`, which applies the model rewrite, optional compact small-model routing, and the cached-model lookup, updating `payload.model` and building a `ModelMappingInfo` trace for request logging.
+3. **Transform** -- calls `resolveRequestModel()`, which applies the model rewrite, the slice's optional `modelPolicy(payload, meta)`, and the cached-model lookup, updating `payload.model` and building a `ModelMappingInfo` trace for request logging. Messages supplies compact small-model routing; Chat and Responses omit this callback.
 4. **afterTransform hook** (optional) -- runs after model transformation. Chat applies output-token default/rename handling without local prompt tokenization; Responses applies its tool/input policies and the shared upstream tail.
-5. **Dispatch** -- creates a `CopilotClient` and upstream signal, builds the strategy context via `buildStrategyContext()`, selects the strategy from the `StrategyRegistry`, records authoritative observability, and executes it. The source attempt is recorded immediately; fallback-attempt mapping, strategy, and effects are deferred until that target becomes authoritative.
+5. **Dispatch** -- uses the request's existing `RouteTarget`, creates the linked upstream signal and `TargetCallContext`, and calls `buildStrategyContext()`. It executes the supplied strategy (Chat) or selects one from the slice's registry (Messages and Responses). The slice's optional `strategyEffect()` supplies the effect ID. Source observability is recorded immediately; fallback-attempt mapping, strategy, and effects are deferred until that attempt becomes authoritative.
 
-`runPipeline()` also owns the only overload-fallback branch. It preserves pristine post-ingest input before the source attempt. After a terminal source-model `529` (or a pre-existing local source cooldown), it looks up one exact `overloadFallbacks` target, checks that it is distinct and advertised, asks the endpoint's `checkFallbackTarget()` whether that target can serve the pristine payload, and calls the same preparation boundary again with that target. This reruns transforms, capability checks, strategy-context construction, and registry selection without reapplying source model resolution. The target dispatch receives no new retry allowance and cannot trigger another fallback.
+`runPipeline()` also owns the only overload-fallback branch. When fallback is possible, it preserves pristine post-ingest input before the source attempt. After a terminal source-model `529` (or a pre-existing local source cooldown), it looks up one exact `overloadFallbacks` target, checks that it is distinct and advertised, and asks the endpoint's `checkFallbackTarget()` whether that model can serve the pristine payload. Preparation runs again on that payload, using the fallback model for `afterTransform()`, strategy-context construction, and strategy dispatch. The fallback stays on the same account's route target, receives no new retry allowance, and cannot trigger another fallback.
 
 Fallback preflight and pre-fetch failures preserve the source `529` and its
 model/strategy observability. Once target fetch begins, the fallback attempt
@@ -237,34 +239,23 @@ The replay boundary is earlier than delivery: once `strategy.execute()` obtains 
 
 ### Configuration
 
-```typescript
-interface PipelineConfig<TPayload, TStrategyCtx> {
-  protocol: ProtocolId
-  applyModelPolicy?: boolean // compact small-model routing; /v1/messages only
-  strategyRegistry: StrategyRegistry<TStrategyCtx>
-  buildStrategyContext: (ctx: {
-    payload: TPayload
-    meta: RequestMeta
-    headers: Headers
-    selectedModel: Model | undefined
-    copilotClient: CopilotClient
-    upstreamSignal: ReturnType<typeof createUpstreamSignalFromConfig>
-    modelMapping: ModelMappingInfo
-    recovery: UpstreamRecoveryRecord
-  }) => TStrategyCtx
-  afterIngest?: (ctx: IngestContext<TPayload>) => TPayload
-  afterTransform?: (ctx: TransformContext<TPayload>) => void | Promise<void>
-  checkFallbackTarget: (payload: TPayload, target: Model) => FallbackEligibility
-}
-```
+`PipelineConfig` requires exactly one of `strategy` (a named executor) or
+`strategyRegistry` (selection by model and context). In addition to the
+parser and strategy context builder, slices may supply `modelPolicy`,
+`afterIngest`, `afterTransform`, and `strategyEffect`. The optional
+`preservePristineWhen()` predicate lets a slice request pristine input for
+overload recovery when its strategy may rewrite the effective source model
+even though the base model has no matching fallback rule.
 
-Each route provides its own protocol ID, strategy registry, and a `buildStrategyContext` function that maps the generic pipeline state into the route-specific strategy context type. Model resolution is shared: every route runs the same `resolveRequestModel()`, and `applyModelPolicy` selects whether compact small-model routing participates (only `/v1/messages` sends the Anthropic-shaped payload the policy inspects). The lifecycle hooks let routes inject route-specific logic at well-defined points without forking the pipeline. `afterIngest` resolves the payload that flows into transform/dispatch and its return is required: side-effect-only callers end with `return ctx.payload` to forward the ingested payload unchanged, while replacement callers (e.g. `/responses`) return a different payload to swap in the emulator's upstream payload. The required return makes a forgotten replacement a compile error rather than a silent fallback.
+`afterIngest()` must return the payload that flows into transform and dispatch.
+A side-effect-only hook returns `ctx.payload`; the Responses emulator can return
+a replacement payload. Accidentally returning nothing is a type error.
 
 `checkFallbackTarget` is the endpoint's overload-fallback eligibility rule. It
 receives the pristine post-`afterIngest` payload and the advertised target and
 returns `{ ok: true }` or `{ ok: false, reason }`; the reason becomes the
 `fallback` recovery-event decision. Each endpoint keeps its rule beside its
-handler (`src/routes/<endpoint>/fallback-eligibility.ts`) and derives the
+handler (`src/slices/<endpoint>/fallback-eligibility.ts`) and derives the
 request's tool, parallel-tool, streaming, vision, reasoning, and thinking needs
 from its own payload shape; `src/pipeline/fallback-eligibility.ts` matches those
 needs against advertised capabilities. Structured output and endpoint support
@@ -274,7 +265,9 @@ Completions Fallback, and Responses asks `resolveResponsesStrategyName()` and
 exempts JSON mode on the Chat bridge. The runner keeps no protocol-specific
 eligibility knowledge.
 
-`buildStrategyContext` receives the full mutable `ModelMappingInfo` and shared
+`buildStrategyContext()` receives the parsed payload and metadata, headers,
+selected model, stable route target, per-call context, and linked signal. It
+also receives the full mutable `ModelMappingInfo` and shared
 `UpstreamRecoveryRecord`, not a standalone `requestId`. Route contexts commonly
 project `recovery.requestId` for metadata-only stream observation while retaining
 `modelMapping` so adapter-level model resolution can append a trace step. The
@@ -282,42 +275,20 @@ observability projection does not receive request content.
 
 ### Route Handler Integration
 
-With `runPipeline`, route handlers become configuration objects. The Messages
-handler follows this shape:
-
-```typescript
-export async function handleMessagesCore({ body, signal, headers, requestId, callerRequestId }) {
-  let anthropicBetaHeader: string | undefined
-  return runPipeline<AnthropicMessagesPayload, MessagesStrategyContext>(
-    { body, signal, headers, requestId, callerRequestId },
-    {
-      protocol: 'anthropic-messages',
-      applyModelPolicy: true,
-      strategyRegistry: defaultStrategyRegistry,
-      checkFallbackTarget: checkMessagesFallbackTarget,
-      afterIngest({ payload, headers }) {
-        /* normalize anthropic-beta */
-        return payload
-      },
-      buildStrategyContext({ payload, meta, headers, selectedModel, copilotClient, upstreamSignal, modelMapping, recovery }) {
-        return {
-          requestId: recovery.requestId,
-          copilotClient,
-          anthropicPayload: payload,
-          anthropicBetaHeader,
-          selectedModel,
-          upstreamSignal,
-          headers,
-          requestContext: meta.requestContext ?? {},
-          modelMapping,
-        }
-      },
-    },
-  )
-}
-```
-
-The chat-completions handler follows the same pattern, adding an `afterTransform` hook that defaults `max_tokens` from model limits and then applies the model-specific `max_tokens` to `max_completion_tokens` rename. It performs no local token counting. The responses handler (`src/routes/responses/handler.ts`) also runs through `runPipeline`: its emulator-mode logic fits the lifecycle hooks -- `afterIngest` returns the emulator's upstream payload (store decoration prep), `afterTransform` applies tool/input policies and the shared upstream tail, and `buildStrategyContext` clones that attempt's final transformed input while wiring the streaming/terminal decoration callbacks. Both the streaming and non-streaming responses are decorated and persisted through those same callbacks inside the passthrough strategy (`translateStreamChunk` and `translateResult`). A fallback attempt captures its own final input, so the terminal attempt's dispatched input is the one stored. The handler remains pure pipeline configuration with no post-call processing.
+- The [Messages handler](../../src/slices/messages/handler.ts) parses the
+  Anthropic request, normalizes the beta header in `afterIngest()`, supplies
+  compact routing as `modelPolicy`, and uses the Messages strategy registry.
+- The [Chat Completions handler](../../src/slices/chat-completions/handler.ts)
+  supplies a single strategy. Its `afterTransform()` hook defaults `max_tokens`
+  from model limits and applies the per-model rename to `max_completion_tokens`.
+  It does not count prompt tokens locally.
+- The [Responses handler](../../src/slices/responses/handler.ts) uses
+  `afterIngest()` to prepare emulator input and `afterTransform()` to prepare
+  the Chat bridge or apply the native tool/input policies and shared upstream
+  shaping. When storing, `buildStrategyContext()` captures each attempt's
+  final transformed input and sets the decoration and terminal callbacks.
+  Streaming and JSON results share those callbacks, so a successful fallback
+  stores the input and model actually dispatched.
 
 ## Benefits
 

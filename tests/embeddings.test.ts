@@ -1,16 +1,17 @@
 import type { CapturedEmbeddingCall } from './helpers'
-import type { EmbeddingRequest, EmbeddingResponse } from '~/types'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { CopilotClient } from '~/clients'
+import type { RouteTarget } from '~/targets'
+import type { EmbeddingResponse } from '~/types'
+
+import { describe, expect, test } from 'bun:test'
 import { isClientAbortError } from '~/lib/upstream-signal'
-import { handleEmbeddingsCore } from '~/routes/embeddings/handler'
-import { handleModelsCore } from '~/routes/models/handler'
+import { handleEmbeddingsCore } from '~/slices/embeddings/handler'
+import { handleModelsCore } from '~/slices/models/handler'
 import {
   handleCreateResponseInputTokensCore,
   handleDeleteResponseCore,
   handleListResponseInputItemsCore,
   handleRetrieveResponseCore,
-} from '~/routes/responses/resource-handler'
+} from '~/slices/responses/resource-handler'
 import { modelCache } from '~/state'
 
 import {
@@ -18,34 +19,24 @@ import {
   buildModelsResponse,
   createApp,
   mockEmbeddings,
-  restoreStateSnapshot,
-  saveStateSnapshot,
-  setupDefaultTestState,
 } from './helpers'
+import { createFakeRouteTarget, stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
-const originalCreateEmbeddings = CopilotClient.prototype.createEmbeddings
-const stateSnapshot = saveStateSnapshot()
-
-beforeEach(() => {
-  setupDefaultTestState()
-})
-
-afterEach(() => {
-  CopilotClient.prototype.createEmbeddings = originalCreateEmbeddings
-  restoreStateSnapshot(stateSnapshot)
-})
+useRouteTestHarness()
 
 describe('embeddings route', () => {
   test('normalizes string input to array before forwarding upstream', async () => {
     const app = createApp('embeddings')
     const calls: Array<CapturedEmbeddingCall> = []
 
-    CopilotClient.prototype.createEmbeddings = mockEmbeddings({
-      object: 'list',
-      data: [{ object: 'embedding', embedding: [0.1, 0.2], index: 0 }],
-      model: 'text-embedding-3-small',
-      usage: { prompt_tokens: 1, total_tokens: 1 },
-    }, calls)
+    stubCurrentTarget({
+      embeddings: mockEmbeddings({
+        object: 'list',
+        data: [{ object: 'embedding', embedding: [0.1, 0.2], index: 0 }],
+        model: 'text-embedding-3-small',
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      }, calls),
+    })
 
     const response = await app.handle(new Request('http://localhost/v1/embeddings', {
       method: 'POST',
@@ -65,12 +56,14 @@ describe('embeddings route', () => {
     const app = createApp('embeddings')
     const calls: Array<CapturedEmbeddingCall> = []
 
-    CopilotClient.prototype.createEmbeddings = mockEmbeddings({
-      object: 'list',
-      data: [{ object: 'embedding', embedding: [0.1, 0.2], index: 0 }],
-      model: 'text-embedding-3-small',
-      usage: { prompt_tokens: 2, total_tokens: 2 },
-    }, calls)
+    stubCurrentTarget({
+      embeddings: mockEmbeddings({
+        object: 'list',
+        data: [{ object: 'embedding', embedding: [0.1, 0.2], index: 0 }],
+        model: 'text-embedding-3-small',
+        usage: { prompt_tokens: 2, total_tokens: 2 },
+      }, calls),
+    })
 
     const response = await app.handle(new Request('http://localhost/v1/embeddings', {
       method: 'POST',
@@ -96,16 +89,11 @@ describe('embeddings route', () => {
   })
 })
 
-// The routes that bypass runPipeline construct their own CopilotClient, which
-// left prototype patching as the only way to intercept them. Each now accepts
-// an optional client so a test can hand in a stand-in directly. These tests
-// exercise that seam — note the absence of any CopilotClient.prototype write.
-
-describe('client injection for non-pipeline handlers', () => {
-  test('handleEmbeddingsCore uses an injected client', async () => {
+describe('target injection for non-pipeline handlers', () => {
+  test('handleEmbeddingsCore uses an injected target', async () => {
     const calls: Array<CapturedEmbeddingCall> = []
-    const client = {
-      createEmbeddings: (payload: EmbeddingRequest) => {
+    const target = createFakeRouteTarget({
+      embeddings: (payload) => {
         calls.push({ payload })
         return Promise.resolve({
           object: 'list',
@@ -114,12 +102,12 @@ describe('client injection for non-pipeline handlers', () => {
           usage: { prompt_tokens: 1, total_tokens: 1 },
         } satisfies EmbeddingResponse)
       },
-    } as unknown as CopilotClient
+    })
 
     const result = await handleEmbeddingsCore(
       { model: 'text-embedding-3-small', input: 'hello' },
       new Headers({ 'content-type': 'application/json' }),
-      client,
+      target,
     )
 
     expect(calls).toHaveLength(1)
@@ -132,15 +120,15 @@ describe('client injection for non-pipeline handlers', () => {
   // route does not go through runPipeline (where the upstream signal is
   // wired), so a client disconnect left the upstream request running and the
   // configured upstream timeout had nothing to act on.
-  test('handleEmbeddingsCore forwards an abort signal to the client', async () => {
+  test('handleEmbeddingsCore forwards an abort signal to the target', async () => {
     const controller = new AbortController()
     let abortedDuringCall: boolean | undefined
 
-    const client = {
-      createEmbeddings: async (_payload: EmbeddingRequest, options?: { signal?: AbortSignal }) => {
+    const target = createFakeRouteTarget({
+      embeddings: async (_payload, options) => {
         const signal = options?.signal
         if (!signal) {
-          throw new Error('no signal reached the client')
+          throw new Error('no signal reached the target')
         }
         // Abort while the upstream call is still in flight — that is the
         // window a client disconnect actually falls in.
@@ -155,49 +143,51 @@ describe('client injection for non-pipeline handlers', () => {
           usage: { prompt_tokens: 0, total_tokens: 0 },
         } satisfies EmbeddingResponse
       },
-    } as unknown as CopilotClient
+    })
 
     await handleEmbeddingsCore(
       { model: 'text-embedding-3-small', input: 'hello' },
       new Headers({ 'content-type': 'application/json' }),
-      client,
+      target,
       controller.signal,
     )
 
     expect(abortedDuringCall).toBe(true)
   })
 
-  test('handleModelsCore uses an injected client on a cache miss', async () => {
+  test('handleModelsCore uses an injected target on a cache miss', async () => {
     modelCache.clearModels()
     let getModelsCalls = 0
-    const client = {
+    const target = createFakeRouteTarget({
       getModels: () => {
         getModelsCalls++
         return Promise.resolve(buildModelsResponse(buildModel('claude-opus-4.6')))
       },
-    } as unknown as CopilotClient
+    })
 
-    const result = await handleModelsCore(client) as { data: Array<{ id: string }> }
+    const result = await handleModelsCore(target) as { data: Array<{ id: string }> }
 
     expect(getModelsCalls).toBe(1)
     expect(result.data.map(model => model.id)).toEqual(['claude-opus-4.6'])
   })
 
-  test('handleRetrieveResponseCore uses an injected client', async () => {
+  test('handleRetrieveResponseCore uses an injected target', async () => {
     const calls: Array<string> = []
-    const client = {
-      getResponse: (responseId: string) => {
-        calls.push(responseId)
-        return Promise.resolve({ id: responseId, object: 'response' })
+    const target = createFakeRouteTarget({
+      responseResources: {
+        retrieve: (responseId) => {
+          calls.push(responseId)
+          return Promise.resolve({ id: responseId, object: 'response' })
+        },
       },
-    } as unknown as CopilotClient
+    })
 
     const result = await handleRetrieveResponseCore({
       params: { responseId: 'resp_injected' },
       url: 'http://localhost/v1/responses/resp_injected',
       headers: new Headers(),
       signal: new AbortController().signal,
-      client,
+      target,
     })
 
     expect(calls).toEqual(['resp_injected'])
@@ -214,17 +204,17 @@ describe('client injection for non-pipeline handlers', () => {
 describe('direct routes refuse a caller that already aborted', () => {
   interface DirectRouteCase {
     name: string
-    run: (client: CopilotClient, signal: AbortSignal, onClientAbort: () => void) => Promise<unknown>
+    run: (target: RouteTarget, signal: AbortSignal, onClientAbort: () => void) => Promise<unknown>
   }
 
   const headers = () => new Headers({ 'content-type': 'application/json' })
   const cases: Array<DirectRouteCase> = [
     {
       name: 'embeddings',
-      run: (client, signal, onClientAbort) => handleEmbeddingsCore(
+      run: (target, signal, onClientAbort) => handleEmbeddingsCore(
         { model: 'text-embedding-3-small', input: 'hello' },
         headers(),
-        client,
+        target,
         signal,
         undefined,
         onClientAbort,
@@ -232,51 +222,51 @@ describe('direct routes refuse a caller that already aborted', () => {
     },
     {
       name: 'retrieve response',
-      run: (client, signal, onClientAbort) => handleRetrieveResponseCore({
+      run: (target, signal, onClientAbort) => handleRetrieveResponseCore({
         params: { responseId: 'resp_1' },
         url: 'http://localhost/v1/responses/resp_1',
         headers: headers(),
         signal,
-        client,
+        target,
         onClientAbort,
       }),
     },
     {
       name: 'list response input items',
-      run: (client, signal, onClientAbort) => handleListResponseInputItemsCore({
+      run: (target, signal, onClientAbort) => handleListResponseInputItemsCore({
         params: { responseId: 'resp_1' },
         url: 'http://localhost/v1/responses/resp_1/input_items',
         headers: headers(),
         signal,
-        client,
+        target,
         onClientAbort,
       }),
     },
     {
       name: 'response input tokens',
-      run: (client, signal, onClientAbort) => handleCreateResponseInputTokensCore({
+      run: (target, signal, onClientAbort) => handleCreateResponseInputTokensCore({
         body: { model: 'gpt-5', input: 'hello' },
         headers: headers(),
         signal,
-        client,
+        target,
         onClientAbort,
       }),
     },
     {
       name: 'delete response',
-      run: (client, signal, onClientAbort) => handleDeleteResponseCore({
+      run: (target, signal, onClientAbort) => handleDeleteResponseCore({
         params: { responseId: 'resp_1' },
         headers: headers(),
         signal,
-        client,
+        target,
         onClientAbort,
       }),
     },
     {
       name: 'models cache miss',
-      run: (client, signal, onClientAbort) => {
+      run: (target, signal, onClientAbort) => {
         modelCache.clearModels()
-        return handleModelsCore(client, undefined, signal, onClientAbort)
+        return handleModelsCore(target, undefined, signal, onClientAbort)
       },
     },
   ]
@@ -284,19 +274,27 @@ describe('direct routes refuse a caller that already aborted', () => {
   for (const { name, run } of cases) {
     test(`${name} does not call upstream`, async () => {
       const upstreamCalls: Array<string> = []
-      const client = new Proxy({}, {
-        get: (_target, method) => () => {
-          upstreamCalls.push(String(method))
-          return Promise.resolve({})
+      const called = (op: string) => () => {
+        upstreamCalls.push(op)
+        throw new Error(`Aborted request reached ${op}`)
+      }
+      const target = createFakeRouteTarget({
+        embeddings: called('embeddings'),
+        getModels: called('getModels'),
+        responseResources: {
+          retrieve: called('retrieve'),
+          listInputItems: called('listInputItems'),
+          createInputTokens: called('createInputTokens'),
+          delete: called('delete'),
         },
-      }) as CopilotClient
+      })
       const controller = new AbortController()
       controller.abort()
       let clientAborts = 0
 
       let error: unknown
       try {
-        await run(client, controller.signal, () => clientAborts++)
+        await run(target, controller.signal, () => clientAborts++)
       }
       catch (caught) {
         error = caught

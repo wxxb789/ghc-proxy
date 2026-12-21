@@ -1,53 +1,15 @@
+import type { HTTPErrorBody } from './http-error'
 import type { Model } from '~/types'
 
 import consola from 'consola'
 
-import { modelCache } from '~/state'
-import { TranslationFailure } from '~/translator/anthropic/translation-issue'
+import { TranslationFailure } from '~/core/translation/issue'
+import { modelCache } from '~/state/account-runtime'
+import { HTTPError } from './http-error'
 import { errorCauseChainSome, isTimeoutLikeError } from './timeout-error'
 
-export interface HTTPErrorBody {
-  error: {
-    message: string
-    type: string
-    param?: string
-    code?: string
-    details?: Array<{
-      path: unknown
-      message: string
-      code?: string
-      expected?: unknown
-    }>
-  }
-}
-
-export interface HTTPErrorOptions {
-  headers?: ConstructorParameters<typeof Headers>[0]
-}
-
-export class HTTPError extends Error {
-  readonly status: number
-  readonly body: HTTPErrorBody
-  readonly headers: Headers
-
-  constructor(status: number, body: HTTPErrorBody, options: HTTPErrorOptions = {}) {
-    super(body.error.message)
-    this.name = 'HTTPError'
-    this.status = status
-    this.body = body
-    this.headers = new Headers(options.headers)
-  }
-
-  /**
-   * The envelope for this failure. Called by `toErrorResponse` in
-   * `src/server.ts`, which owns serialization at the HTTP boundary. Elysia's
-   * own `toResponse()` handling is not relied on — it differs between the Bun
-   * and Node adapters. See `docs/design/error-handling.md`.
-   */
-  toResponse() {
-    return Response.json(this.body, { status: this.status, headers: this.headers })
-  }
-}
+export { HTTPError } from './http-error'
+export type { HTTPErrorBody, HTTPErrorOptions } from './http-error'
 
 const TRANSIENT_UPSTREAM_STATUSES = new Set([408, 429, 500, 502, 503, 504, 529])
 

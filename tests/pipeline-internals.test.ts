@@ -6,9 +6,11 @@ import type { Model } from '~/types'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
+import { MESSAGES_ENDPOINT, RESPONSES_ENDPOINT, supportsEndpoint } from '~/core/capabilities'
 import { StrategyRegistry } from '~/dispatch'
 import { getCachedConfig } from '~/lib/config'
 import { runPipeline } from '~/pipeline/runner'
+import { parseAnthropicMessagesPayload } from '~/slices/messages/schema'
 import { modelCache, runtimeStore } from '~/state'
 import { buildModel, buildModelsResponse, restoreStateSnapshot, saveStateSnapshot } from './helpers'
 import {
@@ -17,6 +19,7 @@ import {
   makeParams,
   makeSingleRegistry,
   observeRequest,
+  parseChatTestRequest,
   usePipelineTestHarness,
 } from './helpers/pipeline-internals'
 
@@ -71,7 +74,7 @@ describe('messages defaultStrategyRegistry', () => {
     { name: 'selects chat-completions when model is undefined', model: undefined, expected: 'chat-completions' },
     { name: 'native-messages takes priority over responses-api when both endpoints supported', model: buildModel('claude-sonnet-4', { supported_endpoints: ['/v1/messages', '/responses'] }), expected: 'native-messages' },
   ])('$name', async ({ model, expected }) => {
-    const { defaultStrategyRegistry } = await import('~/routes/messages/strategy-registry')
+    const { defaultStrategyRegistry } = await import('~/slices/messages/strategy-registry')
     if (model)
       modelCache.cacheModels(buildModelsResponse(model))
     expect(defaultStrategyRegistry.select(model).name).toBe(expected)
@@ -219,7 +222,11 @@ describe('runPipeline', () => {
             requestId: `unrelated-${endpoint}`,
           },
           {
-            protocol: 'anthropic-messages',
+            parse: body => ({ payload: parseAnthropicMessagesPayload(body) as unknown as MessagesPayload, meta: {} }),
+            preservePristineWhen(baseSourceModel) {
+              const model = modelCache.findById(baseSourceModel)
+              return !model || (!supportsEndpoint(model, MESSAGES_ENDPOINT) && !supportsEndpoint(model, RESPONSES_ENDPOINT))
+            },
             checkFallbackTarget: acceptFallbackTarget,
             strategyRegistry: registry,
             afterIngest({ payload }) {
@@ -323,7 +330,7 @@ describe('runPipeline', () => {
     let capturedCtx: Record<string, unknown> | undefined
     const params = makeParams({ model: 'claude-sonnet-4.5', messages: [{ role: 'user', content: 'hi' }] })
     const config: PipelineConfig<SimplePayload, Record<string, unknown>> = {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: makeSingleRegistry(async () => ({ kind: 'json', data: {} }), 'spy-strategy'),
       buildStrategyContext: (ctx) => {
@@ -335,7 +342,7 @@ describe('runPipeline', () => {
     await runPipeline(params, config)
 
     expect(capturedCtx).toBeDefined()
-    for (const key of ['payload', 'meta', 'copilotClient', 'upstreamSignal', 'modelMapping'])
+    for (const key of ['payload', 'meta', 'routeTarget', 'callContext', 'upstreamSignal', 'modelMapping'])
       expect(capturedCtx![key]).toBeDefined()
     expect(capturedCtx!.headers).toBeInstanceOf(Headers)
     expect(capturedCtx!.recovery).toEqual({ requestId: 'internal-request-id', callerSignal: params.signal, retryCount: 0 })

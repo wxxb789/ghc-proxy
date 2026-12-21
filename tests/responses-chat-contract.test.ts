@@ -3,13 +3,12 @@ import type { ResponsesResult } from '~/types'
 
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
 import { createServer } from '~/server'
-import { authStore, configureAccountRuntimes, createAccountRuntime, getCurrentAccountName, modelCache, runtimeStore } from '~/state'
+import { authStore, configureAccountRuntimes, createAccountRuntime, getCurrentAccountName, modelCache, runtimeStore, runWithAccountRuntime } from '~/state'
 import { buildModel, buildModelsResponse, buildResponsesResult, mockNonStreamingResponse, mockResponses } from './helpers'
 import {
   cacheChatOnlyModel,
@@ -20,6 +19,7 @@ import {
   toolChatResponse,
   useResponsesBridgeHarness,
 } from './helpers/responses-chat-bridge'
+import { stubCurrentTarget } from './helpers/route-harness'
 
 useResponsesBridgeHarness()
 
@@ -28,7 +28,7 @@ describe('Responses Chat bridge route contract', () => {
     enableResponsesBridge()
     cacheChatOnlyModel()
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(textChatResponse('chat-only', 'hello from chat'), calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(textChatResponse('chat-only', 'hello from chat'), calls) })
 
     const response = await postBridge({ model: 'chat-only', instructions: 'Be concise.', input: 'hello', temperature: 0.4, top_p: 0.8 }, path)
     const body = await response.json() as ResponsesResult
@@ -51,14 +51,16 @@ describe('Responses Chat bridge route contract', () => {
     enableResponsesBridge()
     cacheChatOnlyModel()
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = (async (payload, options) => {
-      calls.push({ payload, options })
-      const aliases = payload.tools?.map(t => t.function.name) ?? []
-      return toolChatResponse('chat-only', [
-        { id: 'up_weather', name: aliases[0] ?? '', arguments: '{"city":"Paris"}' },
-        { id: 'up_docs', name: aliases[1] ?? '', arguments: '{"query":"proxy"}' },
-      ])
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async (payload, options) => {
+        calls.push({ payload, options })
+        const aliases = payload.tools?.map(t => t.function.name) ?? []
+        return toolChatResponse('chat-only', [
+          { id: 'up_weather', name: aliases[0] ?? '', arguments: '{"city":"Paris"}' },
+          { id: 'up_docs', name: aliases[1] ?? '', arguments: '{"query":"proxy"}' },
+        ])
+      },
+    })
 
     const response = await postBridge({
       model: 'chat-only',
@@ -94,10 +96,12 @@ describe('Responses Chat bridge route contract', () => {
     enableResponsesBridge()
     cacheChatOnlyModel()
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = (async (payload, options) => {
-      calls.push({ payload, options })
-      return toolChatResponse('chat-only', [{ id: 'up_custom', name: payload.tools?.[0]?.function.name ?? '', arguments: JSON.stringify({ input: 'title: hello' }) }])
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async (payload, options) => {
+        calls.push({ payload, options })
+        return toolChatResponse('chat-only', [{ id: 'up_custom', name: payload.tools?.[0]?.function.name ?? '', arguments: JSON.stringify({ input: 'title: hello' }) }])
+      },
+    })
 
     const response = await postBridge({
       model: 'chat-only',
@@ -127,7 +131,7 @@ describe('Responses Chat bridge route contract', () => {
     model.capabilities.limits.vision = { max_prompt_images: 2, supported_media_types: ['image/png'] }
     modelCache.cacheModels(buildModelsResponse(model))
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(textChatResponse('vision-chat', '{"ok":true}'), calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(textChatResponse('vision-chat', '{"ok":true}'), calls) })
 
     const response = await postBridge({
       model: 'vision-chat',
@@ -175,8 +179,10 @@ describe('Responses Chat bridge route contract', () => {
     cacheNativeResponsesModel('dual', ['/responses', '/chat/completions'])
     const nativeCalls: Array<CapturedResponsesCall> = []
     const chatCalls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createResponses = mockResponses(buildResponsesResult({ model: 'dual', status: 'completed', output_text: 'native' }), nativeCalls)
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(textChatResponse('dual', 'wrong path'), chatCalls)
+    stubCurrentTarget({
+      responses: mockResponses(buildResponsesResult({ model: 'dual', status: 'completed', output_text: 'native' }), nativeCalls),
+      chatCompletions: mockNonStreamingResponse(textChatResponse('dual', 'wrong path'), chatCalls),
+    })
 
     const inputItem = { type: 'function_call_output', id: 'fco_codex_app_1', name: 'send_message_to_thread', namespace: 'codex_app', call_id: null, status: null, output: 'sent' }
     const response = await postBridge({ model: 'dual', input: [inputItem] })
@@ -199,7 +205,7 @@ describe('Responses Chat bridge route contract', () => {
     if (!structured)
       model.capabilities.supports.structured_outputs = false
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(textChatResponse(modelId, 'must not run'), calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(textChatResponse(modelId, 'must not run'), calls) })
 
     const response = await postBridge({ model: modelId, ...body })
     expect(response.status).toBe(400)
@@ -216,16 +222,18 @@ describe('Responses Chat bridge route contract', () => {
     cacheChatOnlyModel()
     const calls: Array<CapturedChatCall> = []
     let turn = 0
-    CopilotClient.prototype.createChatCompletions = (async (payload, options) => {
-      calls.push({ payload, options })
-      if (turn++ > 0)
-        return textChatResponse('chat-only', 'continued', 'chat_emu_2')
-      const aliases = payload.tools?.map(t => t.function.name) ?? []
-      return toolChatResponse('chat-only', [
-        { id: 'up_fn', name: aliases[0] ?? '', arguments: '{"city":"Paris"}' },
-        { id: 'up_custom', name: aliases[1] ?? '', arguments: JSON.stringify({ input: 'freeform' }) },
-      ], 'chat_emu_1')
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async (payload, options) => {
+        calls.push({ payload, options })
+        if (turn++ > 0)
+          return textChatResponse('chat-only', 'continued', 'chat_emu_2')
+        const aliases = payload.tools?.map(t => t.function.name) ?? []
+        return toolChatResponse('chat-only', [
+          { id: 'up_fn', name: aliases[0] ?? '', arguments: '{"city":"Paris"}' },
+          { id: 'up_custom', name: aliases[1] ?? '', arguments: JSON.stringify({ input: 'freeform' }) },
+        ], 'chat_emu_1')
+      },
+    })
 
     const tools = [
       { type: 'function', name: 'lookup', namespace: 'weather', parameters: { type: 'object' } },
@@ -268,13 +276,17 @@ describe('Responses Chat bridge route contract', () => {
     getCachedConfig().responsesOfficialEmulator = true
     cacheChatOnlyModel()
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(textChatResponse('chat-only', 'ephemeral', 'chat_nostore'), calls)
-    CopilotClient.prototype.getResponse = (() => {
-      throw new Error('getResponse must not be called when the emulator is enabled')
-    }) as typeof CopilotClient.prototype.getResponse
-    CopilotClient.prototype.getResponseInputItems = (() => {
-      throw new Error('getResponseInputItems must not be called when the emulator is enabled')
-    }) as typeof CopilotClient.prototype.getResponseInputItems
+    stubCurrentTarget({
+      chatCompletions: mockNonStreamingResponse(textChatResponse('chat-only', 'ephemeral', 'chat_nostore'), calls),
+      responseResources: {
+        retrieve: () => {
+          throw new Error('getResponse must not be called when the emulator is enabled')
+        },
+        listInputItems: () => {
+          throw new Error('getResponseInputItems must not be called when the emulator is enabled')
+        },
+      },
+    })
 
     const create = await postBridge({ model: 'chat-only', store: false, input: 'ephemeral' })
     const body = await create.json() as ResponsesResult
@@ -299,10 +311,14 @@ describe('Responses Chat bridge route contract', () => {
     )
 
     const calls: Array<{ account: string, token: string | undefined }> = []
-    CopilotClient.prototype.createChatCompletions = (async (payload) => {
-      calls.push({ account: getCurrentAccountName(), token: authStore.copilotToken })
-      return textChatResponse(payload.model, authStore.copilotToken ?? '', authStore.copilotToken === 'copilot-default' ? 'resp_default' : 'resp_account1')
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    for (const runtime of [defaultRuntime, account1Runtime]) {
+      runWithAccountRuntime(runtime, () => stubCurrentTarget({
+        chatCompletions: async (payload) => {
+          calls.push({ account: getCurrentAccountName(), token: authStore.copilotToken })
+          return textChatResponse(payload.model, authStore.copilotToken ?? '', authStore.copilotToken === 'copilot-default' ? 'resp_default' : 'resp_account1')
+        },
+      }))
+    }
 
     const app = createServer()
     const [defaultRes, account1Res] = await Promise.all([
@@ -341,16 +357,18 @@ describe('Responses Chat bridge overload fallback', () => {
       buildModel('target', { supported_endpoints: ['/chat/completions'] }),
     ))
     const chatCalls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = (async (payload, options) => {
-      chatCalls.push({ payload, options })
-      if (chatCalls.length === 1) {
-        throw new TerminalUpstreamRecoveryError(
-          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
-          { requestId: 'chat-chat-overload', retryCount: 1, sourceModel: 'source' },
-        )
-      }
-      return toolChatResponse('target', [{ id: 'target_lookup', name: payload.tools?.[0]?.function.name ?? '', arguments: '{"city":"Paris"}' }], 'chat_target_tools')
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async (payload, options) => {
+        chatCalls.push({ payload, options })
+        if (chatCalls.length === 1) {
+          throw new TerminalUpstreamRecoveryError(
+            new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
+            { requestId: 'chat-chat-overload', retryCount: 1, sourceModel: 'source' },
+          )
+        }
+        return toolChatResponse('target', [{ id: 'target_lookup', name: payload.tools?.[0]?.function.name ?? '', arguments: '{"city":"Paris"}' }], 'chat_target_tools')
+      },
+    })
 
     const response = await postBridge({
       model: 'source',
@@ -382,14 +400,16 @@ describe('Responses Chat bridge overload fallback', () => {
     modelCache.cacheModels(buildModelsResponse(buildModel('source', { supported_endpoints: ['/responses'] }), target))
     const nativeCalls: Array<CapturedResponsesCall> = []
     const chatCalls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createResponses = (async (payload, options) => {
-      nativeCalls.push({ payload, options })
-      throw new TerminalUpstreamRecoveryError(
-        new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
-        { requestId: 'responses-chat-overload', retryCount: 1, sourceModel: 'source' },
-      )
-    }) as typeof CopilotClient.prototype.createResponses
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(textChatResponse('target', '{"ok":true}', 'chat_target'), chatCalls)
+    stubCurrentTarget({
+      responses: async (payload, options) => {
+        nativeCalls.push({ payload, options })
+        throw new TerminalUpstreamRecoveryError(
+          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
+          { requestId: 'responses-chat-overload', retryCount: 1, sourceModel: 'source' },
+        )
+      },
+      chatCompletions: mockNonStreamingResponse(textChatResponse('target', '{"ok":true}', 'chat_target'), chatCalls),
+    })
 
     const response = await postBridge({ model: 'source', text: { format: { type: 'json_object' } }, input: 'hello' })
     const body = await response.json() as ResponsesResult
@@ -414,14 +434,16 @@ describe('Responses Chat bridge overload fallback', () => {
     ))
     const nativeCalls: Array<CapturedResponsesCall> = []
     const chatCalls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createResponses = (async (payload, options) => {
-      nativeCalls.push({ payload, options })
-      throw new TerminalUpstreamRecoveryError(
-        new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }, { headers: { 'retry-after': '4' } }),
-        { requestId: 'responses-chat-hosted-reject', retryCount: 1, sourceModel: 'source' },
-      )
-    }) as typeof CopilotClient.prototype.createResponses
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(textChatResponse('target', 'must not run'), chatCalls)
+    stubCurrentTarget({
+      responses: async (payload, options) => {
+        nativeCalls.push({ payload, options })
+        throw new TerminalUpstreamRecoveryError(
+          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }, { headers: { 'retry-after': '4' } }),
+          { requestId: 'responses-chat-hosted-reject', retryCount: 1, sourceModel: 'source' },
+        )
+      },
+      chatCompletions: mockNonStreamingResponse(textChatResponse('target', 'must not run'), chatCalls),
+    })
 
     const response = await postBridge({ model: 'source', tools: [{ type: 'web_search' }], input: 'hello' })
     expect(response.status).toBe(529)
@@ -439,17 +461,19 @@ describe('Responses Chat bridge overload fallback', () => {
     ))
     const nativeCalls: Array<CapturedResponsesCall> = []
     const chatCalls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createResponses = (async (payload, options) => {
-      nativeCalls.push({ payload, options })
-      if (nativeCalls.length === 1) {
-        throw new TerminalUpstreamRecoveryError(
-          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
-          { requestId: 'responses-native-target', retryCount: 1, sourceModel: 'source' },
-        )
-      }
-      return buildResponsesResult({ model: 'target', status: 'completed', output_text: 'native target' })
-    }) as typeof CopilotClient.prototype.createResponses
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(textChatResponse('target', 'wrong strategy'), chatCalls)
+    stubCurrentTarget({
+      responses: async (payload, options) => {
+        nativeCalls.push({ payload, options })
+        if (nativeCalls.length === 1) {
+          throw new TerminalUpstreamRecoveryError(
+            new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
+            { requestId: 'responses-native-target', retryCount: 1, sourceModel: 'source' },
+          )
+        }
+        return buildResponsesResult({ model: 'target', status: 'completed', output_text: 'native target' })
+      },
+      chatCompletions: mockNonStreamingResponse(textChatResponse('target', 'wrong strategy'), chatCalls),
+    })
 
     const response = await postBridge({ model: 'source', input: 'hello' })
     expect(response.status).toBe(200)

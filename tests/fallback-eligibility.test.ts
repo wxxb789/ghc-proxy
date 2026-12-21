@@ -1,12 +1,12 @@
 import type { FallbackEligibility } from '~/pipeline/fallback-eligibility'
-import type { AnthropicMessagesPayload } from '~/translator'
 import type { ChatCompletionsPayload, Model, ResponsesPayload } from '~/types'
+import type { AnthropicMessagesPayload } from '~/types/anthropic'
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { getCachedConfig } from '~/lib/config'
-import { checkChatCompletionsFallbackTarget } from '~/routes/chat-completions/fallback-eligibility'
-import { checkMessagesFallbackTarget } from '~/routes/messages/fallback-eligibility'
-import { checkResponsesFallbackTarget } from '~/routes/responses/fallback-eligibility'
+import { checkChatCompletionsFallbackTarget } from '~/slices/chat-completions/fallback-eligibility'
+import { checkMessagesFallbackTarget } from '~/slices/messages/fallback-eligibility'
+import { checkResponsesFallbackTarget } from '~/slices/responses/fallback-eligibility'
 
 import { buildModel } from './helpers'
 

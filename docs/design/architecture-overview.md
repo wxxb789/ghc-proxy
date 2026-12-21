@@ -4,7 +4,7 @@ This document describes the high-level architecture of ghc-proxy.
 
 ## What ghc-proxy Does
 
-ghc-proxy is an API translation proxy that converts GitHub Copilot's API into OpenAI and Anthropic compatible formats. It enables tools like Claude Code, Cursor, and any OpenAI/Anthropic-speaking client to use a GitHub Copilot subscription. Public routes stay schema-compatible with the official surface they present; Copilot-specific differences are handled inside the proxy.
+ghc-proxy exposes GitHub Copilot and supported Microsoft 365 gateway operations through OpenAI- and Anthropic-compatible routes. It enables tools like Claude Code and Cursor to use the supported operations of a configured account. Public routes stay schema-compatible with the official surface they present; provider-specific differences are handled inside the proxy.
 
 ## Technology Stack
 
@@ -61,6 +61,8 @@ proof of every upstream/route behavior.
 
 ## High-Level Model Request Flow
 
+For the pipeline-driven generation routes:
+
 ```text
 Client Request (OpenAI / Anthropic format)
     |
@@ -73,7 +75,7 @@ Client Request (OpenAI / Anthropic format)
     v
 +-------------------------------------------+
 |             Elysia Router                 |
-|  /chat/completions  /v1/messages  /v1/responses  /models  ...
+| /chat/completions /v1/messages /responses  |
 +-------------------------------------------+
     |
     v
@@ -97,26 +99,19 @@ Client Request (OpenAI / Anthropic format)
     |
     v
 +-------------------------------------------+
-|      Execution Strategy Selection         |
-|  (per-model, based on endpoint support)   |
-+-------------------------------------------+
-    |                    |                    |
-    v                    v                    v
-+-----------+    +-------------+    +------------------+
-| Native    |    | Responses   |    | Chat Completions |
-| Messages  |    | Translation |    | Fallback         |
-| Passthru  |    | Path        |    | Path             |
-+-----------+    +-------------+    +------------------+
-    |                    |                    |
-    v                    v                    v
-+-------------------------------------------+
-|           Copilot Client                  |
-|  (HTTP fetch, auth, headers, streaming)   |
+|         Slice Execution Strategy          |
+|  (fixed strategy or per-model selection) |
 +-------------------------------------------+
     |
     v
 +-------------------------------------------+
-|      GitHub Copilot Upstream API          |
+|      Selected Account's RouteTarget      |
+| (typed ops, provider hooks, account queue) |
++-------------------------------------------+
+    |
+    v
++-------------------------------------------+
+|     GitHub Copilot / M365 Loki / SBT      |
 +-------------------------------------------+
     |
     v
@@ -136,11 +131,17 @@ accepted hostname maps to one route target. Unknown hostnames return `421`
 without reaching a handler or upstream. The selected target remains fixed for
 the full asynchronous request lifecycle.
 
-A target carries its own upstream, credential source, and model catalog, so the
-GitHub accounts and the M365 gateway coexist in one process. The M365 target is
-registered by its hostname mapping rather than by a credential, and it adds a
-loopback-only peer check and an inference allow-list (the Messages endpoint
-family and Responses creation; see `m365-upstream.md`) for its own requests; GitHub targets keep their existing behavior.
+Each account runtime owns one stable `RouteTarget` with its own upstream,
+credential source, model catalog, and queue. Accounts do not share concurrency
+slots or cooldowns. The typed `ops` table is used for admission and dispatch;
+the three adapters share transport, while provider hooks own request shaping
+at that boundary, authentication, and provider-specific response recovery.
+In a multi-target setup, the M365 hostname mapping registers the target even
+if no work-account credential is available. M365 adds a loopback-only peer
+check. Loki admits the Messages endpoint family and Responses creation; SBT
+admits only the Messages endpoint family and refuses Responses creation before
+the request-time readiness check.
+See [M365 Upstream](m365-upstream.md) for the admission rules.
 
 ## Exposed Endpoints
 
@@ -181,14 +182,18 @@ record when the stream ends rather than at TTFB.
 
 ## Pipeline Runner
 
-Route handlers delegate to `runPipeline()` (`src/pipeline/runner.ts`), a generic orchestrator that wraps the three core pipeline stages (Ingest → Transform → Dispatch) into a single call. Guard is applied separately as an Elysia plugin at the route level, and Deliver (response serialization) happens after `runPipeline()` returns its result. Instead of each route manually invoking every stage, `runPipeline()` accepts a `PipelineConfig` that declaratively describes:
+The Chat Completions, Messages, and Responses creation handlers delegate to
+`runPipeline()` (`src/pipeline/runner.ts`). It runs Ingest → Transform → Dispatch;
+Guard is applied separately at the route level, and Deliver serializes the
+result after the runner returns. Each slice supplies a `PipelineConfig` with:
 
-- **Protocol, transform chain, and strategy registry** — which protocol to parse, which model transforms to apply, and which execution strategies to select from.
-- **Lifecycle hooks** — `afterIngest()` runs immediately after protocol parsing and validation (e.g., to extract beta headers, or to swap in a replacement payload by returning one), and `afterTransform()` runs after the model transform chain (e.g., to apply tool/input policies and context management on the final payload).
-- **Strategy context builder** — a `buildStrategyContext()` callback that constructs the strategy-specific context from the parsed payload, request metadata, resolved model, Copilot client, upstream signal, the full `ModelMappingInfo`, and the shared `UpstreamRecoveryRecord`. The recovery record carries correlation and recovery state across a source attempt and any overload fallback; it is not reduced to only a request ID.
+- **Parser and model policy** — `parse(body, headers)` validates the slice's payload and extracts request metadata. The optional `modelPolicy()` runs after model rewrites; Messages uses it for compact small-model routing.
+- **Lifecycle hooks** — `afterIngest()` returns the payload for the rest of the pipeline and can substitute an emulator payload. `afterTransform()` applies slice-specific transforms to the resolved attempt.
+- **Strategy and context** — Chat supplies a single strategy; Messages and Responses use registries for per-model selection. Slices supply the mapping from strategy to observability effect. `buildStrategyContext()` receives the parsed input, resolved model, account's `RouteTarget`, per-call context, linked signal, full `ModelMappingInfo`, and shared `UpstreamRecoveryRecord`.
 - **Overload-fallback eligibility** — a `checkFallbackTarget()` callback that decides, from the pristine post-ingest payload, whether a configured fallback target can serve the request. The endpoint owns this rule; the runner owns the fallback orchestration around it.
 
-Route handlers like messages and chat-completions supply their own config objects and call `runPipeline()`, keeping handler code focused on route-specific concerns rather than pipeline plumbing.
+See [Execution Strategy](execution-strategy.md#pipeline-runner-runpipeline) for
+the pipeline lifecycle and the recovery boundary.
 
 ## Design Principles
 
@@ -210,12 +215,12 @@ Route handlers like messages and chat-completions supply their own config object
 
 `POST /embeddings` and `POST /v1/embeddings` remain OpenAI-compatible at the proxy boundary. When Copilot upstream expects a stricter request shape, the proxy normalizes internally before forwarding, for example converting a single string `input` into a one-element string array.
 
-Images uses a direct guarded route in `src/routes/images/`, without a strategy
+Images uses a direct guarded route in `src/slices/images/`, without a strategy
 registry or chat translation. It parses JSON or multipart input without
 flattening repeated files/fields, resolves explicit model rewrites, and admits
 only models advertising the requested `/v1/images/*` endpoint. An omitted/null
-edit model passes upstream unchanged. `CopilotClient` reuses account-scoped
-authentication, queueing, capacity-only retry, and upstream error mapping;
+edit model passes upstream unchanged. The target's `images` operations reuse
+account-scoped authentication, queueing, capacity-only retry, and upstream error mapping;
 Fetch supplies multipart boundaries. The existing strategy runner and delivery
 helpers carry JSON/SSE output and keep cancellation, timeout, and queue release
 active through stream completion. Request observations contain metadata only,
@@ -227,7 +232,7 @@ silently ending the stream. Client cancellation does not synthesize an error.
 OpenAI Decisions API. The handler validates the public envelope, resolves the
 model, then passes the request through to Copilot `/v1/decisions` for models
 advertising that endpoint or translates the supported subset to `/v1/systemone`
-for System One models, using the existing Copilot client with capacity-only
+for System One models, using the selected target's typed operations with capacity-only
 retry. It does not enter `ExecutionStrategy`, the chat
 planning pipeline, streaming, or model fallback. See
 [Decisions API](decisions-api.md).
@@ -300,7 +305,10 @@ and resets on restart.
 
 ### Request Correlation ID
 
-Every request is assigned an `x-request-id`. If the client supplies one in the request headers, the proxy preserves it; otherwise a random UUID is generated via `crypto.randomUUID()`. The ID is attached to the response headers and included in structured request logs.
+The proxy generates an internal UUID for request and recovery correlation.
+The response `x-request-id` echoes the caller's header if provided, otherwise
+it uses the internal UUID. Structured recovery logs keep the internal ID and
+record a sanitized caller ID separately when available.
 
 ### Graceful Shutdown
 
@@ -309,4 +317,4 @@ The server registers `SIGTERM` and `SIGINT` handlers (`src/start.ts`). On signal
 ### Resource Limits
 
 - **Emulator memory cap** — The responses emulator store (`src/state/responses-emulator-state.ts`) enforces a hard cap of 10,000 total entries across all maps (responses, conversations, conversation heads, input items, deletion flags). When a write would exceed the cap, expired entries are pruned first; if still over capacity, the oldest entry in the largest map is evicted. A background sweep runs every 60 seconds to remove expired entries proactively.
-- **Upstream queue depth** — The upstream request queue (`src/clients/upstream-queue.ts`) limits pending waiters to 1,000. When the queue is full, new requests are immediately rejected with a `503 overloaded_error` response rather than blocking indefinitely.
+- **Upstream queue depth** — Each account's upstream request queue (`src/clients/upstream-queue.ts`) defaults to 1,000 pending waiters. When that queue is full, new requests for the account are immediately rejected with a `503 overloaded_error` response rather than blocking indefinitely.

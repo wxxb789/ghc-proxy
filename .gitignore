@@ -5,7 +5,7 @@ node_modules/
 dist/
 .eslintcache
 coverage/
-/src/routes/dashboard/embedded-ui.generated.ts
+/src/slices/dashboard/embedded-ui.generated.ts
 
 # local config
 *.local

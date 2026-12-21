@@ -2,9 +2,8 @@ import type { CapturedMessagesCall, CapturedResponsesCall } from './helpers'
 
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
-import { modelCache } from '~/state'
-import { normalizeOutputConfigEffort } from '~/transform'
+import { supportsStructuredOutputs } from '~/core/capabilities'
+import { normalizeOutputConfigEffort } from '~/core/responses-upstream/sanitize'
 import { buildModel, createApp, mockMessages, mockResponses } from './helpers'
 import {
   buildAnthropicReply,
@@ -12,10 +11,9 @@ import {
   buildModelWithEndpoints,
   cacheModels,
   postJson,
+  stubCurrentTarget,
   useRouteTestHarness,
 } from './helpers/route-harness'
-
-type CreateMessages = typeof CopilotClient.prototype.createMessages
 
 useRouteTestHarness()
 
@@ -66,10 +64,12 @@ describe('messages output_config and cache_control', () => {
       if (structuredOutputs)
         m.capabilities.supports.structured_outputs = true
     }))
-    CopilotClient.prototype.createMessages = (() => {
-      throw new Error('native messages should not receive this structured output_config.format')
-    }) as CreateMessages
-    CopilotClient.prototype.createResponses = mockResponses(buildCompletedResponse(modelId, '{"title":"native"}'), calls)
+    stubCurrentTarget({
+      messages: () => {
+        throw new Error('native messages should not receive this structured output_config.format')
+      },
+      responses: mockResponses(buildCompletedResponse(modelId, '{"title":"native"}'), calls),
+    })
 
     const response = await postMessages({ model: modelId, output_config: outputConfig })
 
@@ -95,9 +95,11 @@ describe('messages output_config and cache_control', () => {
     },
   ])('/v1/messages $name', async ({ model, outputConfig }) => {
     cacheModels(model)
-    CopilotClient.prototype.createMessages = (() => {
-      throw new Error('unsupported structured output should fail before upstream native messages')
-    }) as CreateMessages
+    stubCurrentTarget({
+      messages: () => {
+        throw new Error('unsupported structured output should fail before upstream native messages')
+      },
+    })
 
     const response = await postMessages({ model: model.id, output_config: outputConfig })
     const json = await response.json() as { error?: { code?: string, param?: string } }
@@ -119,7 +121,7 @@ describe('messages output_config and cache_control', () => {
       if (advertised)
         m.capabilities.supports.reasoning_effort = [...advertised]
     }))
-    CopilotClient.prototype.createMessages = mockMessages(buildAnthropicReply(modelId, 'native'), calls)
+    stubCurrentTarget({ messages: mockMessages(buildAnthropicReply(modelId, 'native'), calls) })
 
     for (const effort of efforts) {
       const response = await postMessages({ model: modelId, output_config: { effort } })
@@ -132,7 +134,7 @@ describe('messages output_config and cache_control', () => {
   test('/v1/messages native path strips cache_control.scope from system, messages, and tools', async () => {
     const calls: Array<CapturedMessagesCall> = []
     cacheModels(buildModelWithEndpoints('claude-sonnet-4.5', ['/v1/messages']))
-    CopilotClient.prototype.createMessages = mockMessages(buildAnthropicReply('claude-sonnet-4.5'), calls)
+    stubCurrentTarget({ messages: mockMessages(buildAnthropicReply('claude-sonnet-4.5'), calls) })
 
     const response = await postMessages({
       model: 'claude-sonnet-4.5',
@@ -193,7 +195,7 @@ describe('/v1/messages serves structured output natively when the model supports
     cacheModels(buildModelWithEndpoints('claude-opus-5', ['/v1/messages'], (m) => {
       m.capabilities.supports.structured_outputs = true
     }))
-    CopilotClient.prototype.createMessages = mockMessages(buildAnthropicReply('claude-opus-5', '{"answer":"ok"}'), calls)
+    stubCurrentTarget({ messages: mockMessages(buildAnthropicReply('claude-opus-5', '{"answer":"ok"}'), calls) })
 
     const response = await postMessages({ model: 'claude-opus-5', output_config: outputConfig }, '/v1/messages?beta=true')
 
@@ -229,6 +231,6 @@ describe('supportsStructuredOutputs excludes Vertex-blocked models', () => {
   ])('$name', ({ id, advertised, expected }) => {
     const model = buildModel(id, { supported_endpoints: ['/v1/messages'] })
     model.capabilities.supports.structured_outputs = advertised
-    expect(modelCache.supportsStructuredOutputs(model)).toBe(expected)
+    expect(supportsStructuredOutputs(model)).toBe(expected)
   })
 })

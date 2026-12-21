@@ -6,7 +6,6 @@ import { GitHubClient } from '~/clients'
 import {
   cacheModels,
   cacheVSCodeVersion,
-  createCopilotClient,
   getClientConfig,
 } from '~/clients/factory'
 import { applyGheDomain } from '~/clients/ghe-domain'
@@ -60,7 +59,7 @@ const defaultDependencies: AccountDeviceAuthenticationDependencies = {
   ),
   loadModels: runtime => runWithAccountRuntime(
     runtime,
-    () => cacheModels(createCopilotClient()),
+    () => cacheModels(runtime.target),
   ),
   now: Date.now,
   prepareRuntime: runtime => runWithAccountRuntime(runtime, cacheVSCodeVersion),

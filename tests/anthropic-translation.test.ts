@@ -2,10 +2,11 @@ import type { ChatCompletionsPayload } from '~/types'
 
 import { describe, expect, test } from 'bun:test'
 
-import { AnthropicMessagesAdapter, OpenAIChatAdapter } from '~/adapters'
-import { formatDocumentBlock } from '~/translator/anthropic/document'
-import { TranslationFailure } from '~/translator/anthropic/translation-issue'
-import { translateAnthropicToResponsesPayload } from '~/translator/responses/anthropic-to-responses'
+import { TranslationFailure } from '~/core/translation/issue'
+import { OpenAIChatAdapter } from '~/slices/chat-completions/openai-chat-adapter'
+import { AnthropicMessagesAdapter } from '~/slices/messages/translators/anthropic-messages-adapter'
+import { translateAnthropicToResponsesPayload } from '~/slices/messages/translators/anthropic-to-responses'
+import { formatDocumentBlock } from '~/slices/messages/translators/document'
 
 import { anthropicToOpenAIFixtures } from './fixtures/anthropic-to-openai'
 import { openAIStreamFixtures } from './fixtures/openai-stream-to-anthropic-stream'

@@ -1,12 +1,11 @@
 import type { ServerSentEventMessage } from 'fetch-event-stream'
-import type { CopilotClient } from '~/clients'
 import type {
   CapiChatCompletionChunk,
   CapiChatCompletionResponse,
   CapiChatCompletionsPayload,
   CapiRequestContext,
 } from '~/core/capi'
-import type { AnthropicMessagesPayload, AnthropicResponse } from '~/translator'
+import type { SystemOneCallOptions, UpstreamOps } from '~/targets'
 import type {
   EmbeddingRequest,
   EmbeddingResponse,
@@ -16,19 +15,20 @@ import type {
   ResponsesResult,
   SystemOneRequest,
 } from '~/types'
+import type { AnthropicMessagesPayload, AnthropicResponse } from '~/types/anthropic'
 
 import { expect } from 'bun:test'
 import { Elysia } from 'elysia'
 
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
-import { createCompletionRoutes } from '~/routes/chat-completions/route'
-import { createDecisionRoutes } from '~/routes/decisions/route'
-import { createEmbeddingRoutes } from '~/routes/embeddings/route'
-import { createMessageRoutes } from '~/routes/messages/route'
-import { createModelRoutes } from '~/routes/models/route'
-import { createResponsesRoutes } from '~/routes/responses/route'
 import { toErrorResponse } from '~/server'
+import { createCompletionRoutes } from '~/slices/chat-completions/route'
+import { createDecisionRoutes } from '~/slices/decisions/route'
+import { createEmbeddingRoutes } from '~/slices/embeddings/route'
+import { createMessageRoutes } from '~/slices/messages/route'
+import { createModelRoutes } from '~/slices/models/route'
+import { createResponsesRoutes } from '~/slices/responses/route'
 import { authStore, modelCache, rateLimiter, responsesEmulatorState, runtimeStore } from '~/state'
 
 const SSE_BLOCK_SEPARATOR_RE = /\r?\n\r?\n/
@@ -65,7 +65,7 @@ export interface CapturedEmbeddingCall {
 
 export interface CapturedDecisionsCall {
   payload: SystemOneRequest
-  options?: Parameters<CopilotClient['createSystemOne']>[1]
+  options?: SystemOneCallOptions
 }
 
 export interface CapturedGetResponseCall {
@@ -197,15 +197,15 @@ export function buildResponsesResult(overrides: Partial<ResponsesResult> = {}): 
 
 // ── Elysia App Factory ──
 
-type CreateChatCompletions = typeof CopilotClient.prototype.createChatCompletions
-type CreateResponses = typeof CopilotClient.prototype.createResponses
-type CreateMessages = typeof CopilotClient.prototype.createMessages
-type CreateEmbeddings = typeof CopilotClient.prototype.createEmbeddings
-type CreateSystemOne = typeof CopilotClient.prototype.createSystemOne
-type GetResponse = typeof CopilotClient.prototype.getResponse
-type GetResponseInputItems = typeof CopilotClient.prototype.getResponseInputItems
-type CreateResponseInputTokens = typeof CopilotClient.prototype.createResponseInputTokens
-type DeleteResponse = typeof CopilotClient.prototype.deleteResponse
+type CreateChatCompletions = UpstreamOps['chatCompletions']
+type CreateResponses = UpstreamOps['responses']
+type CreateMessages = UpstreamOps['messages']
+type CreateEmbeddings = UpstreamOps['embeddings']
+type CreateSystemOne = UpstreamOps['systemOne']
+type GetResponse = UpstreamOps['responseResources']['retrieve']
+type GetResponseInputItems = UpstreamOps['responseResources']['listInputItems']
+type CreateResponseInputTokens = UpstreamOps['responseResources']['createInputTokens']
+type DeleteResponse = UpstreamOps['responseResources']['delete']
 
 export function createApp(
   routes: 'all' | 'messages' | 'responses' | 'completions' | 'embeddings' | 'models' | 'decisions' = 'all',
@@ -354,8 +354,8 @@ export function mockGetResponse(
   response: Record<string, unknown>,
   calls: Array<CapturedGetResponseCall>,
 ): GetResponse {
-  return ((responseId, options) => {
-    calls.push({ responseId, params: options?.params as Record<string, unknown> | undefined })
+  return ((responseId, params) => {
+    calls.push({ responseId, params: params as Record<string, unknown> | undefined })
     return Promise.resolve(response)
   }) as GetResponse
 }

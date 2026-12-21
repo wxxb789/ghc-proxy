@@ -6,7 +6,6 @@ import type { SSEStreamChunk } from '~/lib/execution-strategy'
 import type { RuntimeListener } from '~/lib/server-runtime'
 import type { Model } from '~/types'
 
-import { CopilotClient } from '~/clients'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { listenRuntimeServer } from '~/lib/server-runtime'
@@ -16,6 +15,7 @@ import {
   createAccountRuntime,
   resetAccountRuntimes,
 } from '~/state'
+import { createGitHubCopilotTarget } from '~/targets'
 import { assertProbe, requestAccountRoute } from './probe-utils'
 
 interface SelfcheckSseEvent {
@@ -76,56 +76,59 @@ export async function probeResponsesChatCompletionsBridge(): Promise<void> {
   }, [accountName])
   const cachedConfig = getCachedConfig() as Record<string, unknown>
   const configSnapshot = structuredClone(cachedConfig)
-  const originalCreateChatCompletions = CopilotClient.prototype.createChatCompletions
-  const originalCreateResponses = CopilotClient.prototype.createResponses
   const nativeRouteSentinel = new Error('selfcheck native Responses dispatch escaped the Chat bridge probe')
   const calls: Array<{
-    payload: Parameters<typeof CopilotClient.prototype.createChatCompletions>[0]
+    payload: Parameters<NonNullable<typeof runtime.target.ops.chatCompletions>>[0]
   }> = []
   let streamCalls = 0
   let listener: RuntimeListener | undefined
 
   try {
+    const baseTarget = createGitHubCopilotTarget(runtime)
+    runtime.target = {
+      ...baseTarget,
+      ops: {
+        ...baseTarget.ops,
+        async chatCompletions(payload) {
+          calls.push({ payload })
+          if (payload.stream === true) {
+            const streamKind = streamCalls++
+            return createSelfcheckChatStream(streamKind, payload.model)
+          }
+
+          const hasToolContinuation = payload.messages.some(message => message.role === 'tool')
+          if (hasToolContinuation) {
+            return createSelfcheckChatResponse(payload.model, {
+              content: 'continued after tools',
+              id: 'chatcmpl_selfcheck_continuation',
+              usage: { completion_tokens: 4, prompt_tokens: 18, total_tokens: 22 },
+            })
+          }
+
+          const functionAlias = payload.tools?.[0]?.function.name ?? 'lookup'
+          const customAlias = payload.tools?.[1]?.function.name ?? 'write_note'
+          return createSelfcheckChatResponse(payload.model, {
+            id: 'chatcmpl_selfcheck_tools',
+            toolCalls: [
+              {
+                function: { arguments: '{"key":"value"}', name: functionAlias },
+                id: 'upstream-function-call',
+              },
+              {
+                function: { arguments: '{"input":"note body"}', name: customAlias },
+                id: 'upstream-custom-call',
+              },
+            ],
+            usage: { completion_tokens: 5, prompt_tokens: 17, total_tokens: 22 },
+          })
+        },
+        async responses() {
+          throw nativeRouteSentinel
+        },
+      },
+    }
     configureAccountRuntimes(routing, [runtime])
     cachedConfig.responsesChatCompletionsFallback = true
-    const fakeCreateChatCompletions: typeof CopilotClient.prototype.createChatCompletions = async (payload) => {
-      calls.push({ payload })
-      if (payload.stream === true) {
-        const streamKind = streamCalls++
-        return createSelfcheckChatStream(streamKind, payload.model)
-      }
-
-      const hasToolContinuation = payload.messages.some(message => message.role === 'tool')
-      if (hasToolContinuation) {
-        return createSelfcheckChatResponse(payload.model, {
-          content: 'continued after tools',
-          id: 'chatcmpl_selfcheck_continuation',
-          usage: { completion_tokens: 4, prompt_tokens: 18, total_tokens: 22 },
-        })
-      }
-
-      const functionAlias = payload.tools?.[0]?.function.name ?? 'lookup'
-      const customAlias = payload.tools?.[1]?.function.name ?? 'write_note'
-      return createSelfcheckChatResponse(payload.model, {
-        id: 'chatcmpl_selfcheck_tools',
-        toolCalls: [
-          {
-            function: { arguments: '{"key":"value"}', name: functionAlias },
-            id: 'upstream-function-call',
-          },
-          {
-            function: { arguments: '{"input":"note body"}', name: customAlias },
-            id: 'upstream-custom-call',
-          },
-        ],
-        usage: { completion_tokens: 5, prompt_tokens: 17, total_tokens: 22 },
-      })
-    }
-    CopilotClient.prototype.createChatCompletions = fakeCreateChatCompletions
-    const fakeCreateResponses: typeof CopilotClient.prototype.createResponses = async () => {
-      throw nativeRouteSentinel
-    }
-    CopilotClient.prototype.createResponses = fakeCreateResponses
 
     const app = createProxyServer({ logRequests: false })
     listener = await listenRuntimeServer(app, { hostname: '127.0.0.1', port: 0 })
@@ -269,8 +272,6 @@ export async function probeResponsesChatCompletionsBridge(): Promise<void> {
     assertProbe(!errorResponse.body.includes('selfcheck native stream failure'), 'Responses Chat SSE leaked the upstream exception')
   }
   finally {
-    CopilotClient.prototype.createChatCompletions = originalCreateChatCompletions
-    CopilotClient.prototype.createResponses = originalCreateResponses
     for (const key of Object.keys(cachedConfig))
       delete cachedConfig[key]
     Object.assign(cachedConfig, configSnapshot)

@@ -3,9 +3,6 @@ import type { Model, ResponsesPayload } from '~/types'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
-import { getCachedConfig } from '~/lib/config'
-import { modelCache } from '~/state'
 import {
   applyChatCompletionsTokenParam,
   applyResponsesParameterFilters,
@@ -14,7 +11,9 @@ import {
   isReasoningModel,
   resolveStrippedResponsesParams,
   rewriteRejectedUnrankedEffort,
-} from '~/transform/parameter-filter'
+} from '~/core/responses-upstream/parameter-filter'
+import { getCachedConfig } from '~/lib/config'
+import { modelCache } from '~/state'
 
 import {
   buildGptModel,
@@ -23,10 +22,8 @@ import {
   clearConfig,
   createApp,
   mockResponses,
-  restoreStateSnapshot,
-  saveStateSnapshot,
-  setupDefaultTestState,
 } from './helpers'
+import { stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
 function reasoningModel(id: string, overrides?: Partial<Model>): Model {
   const model = buildGptModel(id, { supported_endpoints: ['/responses'], ...overrides })
@@ -163,40 +160,30 @@ describe('clampResponsesReasoningEffort', () => {
 })
 
 describe('parameter-filter native /responses integration', () => {
-  const originalCreateResponses = CopilotClient.prototype.createResponses
-  const stateSnapshot = saveStateSnapshot()
-
-  beforeEach(() => {
-    setupDefaultTestState()
-    clearConfig()
-  })
-
-  afterEach(() => {
-    CopilotClient.prototype.createResponses = originalCreateResponses
-    restoreStateSnapshot(stateSnapshot)
-    clearConfig()
-  })
+  useRouteTestHarness()
 
   function mockUpstream(calls: Array<CapturedResponsesCall>): void {
-    CopilotClient.prototype.createResponses = mockResponses({
-      id: 'resp_1',
-      object: 'response',
-      created_at: 1,
-      model: 'gpt-5.4-mini',
-      output: [],
-      output_text: 'ok',
-      status: 'completed',
-      usage: null,
-      error: null,
-      incomplete_details: null,
-      instructions: null,
-      metadata: null,
-      parallel_tool_calls: true,
-      temperature: null,
-      tool_choice: 'auto',
-      tools: [],
-      top_p: null,
-    }, calls)
+    stubCurrentTarget({
+      responses: mockResponses({
+        id: 'resp_1',
+        object: 'response',
+        created_at: 1,
+        model: 'gpt-5.4-mini',
+        output: [],
+        output_text: 'ok',
+        status: 'completed',
+        usage: null,
+        error: null,
+        incomplete_details: null,
+        instructions: null,
+        metadata: null,
+        parallel_tool_calls: true,
+        temperature: null,
+        tool_choice: 'auto',
+        tools: [],
+        top_p: null,
+      }, calls),
+    })
   }
 
   test('strips temperature/top_p for a reasoning model before forwarding', async () => {

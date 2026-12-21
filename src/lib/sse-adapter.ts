@@ -1,5 +1,5 @@
 import type { SSEOutput } from '~/lib/execution-strategy'
-import type { AnthropicStreamEventData } from '~/translator'
+import type { AnthropicStreamEventData } from '~/types/anthropic'
 
 import { sse } from 'elysia'
 

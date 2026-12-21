@@ -1,10 +1,9 @@
 import type { CapturedChatCall, CapturedResponsesCall } from './helpers'
-import type { AnthropicResponse } from '~/translator'
+import type { AnthropicResponse } from '~/types/anthropic'
 
 import { describe, expect, test } from 'bun:test'
 import consola from 'consola'
 
-import { CopilotClient } from '~/clients'
 import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
@@ -22,10 +21,9 @@ import {
   buildModelWithEndpoints,
   cacheModels,
   postJson,
+  stubCurrentTarget,
   useRouteTestHarness,
 } from './helpers/route-harness'
-
-type CreateMessages = typeof CopilotClient.prototype.createMessages
 
 useRouteTestHarness()
 
@@ -51,16 +49,18 @@ function imageUserMessage(text: string) {
 }
 
 function mockOverloadThenChat(calls: Array<CapturedChatCall>, sourceModel: string, requestId: string, headers?: Record<string, string>) {
-  CopilotClient.prototype.createChatCompletions = (async (payload, options) => {
-    calls.push({ payload, options })
-    if (calls.length === 1) {
-      throw new TerminalUpstreamRecoveryError(
-        new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }, headers ? { headers } : undefined),
-        { requestId, retryCount: 1, sourceModel },
-      )
-    }
-    return buildChatReply(sourceModel, 'ok', { id: `chat_${requestId}` })
-  }) as typeof CopilotClient.prototype.createChatCompletions
+  stubCurrentTarget({
+    chatCompletions: async (payload, options) => {
+      calls.push({ payload, options })
+      if (calls.length === 1) {
+        throw new TerminalUpstreamRecoveryError(
+          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }, headers ? { headers } : undefined),
+          { requestId, retryCount: 1, sourceModel },
+        )
+      }
+      return buildChatReply(sourceModel, 'ok', { id: `chat_${requestId}` })
+    },
+  })
 }
 
 describe('messages compact routing and overload fallback', () => {
@@ -101,7 +101,7 @@ describe('messages compact routing and overload fallback', () => {
     config.compactUseSmallModel = true
     if (rewrites)
       config.modelRewrites = rewrites.map(r => ({ ...r }))
-    CopilotClient.prototype.createChatCompletions = mockChatCompletions(buildChatReply(expectedModel), chatCalls)
+    stubCurrentTarget({ chatCompletions: mockChatCompletions(buildChatReply(expectedModel), chatCalls) })
 
     const response = await postMessages({ model: 'claude-opus-4.6', system: COMPACT_SYSTEM, messages })
 
@@ -160,17 +160,19 @@ describe('messages compact routing and overload fallback', () => {
     getCachedConfig().overloadFallbacks = { 'claude-opus-5': 'responses-target' }
 
     let sourceCalls = 0
-    CopilotClient.prototype.createMessages = (async () => {
-      sourceCalls++
-      throw new TerminalUpstreamRecoveryError(
-        new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
-        { requestId: 'structured-output-fallback', retryCount: 1, sourceModel: 'claude-opus-5' },
-      )
-    }) as CreateMessages
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildCompletedResponse('responses-target', '{"answer":"ok"}', { id: 'resp_fallback' }),
-      responsesCalls,
-    )
+    stubCurrentTarget({
+      messages: async () => {
+        sourceCalls++
+        throw new TerminalUpstreamRecoveryError(
+          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
+          { requestId: 'structured-output-fallback', retryCount: 1, sourceModel: 'claude-opus-5' },
+        )
+      },
+      responses: mockResponses(
+        buildCompletedResponse('responses-target', '{"answer":"ok"}', { id: 'resp_fallback' }),
+        responsesCalls,
+      ),
+    })
 
     const schema = { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] }
     const response = await postMessages({
@@ -206,22 +208,24 @@ describe('messages compact routing and overload fallback', () => {
 
     const sourceError = new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } })
     const models: string[] = []
-    CopilotClient.prototype.createResponses = (async (payload) => {
-      models.push(payload.model)
-      throw new TerminalUpstreamRecoveryError(sourceError, {
-        requestId: 'structured-output-native-only-fallback',
-        retryCount: 1,
-        sourceModel: 'messages-source',
-      })
-    }) as typeof CopilotClient.prototype.createResponses
-    CopilotClient.prototype.createMessages = (async (payload) => {
-      models.push(payload.model)
-      throw new Error('unexpected native Messages call')
-    }) as CreateMessages
-    CopilotClient.prototype.createChatCompletions = (async (payload) => {
-      models.push(payload.model)
-      throw new Error('unexpected Chat Completions call')
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      responses: async (payload) => {
+        models.push(payload.model)
+        throw new TerminalUpstreamRecoveryError(sourceError, {
+          requestId: 'structured-output-native-only-fallback',
+          retryCount: 1,
+          sourceModel: 'messages-source',
+        })
+      },
+      messages: async (payload) => {
+        models.push(payload.model)
+        throw new Error('unexpected native Messages call')
+      },
+      chatCompletions: async (payload) => {
+        models.push(payload.model)
+        throw new Error('unexpected Chat Completions call')
+      },
+    })
 
     try {
       for (const annotation of [{ strict: true }, { description: 'An answer.' }]) {
@@ -262,18 +266,20 @@ describe('messages compact routing and overload fallback', () => {
     )
     let sourceCalls = 0
     let targetCalls = 0
-    CopilotClient.prototype.createMessages = (async () => {
-      sourceCalls++
-      throw new TerminalUpstreamRecoveryError(sourceError, {
-        requestId: 'parallel-tools-fallback',
-        retryCount: 1,
-        sourceModel: 'messages-source',
-      })
-    }) as CreateMessages
-    CopilotClient.prototype.createResponses = (async () => {
-      targetCalls++
-      return buildResponsesResult({ model: 'responses-target', status: 'completed' })
-    }) as typeof CopilotClient.prototype.createResponses
+    stubCurrentTarget({
+      messages: async () => {
+        sourceCalls++
+        throw new TerminalUpstreamRecoveryError(sourceError, {
+          requestId: 'parallel-tools-fallback',
+          retryCount: 1,
+          sourceModel: 'messages-source',
+        })
+      },
+      responses: async () => {
+        targetCalls++
+        return buildResponsesResult({ model: 'responses-target', status: 'completed' })
+      },
+    })
 
     const response = await postMessages({
       model: 'messages-source',
