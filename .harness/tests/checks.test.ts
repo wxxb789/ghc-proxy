@@ -227,11 +227,10 @@ describe('loc ratchet check', () => {
 
     for (const candidate of [
       'src/clients/msc-auth.ts',
-      'tests/msc-auth.test.ts',
+      'tests/msc-auth-token.test.ts',
       '.harness/checks/lint.ts',
       'ui/src/App.svelte',
       'scripts/build-ui.ts',
-      'msc-auth/Program.cs',
       'entrypoint.sh',
     ])
       expect(isLocCandidate(candidate)).toBe(true)

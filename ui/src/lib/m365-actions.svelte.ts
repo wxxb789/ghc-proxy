@@ -1,7 +1,6 @@
-// M365 mutation flows (spec §5.3.4, F§3.9-3.11): endpoint save / custom
-// endpoint, register, account select, hostname save and sign-in, all through
+// M365 mutations: endpoint selection, registration, account, hostname and sign-in, all through
 // the shared `postM365` helper. Errors stay local to the panel's status lines.
-import type { M365EndpointBody, M365Response, MscAccount } from '@contract'
+import type { M365Response, MscAccount } from '@contract'
 import { api } from './api.ts'
 import { applyM365State, probeM365 } from './m365-load.svelte.ts'
 import { loadAccounts } from './poller.svelte.ts'
@@ -11,17 +10,9 @@ import { app, faultMessage } from './store.svelte.ts'
 export const m365EndpointStatus = $state({ text: '', tone: '' as '' | 'ok' | 'bad' })
 
 /** Which action holds the shared `m365Target` lock, so only its button shows busy. */
-export const m365TargetAction = $state({ current: '' as '' | 'endpoint' | 'custom' | 'register' })
-
-const dedup = (values: (string | undefined)[]) => [...new Set(values.filter(Boolean) as string[])]
+export const m365TargetAction = $state({ current: '' as '' | 'endpoint' | 'register' })
 
 export const m365OnboardingAvailable = () => app.m365.view?.onboarding.status === 'available'
-
-/** Endpoint select options: server endpoints, the active one and the dirty draft. */
-export function m365EndpointOptions(): string[] {
-  const view = app.m365.view
-  return view ? dedup([...view.endpoints, view.endpoint, app.m365.drafts.endpoint]) : []
-}
 
 /** `#m365-register-account` value: the draft while it is a probe account, else the first one (native select default). */
 export function m365RegisterAccount(): string {
@@ -36,7 +27,7 @@ export function m365AccountCandidates(): MscAccount[] {
   const candidates = [...app.m365.probe?.accounts ?? []]
   const current = view?.account
   if (current && !candidates.some(account => account.homeAccountId === current || account.upn === current))
-    candidates.unshift({ homeAccountId: current, upn: view.username || (current.includes('@') ? current : ''), environment: 'broker' })
+    candidates.unshift({ homeAccountId: current, upn: view.username || (current.includes('@') ? current : ''), environment: 'broker', tenantId: view.tenant ?? '' })
   return candidates
 }
 
@@ -71,22 +62,26 @@ export async function postM365(send: () => Promise<M365Response>, onSaved?: () =
   }
 }
 
-/** Use endpoint (`custom = false`) or Add and use endpoint. Shares the `m365Target` lock with register. */
-export async function saveM365Endpoint(custom: boolean): Promise<void> {
-  if (!m365OnboardingAvailable() || app.busy.m365Target)
+/** Save a configured endpoint and reload accounts for its broker application. */
+export async function saveM365Endpoint(): Promise<void> {
+  if (!m365OnboardingAvailable() || app.busy.m365Target || app.busy.m365Probe || app.busy.m365SignIn)
     return
   const { drafts, dirty } = app.m365
-  const endpoint = custom ? drafts.custom.trim() : drafts.endpoint
-  const body: M365EndpointBody = custom ? { endpoint, endpoints: dedup([...m365EndpointOptions(), endpoint]) } : { endpoint }
+  const endpoint = drafts.endpoint
+  if (!app.m365.view?.endpoints.includes(endpoint))
+    return
   app.busy.m365Target = true
-  m365TargetAction.current = custom ? 'custom' : 'endpoint'
+  m365TargetAction.current = 'endpoint'
   Object.assign(m365EndpointStatus, { text: 'Saving upstream endpoint…', tone: '' })
   try {
-    const state = await postM365(() => api.m365Endpoint(body), () => {
+    const state = await postM365(() => api.m365Endpoint({ endpoint }), () => {
       dirty.endpoint = false
-      if (custom)
-        drafts.custom = ''
+      app.m365.probe = null
+      app.m365.readiness = []
+      app.m365.probeStarted = true
     })
+    if (state)
+      await probeM365()
     Object.assign(m365EndpointStatus, state
       ? { text: `Saved upstream endpoint: ${state.endpoint}`, tone: 'ok' }
       : { text: app.m365.status, tone: 'bad' })
@@ -99,7 +94,8 @@ export async function saveM365Endpoint(custom: boolean): Promise<void> {
 
 /** Add M365 target. Shares the `m365Target` lock with the endpoint forms. */
 export async function registerM365(): Promise<void> {
-  if (!m365OnboardingAvailable() || app.busy.m365Target)
+  const endpoint = app.m365.view?.endpoint
+  if (!m365OnboardingAvailable() || app.busy.m365Target || !endpoint)
     return
   const { drafts, dirty } = app.m365
   app.busy.m365Target = true
@@ -108,7 +104,7 @@ export async function registerM365(): Promise<void> {
     await postM365(() => api.m365Register({
       account: m365RegisterAccount() || null,
       hostname: drafts.registerHostname || 'm365.localhost',
-      endpoint: drafts.endpoint,
+      endpoint,
     }), () => dirty.endpoint = false)
   }
   finally {

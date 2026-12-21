@@ -23,5 +23,5 @@
     "noUncheckedSideEffectImports": true
   },
   "include": ["**/*", ".harness/**/*"],
-  "exclude": ["dist", "msc-auth", "node_modules", "ui"]
+  "exclude": ["dist", "node_modules", "ui"]
 }

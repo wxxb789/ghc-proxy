@@ -113,8 +113,8 @@ export function m365Absent(overrides: Partial<M365Response> = {}): M365Response 
   return {
     ...envelope,
     registered: false,
-    endpoint: 'https://substrate.office.com/m365Copilot/api/v1/llmapi',
-    endpoints: ['https://substrate.office.com/m365Copilot/api/v1/llmapi'],
+    endpoint: 'https://substrate.example.test/api/v1/llmapi',
+    endpoints: ['https://substrate.example.test/api/v1/llmapi'],
     modelCount: 0,
     models: [],
     routing: [],
@@ -249,7 +249,7 @@ export function dashboardRoutes(overrides: Record<string, RouteHandler> = {}): R
     '/dashboard/api/behavior': () => behavior(),
     '/dashboard/api/requests': () => requests(),
     'POST /dashboard/api/refresh': () => refreshResult(),
-    'POST /dashboard/api/m365/probe': () => ({ ...envelope, platformSupported: true, helperAvailable: true, accountCount: 0, accounts: [] }),
+    'POST /dashboard/api/m365/probe': () => ({ ...envelope, platformSupported: true, brokerAvailable: true, accountCount: 0, accounts: [] }),
     ...overrides,
   }
 }

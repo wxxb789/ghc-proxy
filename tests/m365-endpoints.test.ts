@@ -9,40 +9,36 @@ import { AccountManager, createAccountManagerPersistence } from '~/accounts/mana
 import { createTargetRuntime } from '~/accounts/target-runtime'
 import { CopilotClient } from '~/clients'
 import { getClientConfig } from '~/clients/factory'
-import { resetMscTokenCache, setMscHelperRunner } from '~/clients/msc-auth'
+import { setMsalBrokerLoader } from '~/clients/msc-auth'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { writeGitHubCredential } from '~/lib/credentials'
 import { PATHS } from '~/lib/paths'
+import { setProviderConfigForTests } from '~/lib/provider-config'
 import { createDashboardRoutes } from '~/routes/dashboard/route'
 import { createAccountRuntime, resetAccountRuntimes, resolveRequestAccountRuntime, runWithAccountRuntime } from '~/state'
 
 import { clearConfig } from './helpers'
+import { createTestBroker, LOKI } from './helpers/m365'
 
-const CUSTOM_ENDPOINT = 'https://custom.delve.office.com/api/v1/llmapi'
-const MSIT_ENDPOINT = 'https://msit.loki.delve.office.com/api/v1/llmapi'
+const CUSTOM_ENDPOINT = 'https://custom.example.test/api/v1/llmapi'
+const MSIT_ENDPOINT = 'https://alternate.example.test/api/v1/llmapi'
 let savedConfig: ConfigFile
-let helperDirectory: string
-let helperExe: string
 
-beforeEach(async () => {
+beforeEach(() => {
   savedConfig = structuredClone(getCachedConfig())
   clearConfig()
-  helperDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'ghc-m365-helper-'))
-  helperExe = path.join(helperDirectory, 'msc-auth.exe')
-  await fs.writeFile(helperExe, 'unused')
   resetAccountRuntimes()
-  resetMscTokenCache()
-  setMscHelperRunner(async () => ({ stdout: '', stderr: '', code: 2 }))
+  setProviderConfigForTests({ m365: { endpoints: [LOKI, { ...LOKI, endpoint: MSIT_ENDPOINT }, { ...LOKI, endpoint: CUSTOM_ENDPOINT }] } })
+  setMsalBrokerLoader(async () => createTestBroker({ getAllAccounts: async () => [] }))
 })
 
-afterEach(async () => {
+afterEach(() => {
   clearConfig()
   Object.assign(getCachedConfig(), savedConfig)
   resetAccountRuntimes()
-  resetMscTokenCache()
-  setMscHelperRunner(undefined)
-  await fs.rm(helperDirectory, { recursive: true, force: true })
+  setMsalBrokerLoader()
+  setProviderConfigForTests()
 })
 
 async function fixture() {
@@ -61,7 +57,6 @@ async function fixture() {
   await fs.writeFile(paths.CONFIG_PATH, JSON.stringify({ smallModel: 'preserved', accountRouting: routing }))
   await writeGitHubCredential('github-default', undefined, paths, 'default')
   const manager = new AccountManager({
-    authDefaults: { mscAuthExe: helperExe },
     routing: compileAccountRouting(routing, ['default']),
     runtimes: [createAccountRuntime('default')],
   }, { persistence: createAccountManagerPersistence(paths) })
@@ -80,18 +75,18 @@ describe('M365 endpoint configuration boundary', () => {
     try {
       const initialState = await (await app.handle(new Request('http://localhost/dashboard/api/m365'))).json()
       expect(initialState).toMatchObject({
-        endpoint: 'https://loki.delve.office.com/api/v1/llmapi',
+        endpoint: 'https://gateway.example.test/api/v1/llmapi',
         endpoints: expect.arrayContaining([
-          'https://loki.delve.office.com/api/v1/llmapi',
-          'https://df.loki.delve.office.com/api/v1/llmapi',
+          'https://gateway.example.test/api/v1/llmapi',
+          CUSTOM_ENDPOINT,
           MSIT_ENDPOINT,
         ]),
       })
-      const response = await post({ endpoint: `${CUSTOM_ENDPOINT}/`, endpoints: [CUSTOM_ENDPOINT, `${CUSTOM_ENDPOINT}/`] })
+      const response = await post({ endpoint: `${CUSTOM_ENDPOINT}/` })
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({ registered: false, endpoint: CUSTOM_ENDPOINT, endpoints: expect.arrayContaining([CUSTOM_ENDPOINT, MSIT_ENDPOINT]) })
       const persisted = JSON.parse(await fs.readFile(paths.CONFIG_PATH, 'utf8')) as ConfigFile
-      expect(persisted).toMatchObject({ smallModel: 'preserved', m365: { endpoint: CUSTOM_ENDPOINT, endpoints: [CUSTOM_ENDPOINT] } })
+      expect(persisted).toMatchObject({ smallModel: 'preserved', m365: { endpoint: CUSTOM_ENDPOINT } })
       await manager.registerM365Target({ account: 'first-account' })
       const original = resolveRequestAccountRuntime(new Request('http://m365.localhost/v1/messages'))!
       const heldRequest = runWithAccountRuntime(original, async () => {
@@ -106,7 +101,7 @@ describe('M365 endpoint configuration boundary', () => {
       await manager.registerM365Target({})
       const state = await (await app.handle(new Request('http://localhost/dashboard/api/m365'))).json()
       expect(state).toMatchObject({ registered: true, endpoint: MSIT_ENDPOINT, endpoints: expect.arrayContaining([CUSTOM_ENDPOINT]) })
-      expect((JSON.parse(await fs.readFile(paths.CONFIG_PATH, 'utf8')) as ConfigFile).m365).toMatchObject({ endpoint: MSIT_ENDPOINT, endpoints: [CUSTOM_ENDPOINT] })
+      expect((JSON.parse(await fs.readFile(paths.CONFIG_PATH, 'utf8')) as ConfigFile).m365).toMatchObject({ endpoint: MSIT_ENDPOINT })
       const restarted = createTargetRuntime('m365', 'm365')
       expect(await runWithAccountRuntime(restarted, () => getClientConfig().m365Endpoint)).toBe(MSIT_ENDPOINT)
     }
@@ -117,10 +112,10 @@ describe('M365 endpoint configuration boundary', () => {
   })
 
   test.each([
-    { name: 'HTTP', endpoint: 'http://loki.delve.office.com/api' },
-    { name: 'embedded credential', endpoint: 'https://user:password@loki.delve.office.com/api' },
-    { name: 'query', endpoint: 'https://loki.delve.office.com/api?token=value' },
-    { name: 'fragment', endpoint: 'https://loki.delve.office.com/api#fragment' },
+    { name: 'HTTP', endpoint: 'http://gateway.example.test/api' },
+    { name: 'embedded credential', endpoint: 'https://user:password@gateway.example.test/api' },
+    { name: 'query', endpoint: 'https://gateway.example.test/api?token=value' },
+    { name: 'fragment', endpoint: 'https://gateway.example.test/api#fragment' },
     { name: 'malformed URL', endpoint: 'not-a-url' },
     { name: 'arbitrary host', endpoint: 'https://gateway.example.test/api' },
     { name: 'lookalike suffix', endpoint: 'https://office.com.attacker.example/api' },
@@ -161,7 +156,7 @@ describe('M365 endpoint configuration boundary', () => {
     const originalPath = PATHS.CONFIG_PATH
     try {
       PATHS.CONFIG_PATH = paths.CONFIG_PATH
-      expect((await post({ endpoint: CUSTOM_ENDPOINT, endpoints: [CUSTOM_ENDPOINT, 'https://saved.loki.delve.office.com/api'] })).status).toBe(200)
+      expect((await post({ endpoint: CUSTOM_ENDPOINT })).status).toBe(200)
       await manager.registerM365Target({})
       const committedConfig = structuredClone(getCachedConfig())
       const original = resolveRequestAccountRuntime(new Request('http://m365.localhost/v1/messages'))
@@ -183,16 +178,12 @@ describe('M365 endpoint configuration boundary', () => {
 
 describe('M365 endpoint transport', () => {
   test.each([
-    { name: 'default', endpoint: undefined, expected: 'https://loki.delve.office.com/api/v1/llmapi' },
+    { name: 'default', endpoint: undefined, expected: 'https://gateway.example.test/api/v1/llmapi' },
     { name: 'MSIT', endpoint: MSIT_ENDPOINT, expected: MSIT_ENDPOINT },
     { name: 'custom', endpoint: CUSTOM_ENDPOINT, expected: CUSTOM_ENDPOINT },
   ])('uses $name for both model refresh and Messages', async ({ endpoint, expected }) => {
-    setMscHelperRunner(async () => ({
-      stdout: JSON.stringify({ access_token: 'test-token', expires_on: new Date(Date.now() + 3_600_000).toISOString(), tenant: 'test-tenant' }),
-      stderr: '',
-      code: 0,
-    }))
-    const runtime = createTargetRuntime('m365', 'm365', { m365Endpoint: endpoint, auth: { mscAuthExe: helperExe } })
+    setMsalBrokerLoader(async () => createTestBroker())
+    const runtime = createTargetRuntime('m365', 'm365', { m365Endpoint: endpoint })
     const requests: Array<{ url: string, method: string, authorization: string | null }> = []
     await runWithAccountRuntime(runtime, async () => {
       const client = new CopilotClient(runtime.auth, getClientConfig(), {

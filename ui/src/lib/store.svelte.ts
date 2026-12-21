@@ -85,7 +85,7 @@ export const app = $state({
     /** `#m365-status` text. Load and mutation errors land here, never in `faults`. */
     status: '',
     statusIsError: false,
-    drafts: { endpoint: '', custom: '', hostname: '', registerHostname: '', registerAccount: '', account: '', signInUpn: '' },
+    drafts: { endpoint: '', hostname: '', registerHostname: '', registerAccount: '', account: '', signInUpn: '' },
     dirty: { endpoint: false, hostname: false },
   },
   /** Selected model ids; arrays (mutated in place) instead of sets keep svelte/reactivity out of the bundle. */

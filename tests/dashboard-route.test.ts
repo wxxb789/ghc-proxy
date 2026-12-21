@@ -4,18 +4,15 @@ import type { DashboardMetadataRefreshService } from '~/routes/dashboard/metadat
 
 import type { DashboardAccountManagement } from '~/routes/dashboard/route'
 import type { CopilotUsageResponse } from '~/types'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import process from 'node:process'
 
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { Elysia } from 'elysia'
 import { AccountManager } from '~/accounts/manager'
 import { createTargetRuntime } from '~/accounts/target-runtime'
-import { resetMscTokenCache, setMscHelperRunner } from '~/clients/msc-auth'
+import { setMsalBrokerLoader } from '~/clients/msc-auth'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { isLoopbackAddress } from '~/lib/peer'
+import { setProviderConfigForTests } from '~/lib/provider-config'
 import { DashboardQuotaCache, dashboardQuotaCache } from '~/routes/dashboard/handler'
 import { getM365DashboardState } from '~/routes/dashboard/m365'
 import {
@@ -40,6 +37,8 @@ import {
   saveStateSnapshot,
   setupDefaultTestState,
 } from './helpers'
+
+import { BROKER_ACCOUNT, brokerResult, createTestBroker, LOKI } from './helpers/m365'
 
 let snapshot: ReturnType<typeof saveStateSnapshot>
 
@@ -714,26 +713,14 @@ function accountManagerFixture(
 
 describe('M365 broker sign-in boundary', () => {
   test('returns only the signed-in identity and enforces the Origin guard before WAM', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'dashboard-msc-sign-in-'))
-    const previousExe = process.env.GHC_MSC_AUTH_EXE
-    process.env.GHC_MSC_AUTH_EXE = join(directory, 'msc-auth.exe')
-    writeFileSync(process.env.GHC_MSC_AUTH_EXE, 'unused')
+    setProviderConfigForTests({ m365: { endpoints: [LOKI] } })
     let brokerCalls = 0
-    setMscHelperRunner(async () => {
-      brokerCalls++
-      return {
-        code: 0,
-        stderr: '',
-        stdout: JSON.stringify({
-          access_token: 'private-broker-token',
-          expires_on: new Date(Date.now() + 60_000).toISOString(),
-          username: 'operator@example.com',
-          tenant: 'tenant',
-          home_account_id: 'operator.tenant',
-          environment: 'login.microsoftonline.com',
-        }),
-      }
-    })
+    setMsalBrokerLoader(async () => createTestBroker({
+      acquireTokenInteractive: async () => {
+        brokerCalls++
+        return brokerResult(BROKER_ACCOUNT, 'private-broker-token')
+      },
+    }))
     try {
       const app = createDashboardRoutes({ accountManager: accountManagerFixture() })
       const request = (origin: string) => new Request('http://localhost/dashboard/api/m365/sign-in', {
@@ -754,18 +741,16 @@ describe('M365 broker sign-in boundary', () => {
       expect(body).not.toContain('access_token')
     }
     finally {
-      setMscHelperRunner()
-      resetMscTokenCache()
-      if (previousExe === undefined)
-        delete process.env.GHC_MSC_AUTH_EXE
-      else
-        process.env.GHC_MSC_AUTH_EXE = previousExe
-      rmSync(directory, { recursive: true, force: true })
+      setMsalBrokerLoader()
+      setProviderConfigForTests()
     }
   })
 })
 
 describe('M365 target projection', () => {
+  beforeEach(() => setProviderConfigForTests({ m365: { endpoints: [LOKI] } }))
+  afterEach(() => setProviderConfigForTests())
+
   function targetManager(registered: boolean) {
     const m365 = createTargetRuntime('m365', 'm365', {
       mscAuthAccount: 'home-account',

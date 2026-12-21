@@ -45,7 +45,7 @@ See `package.json` for all scripts. Key workflows:
 bun install                            # Frozen lockfile in CI
 bun run check                          # Full local gate (see .harness/README.md)
 bun run dev                            # Hot-reload server (bun run dev:ui for Vite UI)
-bun run build                          # build:ui -> tsdown -> build:msc-auth (Windows)
+bun run build                          # build:ui -> tsdown
 bun run lint                           # ESLint with cache (--fix auto-fixes); lint:all in CI
 bun run typecheck                      # tsc --noEmit + svelte-check (--fail-on-warnings)
 bun test                               # Bun test suite (single file: bun test tests/<name>.test.ts)
@@ -105,9 +105,9 @@ registered in `.harness/check.ts` and prints a `GATE:` verdict. See
   `bun run build` / `bun run build:ui`.
 - **`bun.lock`:** Keep tarball URLs registry-neutral (`grep -c https:// bun.lock`
   must print `0`).
-- **`msc-auth/`:** Windows-only .NET helper copied into `dist/msc-auth` after
-  `tsdown`. Never import it from `src/` build inputs; non-Windows hosts skip it
-  and report the M365 provider unavailable.
+- **M365:** Keep gateway URLs and Entra client IDs, scopes, and tenant IDs in
+  user-owned `provider-config.json`. Keep optional native MSAL packages external
+  to the bundle and load them lazily on Windows.
 - **Quota:** Never run `bun run matrix:live` as a sanity check (burns real
   Copilot quota).
 - **Git & releases:** Feature branches squash-merged via PRs; conventional

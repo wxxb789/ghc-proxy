@@ -26,6 +26,7 @@ import {
 import { inspectGitHubCredential, readGitHubCredentials } from '~/lib/credentials'
 import { ensurePaths } from '~/lib/paths'
 import { isLoopbackHostname } from '~/lib/peer'
+import { loadProviderConfig } from '~/lib/provider-config'
 import { listenRuntimeServer } from '~/lib/server-runtime'
 import { setupAuthTokens, setupRuntimeOverrideTokens } from '~/lib/token'
 import { createServer } from '~/server'
@@ -52,8 +53,7 @@ interface RunServerOptions {
   githubToken?: string
   /** `github` (default) or `m365`; the latter needs no GitHub credentials. */
   upstream?: string
-  /** Explicit msc-auth helper path for the `m365` upstream. */
-  mscAuthExe?: string
+  providerConfigPath?: string
   /** Broker home account id or exact email for the `m365` upstream. */
   mscAuthAccount?: string
   claudeCode: boolean
@@ -174,6 +174,7 @@ async function runServer(options: RunServerOptions): Promise<void> {
   resetAccountRuntimes()
   await recoverAccountManagementTransaction()
   await readConfig()
+  loadProviderConfig(options.providerConfigPath)
   const cachedConfig = getCachedConfig()
 
   const upstream = options.upstream === 'm365' ? 'm365' : 'github'
@@ -551,7 +552,6 @@ function serverAuthDefaults(
     rateLimitSeconds: options.rateLimit,
     rateLimitWait: options.rateLimitWait,
     showToken: false,
-    mscAuthExe: options.mscAuthExe,
     mscAuthAccount: options.mscAuthAccount,
     upstreamTimeoutSeconds: options.upstreamTimeoutSeconds,
   }
@@ -661,15 +661,14 @@ export const start = defineCommand({
       description:
         'Upstream API: github (default) or m365 (Microsoft 365 Copilot gateway, Windows only)',
     },
-    'msc-auth-exe': {
+    'provider-config': {
       type: 'string',
-      description:
-        'Path to the msc-auth helper for the m365 upstream (default: bundled dist/msc-auth/msc-auth.exe)',
+      description: 'Path to provider-config.json (overrides GHC_PROVIDER_CONFIG)',
     },
     'msc-auth-account': {
       type: 'string',
       description:
-        'Broker home account id or exact email for the m365 upstream (`msc-auth --accounts` lists accounts)',
+        'Windows broker home account ID or exact email for the M365 upstream',
     },
     'claude-code': {
       alias: 'c',
@@ -753,7 +752,7 @@ export const start = defineCommand({
       rateLimitWait: args.wait,
       githubToken: args['github-token'],
       upstream: args.upstream,
-      mscAuthExe: args['msc-auth-exe'],
+      providerConfigPath: args['provider-config'],
       mscAuthAccount: args['msc-auth-account'],
       claudeCode: args['claude-code'],
       showToken: args['show-token'],

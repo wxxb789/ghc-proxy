@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import { copilotHeaders } from '~/clients/api-config'
 import { fetchM365Models, M365_FALLBACKS, M365_MODELS, m365FallbackFor, m365Headers } from '~/clients/m365-upstream'
 import { resolveMessagesStrategyName } from '~/routes/messages/strategy-registry'
 import { resolveResponsesStrategyName } from '~/routes/responses/capabilities'
 import { modelCache } from '~/state'
 import { resolveStrippedResponsesParams } from '~/transform/parameter-filter'
+
+import { LOKI } from './helpers/m365'
 
 afterEach(() => {
   modelCache.clearModels()
@@ -13,11 +14,7 @@ afterEach(() => {
 
 describe('m365 upstream transport', () => {
   test('sends the gateway header contract instead of the GitHub one', () => {
-    const headers = copilotHeaders(
-      { copilotToken: 'token-value' },
-      { accountType: 'individual', upstream: 'm365' },
-      { apiVersion: '2026-08-01' },
-    )
+    const headers = m365Headers('token-value')
 
     expect(headers.Authorization).toBe('Bearer token-value')
     expect(headers['anthropic-version']).toBe('2023-06-01')
@@ -133,7 +130,7 @@ describe('m365 model catalog', () => {
       ],
     }
     let catalogUrl = ''
-    const models = await fetchM365Models('token', 'https://catalog.example.test/api', async (input) => {
+    const models = await fetchM365Models('token', { ...LOKI, endpoint: 'https://catalog.example.test/api' }, async (input) => {
       catalogUrl = input
       return Response.json(gateway)
     })
@@ -161,7 +158,7 @@ describe('m365 model catalog', () => {
 
   test('rejects a catalog without usable models', async () => {
     await expect(
-      fetchM365Models('token', undefined, async () => Response.json({ data: [{ id: 'chat-only', supported_endpoints: ['/chat/completions'] }] })),
+      fetchM365Models('token', LOKI, async () => Response.json({ data: [{ id: 'chat-only', supported_endpoints: ['/chat/completions'] }] })),
     ).rejects.toThrow('no /v1/messages or /responses models')
   })
 })

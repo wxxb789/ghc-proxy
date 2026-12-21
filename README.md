@@ -139,8 +139,8 @@ bunx --bun ghc-proxy@latest selfcheck      # Probe tokenizer chunks and Bun/Node
 | `--manual` | -- | `false` | Manually approve each request |
 | `--github-token` | `-g` | -- | Use a GitHub token for this process only (normally obtained with `auth`); this flag does not persist it to `config.json` |
 | `--upstream` | -- | `github` | Upstream API: `github`, or `m365` for the Microsoft 365 Copilot gateway (Windows only; always binds `127.0.0.1`) |
-| `--msc-auth-exe` | -- | `GHC_MSC_AUTH_EXE`, else bundled helper | Path to the `msc-auth` helper used by `--upstream m365` |
-| `--msc-auth-account` | -- | `config.json` `m365.account`, then `m365.upn`, else the unambiguous broker account | Broker home account ID or exact email from `msc-auth --accounts`; ambiguous emails require the home ID |
+| `--provider-config` | -- | `GHC_PROVIDER_CONFIG`, else `~/.local/share/ghc-proxy/provider-config.json` | Path to the M365 provider configuration |
+| `--msc-auth-account` | -- | `config.json` `m365.account`, then `m365.upn`, else the unambiguous broker account | Broker home account ID or exact email from Dashboard Accounts; ambiguous emails require the home ID |
 | `--claude-code` | `-c` | `false` | Generate a Claude Code launch command |
 | `--show-token` | -- | `false` | Display tokens on auth and refresh |
 | `--dump-failed-payloads` | `-D` | `false` | Dump failed `/responses` payloads on upstream 400 errors for debugging. Can also be enabled with `DUMP_FAILED_PAYLOADS=1` (or `true`). |
@@ -219,7 +219,7 @@ When a GHE domain is in effect (passed with `--ghe-domain` or read from the pers
 
 ### Microsoft 365 Copilot (`--upstream m365`)
 
-A second upstream for the Microsoft 365 Copilot gateway, which serves Claude models over the Anthropic Messages protocol and GPT models over the OpenAI Responses protocol. It uses your own work account through the Windows token broker instead of a GitHub credential.
+A second upstream for Microsoft 365. It uses your work account through the Windows token broker instead of a GitHub credential.
 
 M365 is a route target beside your GitHub accounts, not a separate mode: one process serves both upstreams on one port, and the request hostname picks the target. Add it from the Dashboard Accounts view — no restart, no second instance, no hosts entry per port. `--upstream m365` still works as a shorthand for an M365-only process.
 
@@ -227,12 +227,12 @@ M365 is a route target beside your GitHub accounts, not a separate mode: one pro
 bunx --bun ghc-proxy@latest start --upstream m365
 ```
 
-- **Windows only.** The credential comes from the bundled `msc-auth` helper over WAM/MSAL; the client has no device-code or loopback flow. The helper ships in the npm artifact (`dist/msc-auth/`). Windows source startup (`bun run start`) prepares a complete, current helper automatically; the first local build needs the .NET 10 SDK, C++ build tools, and Windows SDK. A complete `MSC_AUTH_DIR` payload or `--msc-auth-exe` / `GHC_MSC_AUTH_EXE` override avoids compiling. See [helper setup](./msc-auth/README.md#starting-the-proxy-from-source).
-- **Broker accounts.** Opening Accounts discovers Windows broker accounts once; Live polling does not repeatedly spawn the helper. Emails and Microsoft tenant IDs are displayed separately from GitHub identities. `msc-auth --accounts` lists `upn<TAB>homeAccountId<TAB>environment`; select an exact email or home ID with `--msc-auth-account`, or use the Dashboard picker, which persists `m365.account`. A profile signed in only inside the Copilot app may not be visible to WAM: use **Sign in another M365 account**, finish the Windows dialog, then apply the selection. Consumer accounts (MSA) do not support this gateway.
-- **Gateway endpoint.** The default gateway is `https://loki.delve.office.com/api/v1/llmapi`; `https://df.loki.delve.office.com/api/v1/llmapi` and `https://msit.loki.delve.office.com/api/v1/llmapi` are built-in alternatives. In a process with account management, pick an **Upstream endpoint** or add a **Custom HTTPS endpoint** in Dashboard **Accounts → M365 Copilot target**; custom endpoints must be HTTPS URLs on a Microsoft-owned host (`*.delve.office.com`, `*.office.com`, or `*.microsoft.com`). The selection is stored in `config.json#m365.endpoint`, extra saved choices in `m365.endpoints`; there is no CLI flag. In an M365-only `start --upstream m365` process (or one started with `--github-token`/`--ghe-domain`) these controls are disabled, so set `m365.endpoint` in `config.json` and restart. Catalog discovery and Messages requests both use the selected endpoint, with no automatic failover. The Microsoft access token is sent to the selected address, so arbitrary hosts, IP literals, and lookalike domains are rejected. See [Gateway endpoint selection](./docs/design/m365-upstream.md#gateway-endpoint-selection).
+- **Windows only.** The proxy uses Windows Web Account Manager (WAM) through the optional MSAL packages. Install optional dependencies and allow the `keytar` install script when using Bun. No .NET SDK or helper executable is needed.
+- **Broker accounts.** Use the Dashboard to list broker accounts or choose **Sign in another M365 account**. Select a home account ID or exact email with `--msc-auth-account` or the Dashboard picker. The picker saves `config.json#m365.account`.
+- **Gateway endpoint.** Supply your endpoint and Entra application, scope, and tenant in [provider-config.json](docs/design/m365-upstream.md#provider-configuration). The Dashboard only selects from that file. Loki supports Messages and Responses creation; Substrate supports Messages only. Without configuration, M365 reports unavailable and GitHub is unaffected.
 - **Account removal.** Accounts has a **Remove** action for each non-default target. Choose another default before removing the current default; the only remaining target cannot be removed. GitHub removal deletes its local proxy credential and hostname mappings transactionally. Removing M365 deletes its proxy target, not its Windows broker account.
-- **Mixed targets.** Register the target once (`accountRouting.hostnames["m365.localhost"] = "m365"`, or the Dashboard section) and point a client at that hostname. Requests that select it are accepted only from the local machine, serve Anthropic Messages and Responses creation only (`/v1/messages`, `/v1/messages/count_tokens`, `/responses`, `/v1/responses`, plus `/`, `/models`, `/v1/models`, `/health`, and the Dashboard; every other path, including Responses resources, `/token`, and `/usage`, answers `400`), and answer `503` with the recorded cause while the account is unavailable. GitHub hostnames are unaffected.
-- **Live catalog.** Every built-in gateway serves its catalog at `<endpoint>/models` (the proxy requests the same path on a custom endpoint), and the listed models can differ between gateways. On 2026-11-09 the `loki` catalog returned 10 models: five Claude models on Messages and five GPT models on Responses. The proxy exposes all of them through `http://m365.localhost:4141/models` and `/v1/models`. Claude Code can use a GPT model through `/v1/messages` (translated to Responses), and Responses clients can call `/v1/responses` directly; use the M365 hostname rather than a GitHub hostname. In the Dashboard, the Models view can show the M365 catalog (or any other target's) from whatever hostname the Dashboard was opened on: pick the target, or open `/dashboard#/models?target=m365`. Transient discovery failures may use the built-in catalog, which lists the Claude models only; 401/403 access failures leave the target unavailable instead of reporting it ready.
+- **Mixed targets.** Register the target once (`accountRouting.hostnames["m365.localhost"] = "m365"`, or the Dashboard section) and point a client at that hostname. Requests that select it are accepted only from the local machine, serve Messages (both protocols) and Responses creation (Loki only), plus local status, catalog and Dashboard routes. They refuse other paths, including Responses resources, `/token`, and `/usage`, and answer `503` with the recorded cause while the account is unavailable. GitHub hostnames are unaffected.
+- **Model catalog.** Loki discovers its catalog from the gateway. It can advertise GPT models for Responses, including translation from Claude Code. Substrate serves a built-in Claude catalog unless overridden in the provider configuration. Select the M365 target in Dashboard Models or query `/v1/models` on the M365 hostname.
 - **Loopback only when it is the only target.** `--upstream m365` binds `127.0.0.1` regardless of `--host` because the credential spends your own account's quota; in a mixed process the M365 hostname alone is restricted to loopback peers.
 
 See [M365 Upstream](./docs/design/m365-upstream.md) for the header contract, measured limits, and the family fallbacks applied to unadvertised model names.
@@ -376,7 +376,7 @@ All fields are optional. The full schema:
 | `upstreamQueueBaseDelaySeconds` | `number` | `2` | Base delay (seconds) for upstream retry backoff when `Retry-After` is absent |
 | `upstreamQueueMaxDelaySeconds` | `number` | `60` | Maximum computed backoff (seconds); does not clamp `Retry-After` |
 | `gheDomain` | `string` | unset | Legacy single-account GHE.com company domain, updated whenever a login runs without `auth --account`. Once `credentials.json` exists, the active credential's own `gheDomain` takes precedence; this field still applies to `start --github-token` and to migrating a legacy `config.json` token. Named accounts in `accountRouting` always use their credential's `gheDomain` |
-| `m365` | `{ account?, upn?, endpoint?, endpoints? }` | unset | Microsoft 365 Copilot target settings, used by `--upstream m365` and by an `m365` route target in a mixed process: `account` is the broker home account id from `msc-auth --accounts` (`--msc-auth-account` overrides it); `upn` is an exact broker account email, used only when no account is set (an email that matches no broker account, or more than one, leaves the target unavailable); `endpoint` is the selected HTTPS gateway (default `https://loki.delve.office.com/api/v1/llmapi`); `endpoints` lists extra saved gateway choices. Invalid `m365` settings fail startup |
+| `m365` | `{ account?, upn?, endpoint? }` | unset | Broker home ID or exact email, fallback UPN, and selected endpoint from `provider-config.json`. `--msc-auth-account` overrides the saved account at startup. |
 | `accountRouting` | `{ baseHostname, defaultAccount, hostnames }` | unset | Automatically created for legacy single-account installs; exact DNS hostname routing rejects unknown hosts |
 
 Example:
@@ -530,7 +530,7 @@ ghc-proxy sits between your tools and the GitHub Copilot API:
 
 The proxy authenticates with GitHub using the [device code OAuth flow](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps#device-flow) (the same flow VS Code uses), then exchanges the GitHub token for a short-lived Copilot token that auto-refreshes.
 
-Each request's hostname selects a route target. Besides GitHub Copilot accounts, a target can be the Microsoft 365 Copilot gateway (default `https://loki.delve.office.com/api/v1/llmapi`). That target authenticates with your Windows work account through the bundled `msc-auth` helper and the Windows token broker (WAM) instead of GitHub device flow, serves Anthropic Messages and OpenAI Responses (create), and is reachable from loopback peers only. See [Microsoft 365 Copilot](#microsoft-365-copilot---upstream-m365).
+Each request hostname selects a route target. M365 targets use the Windows account broker instead of GitHub device flow, and only accept loopback clients. See [Microsoft 365 Copilot](#microsoft-365-copilot---upstream-m365).
 
 When the Copilot token response includes `endpoints.api`, `ghc-proxy` now prefers that runtime API base automatically instead of relying only on the configured account type. This keeps enterprise/business routing aligned with the endpoint GitHub actually returned for the current token.
 
@@ -615,12 +615,12 @@ This keeps the existing chat pipeline stable while allowing newer Copilot models
 | `DELETE` | `/dashboard/api/accounts/:accountName` | Remove a non-default target (the current default and the only remaining target cannot be removed) |
 | `POST` | `/dashboard/api/refresh` | Force a metadata refresh for every routed target (GitHub: identity, quota, and models; M365: models) |
 | `GET` | `/dashboard/api/m365` | M365 target state: registration, gateway endpoint and choices, hostname, broker account, models, availability, and routing |
-| `POST` | `/dashboard/api/m365/probe` | Check platform and `msc-auth` helper readiness, and list Windows broker (WAM) accounts |
+| `POST` | `/dashboard/api/m365/probe` | Check provider configuration and Windows broker readiness, and list broker accounts |
 | `POST` | `/dashboard/api/m365/sign-in` | Sign in another M365 account through WAM (returns the account identity, never a token) |
 | `POST` | `/dashboard/api/m365/register` | Register the M365 target (account, hostname, gateway endpoint) |
 | `POST` | `/dashboard/api/m365/account` | Select the M365 broker account |
 | `POST` | `/dashboard/api/m365/hostname` | Change the M365 target hostname |
-| `POST` | `/dashboard/api/m365/endpoint` | Select the M365 gateway endpoint and optionally save the list of endpoint choices |
+| `POST` | `/dashboard/api/m365/endpoint` | Select one of the M365 endpoints in `provider-config.json` |
 
 Dashboard routes are restricted to local access and return `403` when the peer, request host, or supplied `Origin` fails the loopback/same-origin checks. A normal legacy single-account process automatically migrates to named routing at startup, so adding accounts and changing the default are available after startup. Account management returns `409` when it is unavailable for the process: with legacy `start --github-token` or `start --ghe-domain` overrides (they cannot be assigned safely), in an M365-only `start --upstream m365` process, or for a legacy `credentials.json` without `accountRouting` that holds more than one account or whose active account name is not routing-compatible. With `accountRouting` configured, `--github-token` and `--ghe-domain` are startup errors. Dashboard requests are excluded from request history and access logging. See [Dashboard Observability](./docs/design/dashboard-observability.md) for the projection, transaction, and security contract.
 
@@ -855,19 +855,13 @@ A source checkout serves the Dashboard only after `bun run build:ui` (or a full
 `bun run build`) has embedded it; until then `/dashboard` answers `503` with
 that instruction. The JSON API under `/dashboard/api/` works either way.
 
-On Windows, `bun run start --port 4141` also prepares `dist/msc-auth/msc-auth.exe`
-and `msalruntime.dll` before loading the production-style source CLI. Repeated
-starts reuse an unchanged payload. The helper's compiler prerequisites are source
-tooling only; a release or complete explicit helper payload does not need .NET.
-
 ## Development
 
 ```bash
 bun install              # Install dependencies, including build-time tokenizer sources
 bun run dev              # Start with --watch
 bun run start            # Start without --watch
-bun run build            # Build the Dashboard UI, bundle with tsdown, then build:msc-auth
-                         # (Windows publishes the helper with the .NET 10 SDK; MSC_AUTH_DIR copies a prebuilt one; skipped elsewhere)
+bun run build            # Build the Dashboard UI and bundle the CLI with tsdown
 bun run check            # Full local gate: lint, typecheck, tests + coverage, UI, build, packaged smoke
 bun run build:ui         # Build and embed only the Dashboard UI (Svelte + Vite)
 bun run dev:ui           # Vite dev server for the Dashboard; proxies /dashboard/api to 127.0.0.1:4141

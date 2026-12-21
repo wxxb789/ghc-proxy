@@ -9,6 +9,7 @@
 import type { AccountRuntime } from '~/state/account-runtime'
 
 import { HTTPError } from '~/lib/error'
+import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 import { setTargetAvailability } from '~/state/account-runtime'
 
 import { getMscToken } from './msc-auth'
@@ -24,12 +25,17 @@ export type M365CredentialResult
 export async function acquireM365Credential(
   runtime: AccountRuntime,
   acquireToken: typeof getMscToken = getMscToken,
+  forceRefresh = false,
 ): Promise<M365CredentialResult> {
   try {
+    const { clientId, scope, tenantId } = resolveM365ProviderEndpoint(runtime.auth.m365Endpoint)
     const credential = await acquireToken({
-      exe: runtime.auth.mscAuthExe,
+      clientId,
+      scope,
+      tenantId,
       account: runtime.auth.mscAuthAccount,
       upn: runtime.auth.mscAuthUpn,
+      forceRefresh,
     })
     runtime.auth.copilotToken = credential.accessToken
     runtime.auth.copilotTokenExpiresAt = credential.expiresOn.getTime()

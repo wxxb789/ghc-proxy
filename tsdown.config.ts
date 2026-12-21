@@ -22,6 +22,7 @@ export default defineConfig({
   // (we always bundle by design, so the safety prompt does not apply).
   deps: {
     alwaysBundle: [/.*/],
+    neverBundle: ['@azure/msal-node', '@azure/msal-node-extensions'],
     onlyBundle: false,
   },
   sourcemap: true,

@@ -14,14 +14,13 @@ import M365Panel from './M365Panel.svelte'
 
 vi.mock('../../lib/account-actions.svelte.ts', () => ({ removeTarget: vi.fn() }))
 
-const ENDPOINT_A = 'https://substrate.office.com/m365Copilot/api/v1/llmapi'
-const ENDPOINT_B = 'https://df.loki.delve.office.com/api/v1/llmapi'
-const CUSTOM = 'https://custom.example.test/api'
-const broker: MscAccount = { upn: 'new@corp.com', homeAccountId: 'new-home-account-id-0001', environment: 'login.windows.net' }
-const other: MscAccount = { upn: 'old@corp.com', homeAccountId: 'old-home-account-id-0002', environment: 'login.windows.net' }
+const ENDPOINT_A = 'https://substrate.example.test/api/v1/llmapi'
+const ENDPOINT_B = 'https://gateway.example.test/api/v1/llmapi'
+const broker: MscAccount = { upn: 'new@corp.com', homeAccountId: 'new-home-account-id-0001', environment: 'login.example.test', tenantId: 'test-tenant' }
+const other: MscAccount = { upn: 'old@corp.com', homeAccountId: 'old-home-account-id-0002', environment: 'login.example.test', tenantId: 'test-tenant' }
 
 function probeResult(accounts: MscAccount[] = [], overrides: Partial<M365ProbeResponse> = {}): M365ProbeResponse {
-  return { schemaVersion: 1, generatedAt: '', platformSupported: true, helperAvailable: true, accountCount: accounts.length, accounts, ...overrides }
+  return { schemaVersion: 1, generatedAt: '', platformSupported: true, brokerAvailable: true, accountCount: accounts.length, accounts, ...overrides }
 }
 
 let fake: FakeFetch
@@ -55,7 +54,7 @@ beforeEach(() => {
     readiness: [],
     status: '',
     statusIsError: false,
-    drafts: { endpoint: '', custom: '', hostname: '', registerHostname: '', registerAccount: '', account: '', signInUpn: '' },
+    drafts: { endpoint: '', hostname: '', registerHostname: '', registerAccount: '', account: '', signInUpn: '' },
     dirty: { endpoint: false, hostname: false },
   })
   Object.assign(m365EndpointStatus, { text: '', tone: '' })
@@ -166,63 +165,54 @@ describe('registered target (T:452-497)', () => {
 
 describe('upstream endpoint', () => {
   it.each([
-    ['endpoint', 'm365-endpoint-save', () => saveM365Endpoint(false), () => registerM365()],
-    ['endpoint', 'm365-custom-endpoint-save', () => saveM365Endpoint(true), () => registerM365()],
-    ['register', 'm365-register', () => registerM365(), () => saveM365Endpoint(false)],
+    ['endpoint', 'm365-endpoint-save', saveM365Endpoint, () => registerM365()],
+    ['register', 'm365-register', () => registerM365(), saveM365Endpoint],
   ] as const)('prevents competing mutations while %s (#%s) is pending, busy only on that button (T:499-535)', async (path, busyId, start, compete) => {
     const state = m365Absent({ endpoint: ENDPOINT_B, endpoints: [ENDPOINT_B] })
     setup({
       'POST /dashboard/api/m365/endpoint': () => state,
+      'POST /dashboard/api/m365/probe': () => probeResult([broker]),
       'POST /dashboard/api/m365/register': () => state,
       '/dashboard/api/m365': () => state,
     })
     renderWith(state, probeResult([broker]))
-    app.m365.drafts.custom = CUSTOM
     const hold = fake.hold(`POST /dashboard/api/m365/${path}`)
     const pending = start()
     await compete()
     await waitFor(() => expect(byId('m365-register')).toBeDisabled())
     expect(posts()).toEqual([`POST /dashboard/api/m365/${path}`])
-    for (const id of ['m365-endpoint', 'm365-endpoint-save', 'm365-custom-endpoint', 'm365-custom-endpoint-save'])
+    for (const id of ['m365-endpoint', 'm365-endpoint-save'])
       expect(byId(id)).toBeDisabled()
-    for (const id of ['m365-endpoint-save', 'm365-custom-endpoint-save', 'm365-register'])
+    for (const id of ['m365-endpoint-save', 'm365-register'])
       expect(byId(id).getAttribute('aria-busy'), id).toBe(id === busyId ? 'true' : null)
     hold.release()
     await pending
     await waitFor(() => expect(byId('m365-endpoint')).toBeEnabled())
     expect(byId('m365-register')).toBeEnabled()
     expect(byId(busyId)).not.toHaveAttribute('aria-busy')
-    expect(posts()).toHaveLength(1)
+    expect(posts()).toEqual(path === 'endpoint' ? ['POST /dashboard/api/m365/endpoint', 'POST /dashboard/api/m365/probe'] : ['POST /dashboard/api/m365/register'])
   })
 
-  it('keeps a dirty selection across re-renders and adds a custom endpoint', async () => {
+  it('only offers configured endpoints and reloads accounts after saving', async () => {
     const user = userEvent.setup()
-    const saved = m365Ready({ endpoint: CUSTOM, endpoints: [ENDPOINT_A, ENDPOINT_B, CUSTOM] })
+    const saved = m365Ready({ endpoint: ENDPOINT_B, endpoints: [ENDPOINT_A, ENDPOINT_B] })
     setup({ 'POST /dashboard/api/m365/endpoint': () => saved, '/dashboard/api/m365': () => saved })
     renderWith(m365Ready({ endpoints: [ENDPOINT_A, ENDPOINT_B] }))
     const select = byId('m365-endpoint') as HTMLSelectElement
-    expect(select).toHaveAccessibleDescription(/Your Microsoft access token is sent to the selected upstream endpoint/)
-    expect(byId('m365-custom-endpoint')).toHaveAttribute('aria-describedby', 'm365-endpoint-warning')
+    expect(select).toHaveAccessibleDescription(/edit provider-config.json/)
+    expect(screen.queryByRole('button', { name: 'Add and use endpoint' })).toBeNull()
     await user.selectOptions(select, ENDPOINT_B)
-    expect(app.m365.dirty.endpoint).toBe(true)
-
-    // A poll with a changed snapshot re-renders without overwriting the dirty choice.
     expect(applyM365State(m365Ready({ endpoints: [ENDPOINT_A], modelCount: 5 }))).toBe(true)
-    await waitFor(() => expect(byId('m365-summary').textContent).toContain('5 models'))
+    await waitFor(() => expect(select.value).toBe(ENDPOINT_A))
+    expect(Array.from(select.options, option => option.value)).toEqual([ENDPOINT_A])
+    applyM365State(m365Ready({ endpoints: [ENDPOINT_A, ENDPOINT_B] }))
+    await waitFor(() => expect(select.options).toHaveLength(2))
+    await user.selectOptions(select, ENDPOINT_B)
+    await user.click(screen.getByRole('button', { name: 'Use endpoint' }))
+    await waitFor(() => expect(byId('m365-endpoint-status').textContent).toBe(`Saved upstream endpoint: ${ENDPOINT_B}`))
+    expect(fake.log.find(entry => entry.path === '/dashboard/api/m365/endpoint')?.body).toEqual({ endpoint: ENDPOINT_B })
+    expect(posts()).toEqual(['POST /dashboard/api/m365/endpoint', 'POST /dashboard/api/m365/probe'])
     expect(select.value).toBe(ENDPOINT_B)
-    expect(Array.from(select.options, option => option.value)).toEqual([ENDPOINT_A, ENDPOINT_B])
-    expect(select).toHaveAttribute('title', ENDPOINT_B)
-
-    await user.type(byId('m365-custom-endpoint'), CUSTOM)
-    await user.click(screen.getByRole('button', { name: 'Add and use endpoint' }))
-    await waitFor(() => expect(byId('m365-endpoint-status').textContent).toBe(`Saved upstream endpoint: ${CUSTOM}`))
-    const request = fake.log.find(entry => entry.path === '/dashboard/api/m365/endpoint')!
-    expect(request.contentType).toBe('application/json')
-    expect(request.body).toEqual({ endpoint: CUSTOM, endpoints: [ENDPOINT_A, ENDPOINT_B, CUSTOM] })
-    expect(byId('m365-custom-endpoint')).toHaveValue('')
-    expect(app.m365.dirty.endpoint).toBe(false)
-    expect(select.value).toBe(CUSTOM)
-    expect(byId('m365-status').textContent).toBe('Saved.')
   })
 
   it('copies a save error into the endpoint status', async () => {
@@ -250,7 +240,7 @@ describe('not added', () => {
     expect(screen.getByRole('button', { name: 'Sign in another M365 account' })).toHaveAccessibleDescription(help)
     expect(byId('m365-register-hostname')).toHaveValue('m365.localhost')
     const select = byId('m365-register-account') as HTMLSelectElement
-    expect(select.options[1]!.textContent).toBe('new@corp.com — new-home-acc… (login.windows.net)')
+    expect(select.options[1]!.textContent).toBe('new@corp.com — new-home-acc… (login.example.test)')
     expect(select.options[1]).toHaveAttribute('title', broker.homeAccountId)
     await user.selectOptions(select, broker.homeAccountId)
     await user.click(screen.getByRole('button', { name: 'Add M365 target' }))
@@ -284,13 +274,13 @@ describe('not added', () => {
 
   it('lists readiness lines and disables sign-in when prerequisites are missing', async () => {
     const user = userEvent.setup()
-    setup({ 'POST /dashboard/api/m365/probe': () => probeResult([], { platformSupported: false, helperAvailable: false, failedStep: 'platform', error: 'Windows is required.' }) })
+    setup({ 'POST /dashboard/api/m365/probe': () => probeResult([], { platformSupported: false, brokerAvailable: false, failedStep: 'platform', error: 'Windows is required.' }) })
     renderWith(m365Absent())
     expect(screen.getByRole('button', { name: 'Sign in another M365 account' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Check prerequisites' }))
     await waitFor(() => expect(byId('m365-readiness').querySelectorAll('li')).toHaveLength(4))
     const lines = Array.from(byId('m365-readiness').querySelectorAll('li'), item => item.textContent)
-    expect(lines).toEqual(['Windows platform: required', 'msc-auth helper: not found', 'Broker accounts: 0', 'Windows is required.'])
+    expect(lines).toEqual(['Windows platform: required', 'Windows account broker: unavailable', 'Broker accounts: 0', 'Windows is required.'])
     // Every line starts with an 8 px mark: a lamp, or an empty slot for a toneless line.
     for (const item of byId('m365-readiness').querySelectorAll('li'))
       expect(item.firstElementChild).toHaveClass(item.textContent === 'Broker accounts: 0' ? 'lamp-slot' : 'lamp')
@@ -309,7 +299,6 @@ describe('not added', () => {
     expect(check).toHaveAccessibleDescription('Onboarding is unavailable for this process.')
     await user.click(check)
     expect(byId('m365-endpoint')).toBeDisabled()
-    expect(byId('m365-custom-endpoint-save')).toBeDisabled()
     expect(fake.log).toHaveLength(0)
     expect(byId('m365-panel')).toHaveTextContent('unavailable')
   })

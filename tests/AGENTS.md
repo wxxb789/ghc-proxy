@@ -62,7 +62,7 @@ importing. This list is navigation only:
 - `tests/helpers/pipeline-internals.ts` — pipeline lifecycle harness, request observation, registry/params/config factories, overload errors, and fallback acceptance helpers.
 - `tests/helpers/account-manager.ts` — account runtime/state/bootstrap/deps/profile-path fixtures, persisted-account fixture, runtime reset, and cached-config isolation.
 - `tests/helpers/responses-chat-bridge.ts` — Responses/Chat bridge lifecycle harness, bridge toggles, model caching, chat response fixtures, and SSE bridge decoding.
-- `tests/helpers/msc-auth.ts` — msc-auth test harness with temp-file and PE-buffer fixtures, helper runner/payload builders, and per-test env/cache reset.
+- `tests/helpers/m365.ts` — synthetic provider endpoints and an injectable WAM broker.
 - `tests/_token-migration-harness.ts` — process-wide `mock.module()` token-migration harness colocated beside its isolated suite.
 
 ## Conventions

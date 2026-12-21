@@ -1,12 +1,16 @@
 import type { AccountRuntime } from '~/state'
 
-import { describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 
 import { printStartupBanner } from '~/cli/startup-banner'
-import { M365_DEFAULT_ENDPOINT } from '~/lib/m365-endpoints'
+import { setProviderConfigForTests } from '~/lib/provider-config'
 import { createAccountRuntime, runWithAccountRuntime } from '~/state'
 import { VERSION } from '~/util/version'
 import { buildModel, buildModelsResponse } from './helpers'
+
+import { LOKI } from './helpers/m365'
+
+afterEach(() => setProviderConfigForTests())
 
 const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[\\d+m`, 'g')
 
@@ -50,6 +54,7 @@ describe('startup banner', () => {
     { username: undefined, account: 'broker-account', expected: 'broker-account' },
     { username: undefined, account: undefined, expected: 'office' },
   ])('shows the M365 account $expected and gateway endpoint', ({ username, account, expected }) => {
+    setProviderConfigForTests({ m365: { endpoints: [LOKI] } })
     const runtime = createAccountRuntime('office', {
       upstream: 'm365',
       githubLogin: 'unrelated-login',
@@ -59,7 +64,7 @@ describe('startup banner', () => {
     const banner = captureBanner(runtime, 'http://localhost:4141')
 
     expect(banner).toContain(`Account     ${expected}`)
-    expect(banner).toContain(`Endpoint    ${M365_DEFAULT_ENDPOINT}`)
+    expect(banner).toContain(`Endpoint    ${LOKI.endpoint}`)
     expect(banner).toContain('Dashboard   http://127.0.0.1:4141/dashboard')
   })
 })

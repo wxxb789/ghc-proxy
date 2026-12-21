@@ -1,15 +1,11 @@
 import type { AccountManagementSnapshot } from '~/accounts/manager'
-import type { MscHelperRunner } from '~/clients/msc-auth'
 import type { DashboardAccountManagement } from '~/routes/dashboard/route'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import process from 'node:process'
 
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { AccountManagementError } from '~/accounts/manager'
 import { createTargetRuntime } from '~/accounts/target-runtime'
-import { resetMscTokenCache, setMscHelperRunner } from '~/clients/msc-auth'
+import { MscAuthError, setMsalBrokerLoader } from '~/clients/msc-auth'
+import { setProviderConfigForTests } from '~/lib/provider-config'
 import { createDashboardRoutes } from '~/routes/dashboard/route'
 import { createAccountRuntime, resetAccountRuntimes } from '~/state'
 
@@ -18,17 +14,19 @@ import {
   saveStateSnapshot,
   setupDefaultTestState,
 } from './helpers'
+import { BROKER_ACCOUNT, createTestBroker, LOKI } from './helpers/m365'
 
 let snapshot: ReturnType<typeof saveStateSnapshot>
 
 beforeEach(() => {
   snapshot = saveStateSnapshot()
   setupDefaultTestState()
+  setProviderConfigForTests({ m365: { endpoints: [LOKI] } })
 })
 
 afterEach(() => {
-  setMscHelperRunner()
-  resetMscTokenCache()
+  setMsalBrokerLoader()
+  setProviderConfigForTests()
   resetAccountRuntimes()
   restoreStateSnapshot(snapshot)
 })
@@ -41,7 +39,7 @@ type M365ConfigureInput = Parameters<DashboardAccountManagement['configureM365Ta
  * adds the reserved M365 target, so responses show whether the route reports
  * the post-mutation state.
  */
-function fakeManager(options: { mscAuthExe?: string } = {}) {
+function fakeManager() {
   const github = createAccountRuntime('default')
   const m365 = createTargetRuntime('m365', 'm365', { mscAuthAccount: 'home-account' })
   let accounts: AccountManagementSnapshot['accounts'] = [
@@ -53,7 +51,6 @@ function fakeManager(options: { mscAuthExe?: string } = {}) {
       routing: { baseHostname: 'localhost', defaultAccount: 'default', routingEnabled: true },
       accounts,
     }),
-    getMscAuthExe: () => options.mscAuthExe,
     registerM365Target: mock(async (_input: M365TargetInput) => {
       accounts = [...accounts, { name: 'm365', hostname: 'm365.localhost', isDefault: false, runtime: m365 }]
     }),
@@ -84,85 +81,36 @@ function dashboardRequest(
   })
 }
 
-async function withPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): Promise<T> {
-  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
-  Object.defineProperty(process, 'platform', { ...descriptor, value: platform })
-  try {
-    return await run()
-  }
-  finally {
-    Object.defineProperty(process, 'platform', descriptor)
-  }
-}
-
-describe('POST /dashboard/api/m365/probe', () => {
-  test('reports an unsupported platform without account management and without running the helper', async () => {
-    const runner = mock<MscHelperRunner>(async () => ({ code: 0, stdout: '', stderr: '' }))
-    setMscHelperRunner(runner)
-
-    const response = await withPlatform('linux', () =>
-      createDashboardRoutes().handle(dashboardRequest('/dashboard/api/m365/probe')))
-
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({
-      schemaVersion: 1,
-      platformSupported: false,
-      helperAvailable: false,
-      failedStep: 'platform',
-    })
-    expect(runner).not.toHaveBeenCalled()
+describe('M365 Dashboard provider readiness', () => {
+  test('reports the provider config path before invoking WAM', async () => {
+    setProviderConfigForTests({})
+    const app = createDashboardRoutes()
+    const probe = await app.handle(dashboardRequest('/dashboard/api/m365/probe'))
+    expect(probe.status).toBe(200)
+    expect(await probe.json()).toMatchObject({ brokerAvailable: false, failedStep: 'configuration', error: expect.stringContaining('provider-config.json') })
+    const state = await app.handle(dashboardRequest('/dashboard/api/m365', { method: 'GET' }))
+    expect(await state.json()).toMatchObject({ endpoints: [], availability: { status: 'unavailable' }, onboarding: { status: 'unavailable' } })
   })
 
-  test('lists broker accounts through the manager-provided helper path', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'dashboard-m365-probe-'))
-    const exe = join(directory, 'msc-auth.exe')
-    writeFileSync(exe, 'unused')
-    const runner = mock<MscHelperRunner>(async () => ({
-      code: 0,
-      stderr: '',
-      stdout: 'operator@example.com\toperator.tenant\tlogin.microsoftonline.com\r\n',
-    }))
-    setMscHelperRunner(runner)
-    try {
-      const app = createDashboardRoutes({ accountManager: fakeManager({ mscAuthExe: exe }) })
-      const response = await withPlatform('win32', () =>
-        app.handle(dashboardRequest('/dashboard/api/m365/probe')))
-
-      expect(response.status).toBe(200)
-      expect(await response.json()).toMatchObject({
-        platformSupported: true,
-        helperAvailable: true,
-        accountCount: 1,
-        accounts: [{
-          upn: 'operator@example.com',
-          homeAccountId: 'operator.tenant',
-          environment: 'login.microsoftonline.com',
-        }],
-      })
-      expect(runner).toHaveBeenCalledTimes(1)
-      expect(runner.mock.calls[0]?.[0]).toBe(exe)
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-
-  test('reports a missing helper as the failed step', async () => {
-    const runner = mock<MscHelperRunner>(async () => ({ code: 0, stdout: '', stderr: '' }))
-    setMscHelperRunner(runner)
-    const missing = join(tmpdir(), 'dashboard-m365-probe-missing', 'msc-auth.exe')
-    const app = createDashboardRoutes({ accountManager: fakeManager({ mscAuthExe: missing }) })
-
-    const response = await withPlatform('win32', () =>
-      app.handle(dashboardRequest('/dashboard/api/m365/probe')))
-
-    expect(response.status).toBe(200)
+  test('lists broker accounts for the configured application', async () => {
+    const loader = mock(async () => createTestBroker())
+    setMsalBrokerLoader(loader)
+    const response = await createDashboardRoutes().handle(dashboardRequest('/dashboard/api/m365/probe'))
     expect(await response.json()).toMatchObject({
       platformSupported: true,
-      helperAvailable: false,
-      failedStep: 'helper',
+      brokerAvailable: true,
+      accountCount: 1,
+      accounts: [{ upn: BROKER_ACCOUNT.username, homeAccountId: BROKER_ACCOUNT.homeAccountId, tenantId: LOKI.tenantId }],
     })
-    expect(runner).not.toHaveBeenCalled()
+    expect(loader).toHaveBeenCalledWith(expect.objectContaining({ clientId: LOKI.clientId, tenantId: LOKI.tenantId }))
+  })
+
+  test('reports the broker as unavailable if the plugin cannot load', async () => {
+    setMsalBrokerLoader(async () => {
+      throw new MscAuthError('Install the optional WAM packages.', 'broker')
+    })
+    const response = await createDashboardRoutes().handle(dashboardRequest('/dashboard/api/m365/probe'))
+    expect(await response.json()).toMatchObject({ brokerAvailable: false, failedStep: 'broker' })
   })
 })
 
@@ -176,7 +124,7 @@ describe('POST /dashboard/api/m365/register', () => {
       body: {
         account: 'home-account',
         hostname: 'm365.localhost',
-        endpoint: ' https://df.loki.delve.office.com/api/v1/llmapi/ ',
+        endpoint: ' https://alternate.example.test/api/v1/llmapi/ ',
       },
     }))
 
@@ -184,7 +132,7 @@ describe('POST /dashboard/api/m365/register', () => {
     expect(manager.registerM365Target).toHaveBeenCalledWith({
       account: 'home-account',
       hostname: 'm365.localhost',
-      endpoint: 'https://df.loki.delve.office.com/api/v1/llmapi',
+      endpoint: 'https://alternate.example.test/api/v1/llmapi',
     })
     expect(await response.json()).toMatchObject({
       schemaVersion: 1,
@@ -210,8 +158,8 @@ describe('POST /dashboard/api/m365/register', () => {
   const invalidBodies: Array<{ name: string, body: unknown }> = [
     { name: 'an unknown field', body: { account: 'home', extra: true } },
     { name: 'an empty hostname', body: { hostname: '' } },
-    { name: 'a non-HTTPS endpoint', body: { endpoint: 'http://loki.delve.office.com/api/v1/llmapi' } },
-    { name: 'an endpoint with a query', body: { endpoint: 'https://loki.delve.office.com/api/v1/llmapi?x=1' } },
+    { name: 'a non-HTTPS endpoint', body: { endpoint: 'http://gateway.example.test/api/v1/llmapi' } },
+    { name: 'an endpoint with a query', body: { endpoint: 'https://gateway.example.test/api/v1/llmapi?x=1' } },
     { name: 'a non-string account', body: { account: 42 } },
   ]
   for (const { name, body } of invalidBodies) {

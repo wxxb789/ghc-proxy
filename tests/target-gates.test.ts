@@ -1,12 +1,9 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { createTargetRuntime } from '~/accounts/target-runtime'
-import { resetMscTokenCache, setMscHelperRunner } from '~/clients/msc-auth'
+import { setMsalBrokerLoader } from '~/clients/msc-auth'
 import { compileAccountRouting } from '~/lib/account-routing'
+import { setProviderConfigForTests } from '~/lib/provider-config'
 import { enforceTargetGates } from '~/lib/target-gates'
 import { createServer } from '~/server'
 import { runtimeStore } from '~/state'
@@ -18,6 +15,8 @@ import {
   setTargetAvailability,
 } from '~/state/account-runtime'
 
+import { createTestBroker, LOKI } from './helpers/m365'
+
 const loopbackServer = {
   requestIP: () => ({ address: '127.0.0.1' }),
 }
@@ -25,19 +24,7 @@ const remoteServer = {
   requestIP: () => ({ address: '192.168.1.20' }),
 }
 
-const temporaryDirs: Array<string> = []
-let previousExe: string | undefined
 let previousFetch: typeof fetch
-
-function installFakeHelper(): void {
-  const dir = mkdtempSync(join(tmpdir(), 'target-gates-helper-'))
-  temporaryDirs.push(dir)
-  const file = join(dir, 'msc-auth.exe')
-  writeFileSync(file, 'fake')
-  chmodSync(file, 0o755)
-  previousExe = process.env.GHC_MSC_AUTH_EXE
-  process.env.GHC_MSC_AUTH_EXE = file
-}
 
 function requestTo(hostname: string, pathname: string): Request {
   return new Request(`http://${hostname}${pathname}`, { method: 'POST' })
@@ -74,8 +61,7 @@ function activate(targets: 'm365-only' | 'mixed') {
 
 describe('per-target gates', () => {
   beforeEach(() => {
-    resetMscTokenCache()
-    installFakeHelper()
+    setProviderConfigForTests({ m365: { endpoints: [LOKI] } })
     previousFetch = globalThis.fetch
     const stub = async () =>
       Response.json({
@@ -91,14 +77,8 @@ describe('per-target gates', () => {
 
   afterEach(() => {
     globalThis.fetch = previousFetch
-    setMscHelperRunner(undefined)
-    resetMscTokenCache()
-    if (previousExe === undefined)
-      delete process.env.GHC_MSC_AUTH_EXE
-    else
-      process.env.GHC_MSC_AUTH_EXE = previousExe
-    for (const dir of temporaryDirs.splice(0))
-      rmSync(dir, { recursive: true, force: true })
+    setMsalBrokerLoader()
+    setProviderConfigForTests()
   })
 
   test('leaves a GitHub target untouched', async () => {
@@ -166,7 +146,7 @@ describe('per-target gates', () => {
   test('answers an unavailable target with its cause', async () => {
     const m365 = activate('m365-only')
     setTargetAvailability(m365, { status: 'unavailable', cause: 'no matching broker account' })
-    setMscHelperRunner(async () => ({ stdout: '', stderr: '', code: 2 }))
+    setMsalBrokerLoader(async () => createTestBroker({ getAllAccounts: async () => [] }))
 
     const refusal = await runWithAccountRuntime(m365, () =>
       enforceTargetGates(requestTo('m365.localhost', '/v1/messages'), loopbackServer))
@@ -181,7 +161,7 @@ describe('per-target gates', () => {
   test('answers Responses creation on an unavailable target in the OpenAI envelope', async () => {
     const m365 = activate('m365-only')
     setTargetAvailability(m365, { status: 'unavailable', cause: 'no matching broker account' })
-    setMscHelperRunner(async () => ({ stdout: '', stderr: '', code: 2 }))
+    setMsalBrokerLoader(async () => createTestBroker({ getAllAccounts: async () => [] }))
 
     const refusal = await runWithAccountRuntime(m365, () =>
       enforceTargetGates(requestTo('m365.localhost', '/v1/responses'), loopbackServer))
@@ -195,15 +175,7 @@ describe('per-target gates', () => {
   test('recovers once the broker answers again', async () => {
     const m365 = activate('m365-only')
     setTargetAvailability(m365, { status: 'unavailable', cause: 'expired' })
-    setMscHelperRunner(async () => ({
-      stdout: JSON.stringify({
-        access_token: 'gateway-token',
-        expires_on: new Date(Date.now() + 3_600_000).toISOString(),
-        tenant: 'tenant',
-      }),
-      stderr: '',
-      code: 0,
-    }))
+    setMsalBrokerLoader(async () => createTestBroker())
 
     const refusal = await runWithAccountRuntime(m365, () =>
       enforceTargetGates(requestTo('m365.localhost', '/v1/messages'), loopbackServer))
@@ -230,7 +202,7 @@ describe('per-target gates', () => {
     runtimeStore.requests.reset()
     const m365 = activate('m365-only')
     setTargetAvailability(m365, { status: 'unavailable', cause: 'no matching broker account' })
-    setMscHelperRunner(async () => ({ stdout: '', stderr: '', code: 2 }))
+    setMsalBrokerLoader(async () => createTestBroker({ getAllAccounts: async () => [] }))
 
     const server = createServer()
     const response = await runWithAccountRuntime(m365, () => server.handle(
@@ -284,11 +256,6 @@ interface RouteCase { method: string, path: string }
 const registeredRoutes: Array<RouteCase> = createServer().routes.filter(route => !route.path.includes('*')).map(route => ({ method: route.method, path: route.path.replaceAll(/:\w+/g, 'x') }))
 
 describe('M365 allow-list over every registered route', () => {
-  afterEach(() => {
-    setMscHelperRunner(undefined)
-    resetMscTokenCache()
-  })
-
   test('enumerates the proxy-specific routes it must refuse', () => {
     const paths = registeredRoutes.map(route => route.path)
     expect(paths).toEqual(expect.arrayContaining([

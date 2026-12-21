@@ -64,7 +64,6 @@ const configFileSchema = z.object({
     account: z.string().optional(),
     upn: z.string().optional(),
     endpoint: m365EndpointSchema.optional(),
-    endpoints: z.array(m365EndpointSchema).transform(values => [...new Set(values)]).optional(),
   }).optional(),
   accountRouting: accountRoutingSchema.optional(),
 }).passthrough()

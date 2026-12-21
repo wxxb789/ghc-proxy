@@ -203,10 +203,6 @@ export class AccountManager {
     }
   }
 
-  getMscAuthExe(): string | undefined {
-    return this.authDefaults.mscAuthExe
-  }
-
   getRoutingSummary(): AccountRoutingSummary {
     return {
       baseHostname: this.routing.baseHostname,
@@ -399,7 +395,6 @@ export class AccountManager {
           routing: { previous: current, next: nextConfig },
           account: parsedInput.account,
           endpoint: parsedInput.endpoint,
-          endpoints: parsedInput.endpoints,
         }, applyRuntime),
         {
           publish: 'after-commit',
@@ -459,12 +454,11 @@ export class AccountManager {
       const persist = this.requireM365Persistence()
       if (!currentRuntime) {
         if (parsedInput.account !== undefined || parsedInput.hostname !== undefined
-          || (parsedInput.endpoint === undefined && parsedInput.endpoints === undefined)) {
+          || parsedInput.endpoint === undefined) {
           throw new AccountManagementError('The M365 target is not registered.', 404)
         }
         await persistOrFail('Could not update the M365 target.', () => persist({
           endpoint: parsedInput.endpoint,
-          endpoints: parsedInput.endpoints,
         }, () => {}))
         return
       }
@@ -505,7 +499,6 @@ export class AccountManager {
           routing: { previous: current, next: nextConfig },
           account: parsedInput.account,
           endpoint: parsedInput.endpoint,
-          endpoints: parsedInput.endpoints,
         }, applyRuntime),
         {
           publish: 'after-commit',

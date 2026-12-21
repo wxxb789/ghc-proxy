@@ -11,8 +11,9 @@ import { StrategyRegistry } from '~/dispatch'
 import { debugJson } from '~/lib/debug-log'
 import { throwInvalidRequestError, withTranslationErrors } from '~/lib/error'
 import { runStrategy } from '~/lib/execution-strategy'
+import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 import { appendModelStepInPlace } from '~/lib/request-logger'
-import { configStore, MESSAGES_ENDPOINT, modelCache, RESPONSES_ENDPOINT, runtimeStore } from '~/state'
+import { authStore, configStore, MESSAGES_ENDPOINT, modelCache, RESPONSES_ENDPOINT, runtimeStore } from '~/state'
 import { getResponsesRequestOptions } from '~/transform/context-management'
 import { clampMessagesOutputTokens } from '~/transform/parameter-filter'
 import { createResponsesTerminalObservers, shapeResponsesUpstreamPayload } from '~/transform/responses-upstream'
@@ -50,10 +51,23 @@ export interface StrategyContext {
 // the model advertises `structured_outputs`. Keep this predicate and the
 // sanitizer in agreement; the Dashboard projects both through
 // `canServeMessagesOutputFormat`.
+function isActiveSubstrateTarget(): boolean {
+  if (authStore.upstream !== 'm365')
+    return false
+  try {
+    return resolveM365ProviderEndpoint(authStore.m365Endpoint).protocol === 'substrate'
+  }
+  catch {
+    return false
+  }
+}
+
 function canUseNativeMessages(
   model: Model | undefined,
   payload?: AnthropicMessagesPayload,
 ): boolean {
+  if (isActiveSubstrateTarget())
+    return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
   return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
     && (!hasOutputConfigFormat(payload)
       || (modelCache.supportsOutputConfig(model)
@@ -97,7 +111,10 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
   name: 'native-messages',
   canHandle: (model, ctx) => resolveMessagesStrategyName(model, ctx?.anthropicPayload) === 'native-messages',
   async execute(ctx) {
-    if (convertEnabledThinkingToAdaptive(ctx.anthropicPayload, ctx.selectedModel))
+    // Substrate normalizes thinking from its own model catalog, not the
+    // GitHub/Loki native Messages capability rules.
+    const substrate = ctx.copilotClient.usesSubstrateMessages()
+    if (!substrate && convertEnabledThinkingToAdaptive(ctx.anthropicPayload, ctx.selectedModel))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.thinking_adapted')
     const filteredThinkingBlocks = filterThinkingBlocksForNativeMessages(ctx.anthropicPayload)
     if (filteredThinkingBlocks > 0) {
@@ -107,9 +124,9 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
         filteredThinkingBlocks,
       )
     }
-    if (sanitizeOutputConfig(ctx.anthropicPayload, ctx.selectedModel))
+    if (!substrate && sanitizeOutputConfig(ctx.anthropicPayload, ctx.selectedModel))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.output_config_sanitized')
-    if (reduceOutputFormatForNativeMessages(ctx.anthropicPayload))
+    if (!substrate && reduceOutputFormatForNativeMessages(ctx.anthropicPayload))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.output_format_reduced')
     if (sanitizeExclusiveSamplingParams(ctx.anthropicPayload))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.sampling_filtered')
@@ -131,6 +148,8 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
       {
         signal: ctx.upstreamSignal.signal,
         requestContext: ctx.requestContext,
+        anthropicVersion: ctx.headers.get('anthropic-version')?.trim() || undefined,
+        sessionSeed: ctx.headers.get('x-session-id') || ctx.headers.get('x-conversation-id') || undefined,
       },
     )
     return await runStrategy(strategy, ctx.upstreamSignal, {
