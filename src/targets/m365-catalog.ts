@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 
 import { HTTPError } from '~/lib/error'
 import { MESSAGES_ENDPOINT, normalizeModelId, RESPONSES_ENDPOINT } from '~/state/model-cache'
-import { sbtCatalog } from './m365-sbt'
+import { sbtCatalog } from './m365-sbt-protocol'
 
 const M365_ANTHROPIC_VERSION = '2023-06-01'
 const M365_API_VERSION = '2026-10-16'

@@ -4,7 +4,7 @@ import {
   createDefaultUpstreamRequestQueue,
   parseRetryAfterMs,
   UpstreamRequestQueue,
-} from '~/clients/upstream-queue'
+} from '~/targets/upstream-queue'
 import { createDeterministicQueue } from './helpers/upstream-transport'
 
 const MESSAGES_URL = 'https://api.githubcopilot.com/v1/messages'

@@ -1,4 +1,4 @@
-import type { UpstreamRequestQueueOptions } from '~/clients/upstream-queue'
+import type { UpstreamRequestQueueOptions } from '~/targets/upstream-queue'
 
 import { describe, expect, test } from 'bun:test'
 
@@ -6,7 +6,7 @@ import {
   LocalModelCooldownError,
   TerminalUpstreamRecoveryError,
   UpstreamRequestQueue,
-} from '~/clients/upstream-queue'
+} from '~/targets/upstream-queue'
 
 type QueueDeps = NonNullable<ConstructorParameters<typeof UpstreamRequestQueue>[1]>
 

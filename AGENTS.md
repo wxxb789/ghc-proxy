@@ -101,7 +101,7 @@ registered in `.harness/check.ts` and prints a `GATE:` verdict. See
 ### Build, Lockfile & Git Guardrails
 
 - **Generated artifacts:** Never hand-edit `dist/`, `ui/dist/`, or
-  `src/routes/dashboard/embedded-ui.generated.ts`; regenerate with
+  `src/slices/dashboard/embedded-ui.generated.ts`; regenerate with
   `bun run build` / `bun run build:ui`.
 - **`bun.lock`:** Keep tarball URLs registry-neutral (`grep -c https:// bun.lock`
   must print `0`).

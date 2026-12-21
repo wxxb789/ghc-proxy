@@ -1,9 +1,9 @@
 import { Elysia } from 'elysia'
 
-import { createRequestRecoveryRecord } from '~/clients/factory'
 import { deliverResult } from '~/deliver'
 import { getOrCreateRequestCorrelation } from '~/lib/request-logger'
 import { disableIdleTimeout } from '~/lib/request-timeout'
+import { createRequestRecoveryRecord } from '~/pipeline/direct'
 import { requestGuardPlugin } from '~/pipeline/request-guard'
 import { runtimeStore } from '~/state'
 

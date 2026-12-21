@@ -1,16 +1,16 @@
 import { afterEach, expect, mock, test } from 'bun:test'
 
 import { createTargetRuntime, initializeM365Target } from '~/accounts/target-runtime'
-import { prepareSbtMessages } from '~/clients/m365-sbt'
-import { fetchM365Models } from '~/clients/m365-upstream'
 import { setMsalBrokerLoader } from '~/clients/msc-auth'
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { setProviderConfigForTests } from '~/lib/provider-config'
 import { rewriteModel } from '~/pipeline/model-rewrite'
 import { checkMessagesFallbackTarget } from '~/slices/messages/fallback-eligibility'
 import { handleMessagesCore } from '~/slices/messages/handler'
 import { getTargetAvailability, rebindAccountTarget, runWithAccountRuntime } from '~/state/account-runtime'
 import { createM365LokiTarget, createM365SbtTarget, requireOp } from '~/targets'
+import { fetchM365Models } from '~/targets/m365-catalog'
+import { prepareSbtMessages } from '~/targets/m365-sbt-protocol'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 import { BROKER_ACCOUNT, brokerResult, createTestBroker, LOKI, SBT } from './helpers/m365'
 
 afterEach(() => {

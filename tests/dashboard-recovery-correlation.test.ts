@@ -2,9 +2,9 @@ import type { Model } from '~/types'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { configureUpstreamRequestQueue } from '~/clients/factory'
 import { createServer } from '~/server'
 import { modelCache, runtimeStore } from '~/state'
+import { configureUpstreamRequestQueue } from '~/targets'
 
 import {
   buildModel,

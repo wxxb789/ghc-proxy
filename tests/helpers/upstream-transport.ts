@@ -1,10 +1,10 @@
-import type { UpstreamRequestQueueOptions } from '~/clients/upstream-queue'
 import type { AuthStore } from '~/state/auth'
 import type { RouteTarget, TargetCallContext } from '~/targets'
+import type { UpstreamRequestQueueOptions } from '~/targets/upstream-queue'
 
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { createAccountRuntime } from '~/state'
 import { createGitHubCopilotTarget } from '~/targets'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 
 type QueueDeps = NonNullable<ConstructorParameters<typeof UpstreamRequestQueue>[1]>
 

@@ -7,8 +7,8 @@ import {
   nextCopilotRefreshDelayMs,
   refreshCopilotTokenOnDemand,
 } from '~/clients/copilot-token'
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { requireOp } from '~/targets'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 import { createTestGitHubTarget } from './helpers/upstream-transport'
 
 const TOKEN_RESPONSE = {

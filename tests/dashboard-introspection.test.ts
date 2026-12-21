@@ -4,8 +4,6 @@ import type { CopilotUsageResponse, Model } from '~/types'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { M365_MODELS } from '~/clients/m365-upstream'
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { rewriteModel } from '~/pipeline/model-rewrite'
 import {
@@ -22,6 +20,8 @@ import {
   runtimeStore,
   runWithAccountRuntime,
 } from '~/state'
+import { M365_MODELS } from '~/targets/m365-catalog'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 
 import {
   buildGptModel,

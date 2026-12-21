@@ -16,13 +16,13 @@ import type { AccountRuntime } from '~/state/account-runtime'
 
 import { initializeM365Target } from '~/accounts/target-runtime'
 import { acquireM365Credential, markM365Unavailable } from '~/clients/m365-credential'
-import { M365_FALLBACKS, m365FallbackFor, m365Headers } from '~/clients/m365-upstream'
 import { rejectMscToken } from '~/clients/msc-auth'
 import { HTTPError } from '~/lib/error'
 import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 import { getTargetAvailability } from '~/state/account-runtime'
 import { runtimeStore } from '~/state/runtime'
 
+import { M365_FALLBACKS, m365FallbackFor, m365Headers } from './m365-catalog'
 import { waitForRefresh } from './transport'
 
 const UNSUPPORTED_BETA_RE = /anthropic-beta feature is not supported/i

@@ -10,10 +10,10 @@ import type { AccountRuntime } from '~/state/account-runtime'
 import type { ModelsResponse } from '~/types'
 
 import { acquireM365Credential } from '~/clients/m365-credential'
-import { deriveSbtSessionId, prepareSbtMessages, sbtCatalog, sbtHeaders } from '~/clients/m365-sbt'
-import { m365FallbackFor } from '~/clients/m365-upstream'
 import { setTargetAvailability } from '~/state/account-runtime'
 
+import { m365FallbackFor } from './m365-catalog'
+import { deriveSbtSessionId, prepareSbtMessages, sbtCatalog, sbtHeaders } from './m365-sbt-protocol'
 import {
   createM365Metadata,
   createM365ProtocolHooks,

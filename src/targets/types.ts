@@ -1,10 +1,10 @@
 import type { ServerSentEventMessage } from 'fetch-event-stream'
-import type { SbtHeaderOptions } from '~/clients/m365-sbt'
-import type { UpstreamKind } from '~/clients/types'
+import type { SbtHeaderOptions } from './m365-sbt-protocol'
 import type {
   UpstreamRecoveryRecord,
   UpstreamRequestQueueSnapshot,
-} from '~/clients/upstream-queue'
+} from './upstream-queue'
+import type { UpstreamKind } from '~/clients/types'
 import type {
   CapiChatCompletionResponse,
   CapiChatCompletionsPayload,

@@ -1,5 +1,4 @@
 import type { ModelPayload, ModelPolicyStep } from './resolve-model'
-import type { UpstreamRecoveryRecord } from '~/clients/upstream-queue'
 import type { CapiRequestContext } from '~/core/capi'
 import type { StrategyEntry, StrategyRegistry } from '~/dispatch'
 import type { ExecutionResult } from '~/lib/execution-strategy'
@@ -7,12 +6,9 @@ import type { ModelMappingInfo } from '~/lib/request-logger'
 import type { ProxyEffectId } from '~/observability/effects'
 import type { FallbackEligibility } from '~/pipeline/fallback-eligibility'
 import type { RouteTarget, TargetCallContext } from '~/targets'
+import type { UpstreamRecoveryRecord } from '~/targets/upstream-queue'
 import type { Model } from '~/types'
 
-import {
-  FallbackCooldownError,
-  TerminalUpstreamRecoveryError,
-} from '~/clients/upstream-queue'
 import { HTTPError, isRetryableConnectionEstablishmentError } from '~/lib/error'
 import {
   appendModelStepInPlace,
@@ -26,6 +22,10 @@ import {
 import { asRecord } from '~/pipeline/fallback-eligibility'
 import { resolveRequestModel } from '~/pipeline/resolve-model'
 import { configStore, getCurrentRoutedAccountName, getCurrentRouteTarget, modelCache, runtimeStore } from '~/state'
+import {
+  FallbackCooldownError,
+  TerminalUpstreamRecoveryError,
+} from '~/targets/upstream-queue'
 
 export interface RequestMeta {
   betaHeaders?: string[]

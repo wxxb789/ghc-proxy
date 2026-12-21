@@ -3,12 +3,12 @@ import type { DecisionsQuestionMapping } from '~/slices/decisions/translators/ma
 import { afterEach, describe, expect, test } from 'bun:test'
 import consola from 'consola'
 
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { HTTPError } from '~/lib/error'
 import { isTimeoutLikeError } from '~/lib/timeout-error'
 import { ClientAbortError, isClientAbortError } from '~/lib/upstream-signal'
 import { normalizeDecisionsUpstreamError } from '~/slices/decisions/translators/errors'
 import { requireOp } from '~/targets'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 import { createAbortableErrorStream, createDeterministicQueue, createTestGitHubTarget } from './helpers/upstream-transport'
 
 const choiceQuestions: Array<DecisionsQuestionMapping> = [{

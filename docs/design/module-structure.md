@@ -20,9 +20,9 @@ src/
 │   ├── models/                # GET /models (+ /v1)
 │   ├── dashboard/             # Loopback Dashboard projections, wire contract, embedded UI
 │   └── ops/                   # Loopback-guarded /token and /usage
-├── targets/                   # Route Target seam + 3 adapters (GitHubCopilot, M365Loki, M365Sbt) + shared UpstreamTransport + per-account queues
+├── targets/                   # Route Target seam + 3 adapters (GitHubCopilot, M365Loki, M365Sbt) + shared UpstreamTransport + UpstreamRequestQueue
 ├── accounts/                  # Named-account auth and Dashboard lifecycle management
-├── clients/                   # Shared upstream primitives (GitHubClient, VSCodeClient, WAM/SBT helpers, UpstreamRequestQueue)
+├── clients/                   # Auth/metadata clients & protocol constants (GitHubClient, VSCodeClient, WAM/M365 helpers)
 ├── core/                      # Cross-slice deep domain kernel
 │   ├── capabilities/          # Shared model capability predicates and compatibility checks
 │   ├── capi/                  # Copilot API plan builder, profile, headers, request context
@@ -213,9 +213,12 @@ not in mutable target state.
 | `factory.ts` | Selects the adapter for a new account runtime |
 | `github-copilot.ts` | GitHub Copilot operations, catalog, and provider hooks |
 | `m365-loki.ts` | M365 Loki Messages and Responses creation, and the Loki catalog |
-| `m365-sbt.ts` | M365 SBT Messages, SBT-specific request shaping, and the static catalog |
+| `m365-sbt.ts`, `m365-sbt-protocol.ts` | M365 SBT Messages adapter, SBT request shaping/headers, and the static catalog |
+| `m365-catalog.ts` | M365 Loki catalog normalization, fallback catalog, and shared M365 headers |
 | `m365-shared.ts` | Shared M365 readiness, metadata, and provider request/recovery hooks |
-| `transport.ts`, `queue-registry.ts` | Shared HTTP and streaming transport, one queue per target, and propagation of configured queue options |
+| `transport.ts` | Shared HTTP and streaming transport, owning one queue per target |
+| `queue-registry.ts` | Propagates queue options to active targets and initializes new queues with the latest settings |
+| `upstream-queue.ts`, `upstream-queue-recovery.ts` | Concurrency, pending depth, cooldowns, retries, deadlines, and recovery reporting |
 
 ### `src/clients/` -- Shared Upstream Primitives
 
@@ -224,20 +227,14 @@ not in mutable target state.
 | `GitHubClient`  | Device code auth, token refresh, user profile             |
 | `VSCodeClient`  | VS Code version detection (used in request headers)       |
 
-`clients/factory.ts` coordinates queue option updates and account-scoped model
-cache loading.
+`clients/factory.ts` coordinates account-scoped model and VS Code metadata
+loading.
 `clients/copilot-token.ts` owns Copilot token acquisition, refresh scheduling,
 and the single-flight on-demand refresh shared by `lib/token.ts` and the GitHub
 Copilot target.
-`clients/upstream-queue.ts` owns per-account concurrency, bounded pending depth,
-transient retries, cooldowns, and queue drain scheduling, while
-`clients/upstream-queue-recovery.ts` owns recovery error classes, option
-normalization, `Retry-After` parsing, deadline signals, and effect recording.
 `clients/msc-auth.ts` owns WAM token acquisition, account listing, and interactive
 sign-in; `clients/m365-credential.ts` manages credentials for the configured M365
-account. `lib/provider-config.ts` resolves gateway configuration;
-`clients/m365-upstream.ts` normalizes the Loki catalog and defines its fallback,
-and `clients/m365-sbt.ts` owns the static SBT catalog and Messages contract.
+account. `lib/provider-config.ts` resolves gateway configuration.
 
 ### `src/core/capi/` -- Copilot API Abstraction
 

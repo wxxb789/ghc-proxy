@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { createImageRoutes } from '~/slices/images/route'
 import { authStore, modelCache } from '~/state'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 
 import { buildModel, buildModelsResponse, clearConfig, parseSse, restoreStateSnapshot, saveStateSnapshot, setupDefaultTestState } from './helpers'
 import { createTestGitHubTarget } from './helpers/upstream-transport'

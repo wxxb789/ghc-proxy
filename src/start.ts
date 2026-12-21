@@ -12,7 +12,7 @@ import { createTargetRuntime, initializeM365Target } from '~/accounts/target-run
 import { initProxyFromEnv } from '~/cli/proxy'
 import { generateEnvScript } from '~/cli/shell'
 import { printStartupBanner } from '~/cli/startup-banner'
-import { cacheModels, cacheVSCodeVersion, configureUpstreamRequestQueue } from '~/clients/factory'
+import { cacheModels, cacheVSCodeVersion } from '~/clients/factory'
 import { applyGheDomain } from '~/clients/ghe-domain'
 import { recoverAccountManagementTransaction } from '~/lib/account-management-transaction'
 import { compileAccountRouting, M365_DEFAULT_HOSTNAME, normalizeAccountName, RESERVED_M365_TARGET } from '~/lib/account-routing'
@@ -40,6 +40,7 @@ import {
   runWithAccountRuntime,
 } from '~/state'
 import { getTargetAvailability, isM365OnlyRouting } from '~/state/account-runtime'
+import { configureUpstreamRequestQueue } from '~/targets'
 
 interface RunServerOptions {
   port: number

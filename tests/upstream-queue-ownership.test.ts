@@ -1,14 +1,14 @@
 import type { AccountRuntime } from '~/state'
 
 import { describe, expect, spyOn, test } from 'bun:test'
-import { configureUpstreamRequestQueue } from '~/clients/factory'
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { compileAccountRouting } from '~/lib/account-routing'
 import {
   configureAccountRuntimes,
   createAccountRuntime,
   resetAccountRuntimes,
 } from '~/state'
+import { configureUpstreamRequestQueue } from '~/targets'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 
 import { buildGptModel, buildModelsResponse } from './helpers'
 

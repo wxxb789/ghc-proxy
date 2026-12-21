@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import { fetchM365Models, M365_FALLBACKS, M365_MODELS, m365FallbackFor, m365Headers } from '~/clients/m365-upstream'
 import { supportsEndpoint } from '~/core/capabilities'
 import { resolveStrippedResponsesParams } from '~/core/responses-upstream/parameter-filter'
 import { resolveMessagesStrategyName } from '~/slices/messages/strategy-registry'
 import { resolveResponsesStrategyName } from '~/slices/responses/capabilities'
 import { modelCache } from '~/state'
+import { fetchM365Models, M365_FALLBACKS, M365_MODELS, m365FallbackFor, m365Headers } from '~/targets/m365-catalog'
 
 import { LOKI } from './helpers/m365'
 

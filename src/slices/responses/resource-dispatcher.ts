@@ -1,6 +1,6 @@
-import type { UpstreamRecoveryRecord } from '~/clients/upstream-queue'
 import type { CapiRequestContext } from '~/core/capi/types'
 import type { RouteTarget } from '~/targets'
+import type { UpstreamRecoveryRecord } from '~/targets/upstream-queue'
 
 import type { ResponseInputItemsListParams, ResponseRetrieveParams, ResponsesInputTokensPayload } from '~/types'
 import { resolveModelOrThrow } from '~/lib/error'

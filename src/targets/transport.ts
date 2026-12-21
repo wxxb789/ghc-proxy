@@ -4,15 +4,15 @@ import type {
   QueuedUpstreamResponse,
   UpstreamRequestQueue,
   UpstreamRequestQueueSnapshot,
-} from '~/clients/upstream-queue'
+} from './upstream-queue'
 
 import { events } from 'fetch-event-stream'
 
-import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
-import { applyUserThrottleFloor } from '~/clients/upstream-queue-recovery'
 import { HTTPError, throwUpstreamError } from '~/lib/error'
-
 import { createTrackedAccountQueue, syncTrackedQueue } from './queue-registry'
+import { TerminalUpstreamRecoveryError } from './upstream-queue'
+
+import { applyUserThrottleFloor } from './upstream-queue-recovery'
 
 export interface TransportRequestSpec {
   readonly method?: string

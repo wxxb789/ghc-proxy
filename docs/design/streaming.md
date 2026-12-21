@@ -206,7 +206,7 @@ Client AbortSignal (request disconnection)
         +-- adds optional timeout
         |
         v
-Upstream AbortSignal → passed to CopilotClient fetch
+Upstream AbortSignal → passed to RouteTarget / UpstreamTransport fetch
 ```
 
 Cleanup occurs immediately when `strategy.execute()` throws or a non-streaming

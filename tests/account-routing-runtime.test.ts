@@ -2,7 +2,6 @@ import type { AccountRuntime } from '~/state'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { GitHubClient } from '~/clients'
-import { configureUpstreamRequestQueue } from '~/clients/factory'
 import { runGuard } from '~/guard'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { refreshCopilotToken } from '~/lib/token'
@@ -21,6 +20,7 @@ import {
   runtimeStore,
   runWithAccountRuntime,
 } from '~/state'
+import { configureUpstreamRequestQueue } from '~/targets'
 
 import { buildGptModel, buildModelsResponse, buildResponsesResult } from './helpers'
 

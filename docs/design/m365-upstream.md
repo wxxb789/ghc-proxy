@@ -136,7 +136,7 @@ be a boolean"), so the shared Responses upstream tail
 Loki catalog refreshes use `src/targets/m365-loki.ts`; bootstrap and readiness
 recovery use `src/accounts/target-runtime.ts`. On a discovery outage during
 initialization, the latter uses the fallback catalog in
-`src/clients/m365-upstream.ts`. It lists the verified Claude models only; the
+`src/targets/m365-catalog.ts`. It lists the verified Claude models only; the
 GPT ids change with the gateway and have no measured limits, so they appear
 only from a live catalog.
 A catalog 401/403 is an authorization failure, not a discovery outage:

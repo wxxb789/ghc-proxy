@@ -10,7 +10,7 @@
 
 ## The Problem
 
-The native `/v1/messages` strategy ([`nativeMessagesEntry`](../../src/routes/messages/strategy-registry.ts)) is a *near-passthrough*: it forwards the Anthropic payload to Copilot's `/v1/messages` with "minimal mutation". Its correctness rests on one implicit assumption:
+The native `/v1/messages` strategy ([`nativeMessagesEntry`](../../src/slices/messages/strategy-registry.ts)) is a *near-passthrough*: it forwards the Anthropic payload to Copilot's `/v1/messages` with "minimal mutation". Its correctness rests on one implicit assumption:
 
 > **Anthropic request shape ≈ Copilot-accepted shape.**
 
@@ -20,13 +20,13 @@ Today each discovered disagreement is patched with a **new, hand-wired imperativ
 
 | # | Sanitizer | Location | What it reconciles | Driven by |
 |---|-----------|----------|--------------------|-----------|
-| 1 | `convertEnabledThinkingToAdaptive` | `transform/sanitize.ts` | `thinking.enabled` → `adaptive` (+ derived `output_config.effort`) | `capabilities.supports.adaptive_thinking` |
-| 2 | `filterThinkingBlocksForNativeMessages` | `transform/sanitize.ts` | Strips stale/placeholder and Responses-carrier assistant thinking blocks | block/signature shape |
-| 3 | `sanitizeOutputConfig` | `transform/sanitize.ts` | Removes unsupported output config or clamps effort to advertised levels | output-config and reasoning capabilities |
-| 4 | `reduceOutputFormatForNativeMessages` | `transform/sanitize.ts` | Removes the label-only structured-output `name`; semantic `description`/`strict` keep the request off native | structured-output capability + payload shape |
-| 5 | `sanitizeExclusiveSamplingParams` | `transform/sanitize.ts` | Drops `top_p` when `temperature` is also present | Copilot native constraint |
-| 6 | `sanitizeCacheControl` | `transform/sanitize.ts` | Removes cache-control keys other than `type` across system/messages/tools | Copilot native constraint |
-| 7 | `clampMessagesOutputTokens` | `transform/parameter-filter.ts` | Lowers `max_tokens` to the model's advertised ceiling | `capabilities.limits.max_output_tokens` |
+| 1 | `convertEnabledThinkingToAdaptive` | `core/responses-upstream/sanitize.ts` | `thinking.enabled` → `adaptive` (+ derived `output_config.effort`) | `capabilities.supports.adaptive_thinking` |
+| 2 | `filterThinkingBlocksForNativeMessages` | `core/responses-upstream/sanitize.ts` | Strips stale/placeholder and Responses-carrier assistant thinking blocks | block/signature shape |
+| 3 | `sanitizeOutputConfig` | `core/responses-upstream/sanitize.ts` | Removes unsupported output config or clamps effort to advertised levels | output-config and reasoning capabilities |
+| 4 | `reduceOutputFormatForNativeMessages` | `core/responses-upstream/sanitize.ts` | Removes the label-only structured-output `name`; semantic `description`/`strict` keep the request off native | structured-output capability + payload shape |
+| 5 | `sanitizeExclusiveSamplingParams` | `core/responses-upstream/sanitize.ts` | Drops `top_p` when `temperature` is also present | Copilot native constraint |
+| 6 | `sanitizeCacheControl` | `core/responses-upstream/sanitize.ts` | Removes cache-control keys other than `type` across system/messages/tools | Copilot native constraint |
+| 7 | `clampMessagesOutputTokens` | `core/responses-upstream/parameter-filter.ts` | Lowers `max_tokens` to the model's advertised ceiling | `capabilities.limits.max_output_tokens` |
 | 8 | citations strip | `strategies/native-messages.ts` | Removes the runtime-only top-level `citations` field | proxy/Copilot boundary |
 | 9 | mixed `search_result` flatten | `strategies/native-messages.ts` | Flattens mixed `tool_result`/`mcp_tool_result` content to text | Copilot native constraint |
 
@@ -46,7 +46,7 @@ step #10.
 
 ## Precedent In This Repo
 
-The Responses boundary already solved the isomorphic problem with a **declarative, capability-driven, config-extensible rule engine**: [`parameter-filter.ts`](../../src/transform/parameter-filter.ts).
+The Responses boundary already solved the isomorphic problem with a **declarative, capability-driven, config-extensible rule engine**: [`parameter-filter.ts`](../../src/core/responses-upstream/parameter-filter.ts).
 
 - `resolveStrippedResponsesParams(model)` composes a **built-in default rule** (any model advertising `reasoning_effort` strips `temperature`/`top_p`, minus evidence-backed per-model exemptions — codex keeps `top_p`) with **user rules** (`responsesApiParameterFilters`, glob-matched by model id), taking the **union**.
 - `responsesApiParameterFiltersReplaceDefault` lets user rules fully overwrite the default.
@@ -59,10 +59,10 @@ The native path should adopt the same shape. The only structural difference: Res
 ### Core abstraction
 
 ```typescript
-import type { AnthropicMessagesPayload } from '~/translator'
-// src/transform/native-reconcile/types.ts
-import type { TranslationContext } from '~/translator/anthropic/translation-policy'
+// Proposed: src/slices/messages/native-reconcile/types.ts
+import type { TranslationContext } from '~/core/translation/policy'
 import type { Model } from '~/types'
+import type { AnthropicMessagesPayload } from '~/types/anthropic'
 
 interface NativeReconcileContext {
   payload: AnthropicMessagesPayload // mutated in place
@@ -82,7 +82,7 @@ interface NativeReconciler {
 ### The runner
 
 ```typescript
-// src/transform/native-reconcile/index.ts
+// Proposed: src/slices/messages/native-reconcile/index.ts
 export function reconcileNativeMessagesPayload(
   payload: AnthropicMessagesPayload,
   model: Model | undefined,
@@ -101,7 +101,7 @@ export function reconcileNativeMessagesPayload(
 nine scattered steps to one:
 
 ```typescript
-import { TranslationContext } from '~/translator/anthropic/translation-policy'
+import { TranslationContext } from '~/core/translation/policy'
 
 const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
   name: 'native-messages',
@@ -158,7 +158,7 @@ the API level, while bucketing `budget_tokens` into an effort level is lossy.
 
 ## Migration Plan (incremental, behavior-preserving, non-breaking)
 
-1. Introduce `src/transform/native-reconcile/` (types + runner + empty registry). No behavior change.
+1. Introduce `src/slices/messages/native-reconcile/` (types + runner + empty registry). No behavior change.
 2. Port the nine existing reconciliation steps **one at a time**, each behind its existing tests, asserting byte-identical forwarded payloads via the `mockMessages` capture harness (`tests/messages-routing.test.ts`). Keep the old functions as thin wrappers until all call sites move.
 3. Delete the old call sites in `execute` and `sanitizeNativeMessagesPayloadForCopilot`; the strategy now calls only `reconcileNativeMessagesPayload`.
 4. Re-run the document-source upstream probe. If the incompatibility remains, add `documentSourceReconciler` as step #10 with a real-upstream matrix test; this is the only behavior change.
@@ -185,4 +185,4 @@ trigger for the abstraction.
 
 - [Execution Strategy](execution-strategy.md) — where the native strategy lives
 - [Messages Routing and Translation](../messages-routing-and-translation.md) — current native-path sanitizer inventory (prose)
-- [`parameter-filter.ts`](../../src/transform/parameter-filter.ts) — the Responses rule-engine precedent this design mirrors
+- [`parameter-filter.ts`](../../src/core/responses-upstream/parameter-filter.ts) — the Responses rule-engine precedent this design mirrors

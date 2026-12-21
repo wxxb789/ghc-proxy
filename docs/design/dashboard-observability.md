@@ -339,7 +339,7 @@ The browser UI is a Svelte 5 (runes) single-page app in `ui/`, built with Vite
 at package build time. `bun run build:ui` (`scripts/build-ui.ts`, the first
 step of `bun run build`) builds it into `ui/dist/` and embeds the four outputs
 as string constants in the generated module
-`src/routes/dashboard/embedded-ui.generated.ts`:
+`src/slices/dashboard/embedded-ui.generated.ts`:
 
 - the `index.html` shell, served at `/dashboard`
 - `/dashboard/assets/app.js`
@@ -351,7 +351,7 @@ asset request, so tsdown emits it as its own `dist/` chunk and the proxy start
 path never parses it. The package still performs no runtime asset file reads.
 Svelte, Vite, and the UI test tooling are build-only devDependencies; the
 published package has no frontend runtime dependency. The UI imports the API
-response types from `src/routes/dashboard/contract.ts` with `import type`
+response types from `src/slices/dashboard/contract.ts` with `import type`
 only, and `tests/dashboard-contract.test.ts` checks those types against the
 server's own types.
 

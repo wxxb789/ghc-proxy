@@ -1,6 +1,6 @@
-import type { UpstreamRecoveryRecord } from '~/clients/upstream-queue'
 import type { ExecutionResult } from '~/lib/execution-strategy'
 import type { RouteTarget } from '~/targets'
+import type { UpstreamRecoveryRecord } from '~/targets/upstream-queue'
 import type { ImageResponse, ImageStreamChunk } from '~/types'
 
 import { passthroughSSEChunk, runStrategy } from '~/lib/execution-strategy'

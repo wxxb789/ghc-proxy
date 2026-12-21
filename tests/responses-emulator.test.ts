@@ -3,12 +3,12 @@ import type { ResponsesResult, ResponseStreamEvent } from '~/types'
 
 import { describe, expect, setSystemTime, test } from 'bun:test'
 
-import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
 import { prepareEmulatorRequest } from '~/slices/responses/emulator'
 import { responsesEmulatorState } from '~/state'
 import { createResponsesEmulatorState } from '~/state/responses-emulator-state'
+import { TerminalUpstreamRecoveryError } from '~/targets/upstream-queue'
 import { buildResponsesResult, createApp, mockEmulatorCreateResponses, parseSse } from './helpers'
 import {
   buildCompletedResponse,

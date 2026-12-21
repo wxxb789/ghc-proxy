@@ -2,11 +2,11 @@ import type { RuntimeListener } from '~/lib/server-runtime'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { createRuntimeApp, listenRuntimeServer } from '~/lib/server-runtime'
 import { createImageRoutes } from '~/slices/images/route'
 import { modelCache } from '~/state'
+import { UpstreamRequestQueue } from '~/targets/upstream-queue'
 
 import { buildModel, buildModelsResponse, clearConfig, parseSse, restoreStateSnapshot, saveStateSnapshot, setupDefaultTestState } from './helpers'
 import { createTestGitHubTarget } from './helpers/upstream-transport'

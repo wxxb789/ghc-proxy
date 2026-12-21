@@ -104,7 +104,7 @@ interface NormalizedTurn {
 
 ### Mapping (Layer 2)
 
-**Conversation Builder + CAPI Plan Builder** (`src/adapters/anthropic-messages-adapter.ts`, `src/core/capi/plan-builder.ts`):
+**Conversation Builder + CAPI Plan Builder** (`src/slices/messages/translators/anthropic-messages-adapter.ts`, `src/core/capi/plan-builder.ts`):
 - `AnthropicMessagesAdapter` calls `normalizeAnthropicConversation()` and maps each `NormalizedTurn`/`NormalizedBlock` into the internal conversation model (`toConversationTurn()`/`toConversationBlock()`)
 - Converts images to data URIs (`data:<mediaType>;base64,<data>`)
 - Carries tool_use blocks through with their stringified arguments; tool_result blocks become tool turns
@@ -371,7 +371,7 @@ completion rather than a local token estimate.
 
 ### Chat Completions Path
 
-`mapOpenAIUsageToAnthropic()` in `src/translator/anthropic/shared.ts` converts OpenAI-format usage:
+`mapOpenAIUsageToAnthropic()` in `src/slices/messages/translators/shared.ts` converts OpenAI-format usage:
 
 ```text
 OpenAI                              Anthropic
@@ -387,7 +387,7 @@ counters in `message_delta`.
 
 ### Responses Path
 
-`mapResponsesUsage()` in `src/translator/responses/responses-to-anthropic.ts` converts Responses-format usage:
+`mapResponsesUsage()` in `src/slices/messages/translators/responses-to-anthropic.ts` converts Responses-format usage:
 
 ```text
 Responses                           Anthropic

@@ -135,7 +135,7 @@ or overload fallback.
 
 ## Validation Architecture
 
-### Zod Schemas (`src/ingest/validation/`)
+### Zod Schemas (`src/slices/*/schema.ts` + `src/pipeline/validation-shared.ts`)
 
 All request payloads are validated at the route handler level:
 
@@ -157,7 +157,7 @@ Key validations:
 - Embeddings accept the official OpenAI-facing `string | string[]` input shape
 - Embedding-specific optional fields such as `dimensions`, `encoding_format`, and `user` are modeled explicitly
 
-### Translation Policy (`src/translator/anthropic/translation-policy.ts`)
+### Translation Policy (`src/core/translation/policy.ts`)
 
 ```typescript
 interface TranslationPolicy {
