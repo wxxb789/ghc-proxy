@@ -21,6 +21,7 @@ export const PATHS = {
   CONFIG_PATH,
   CONFIG_MIGRATION_BACKUP_PATH,
   CREDENTIALS_PATH,
+  PROVIDER_CONFIG_PATH: path.join(APP_DIR, 'provider-config.json'),
 }
 
 export async function ensurePaths(): Promise<void> {

@@ -6,13 +6,14 @@
  * `max_tokens` above the value below is rejected with `400 invalid_body`.
  */
 import type { ModelFallbackConfig } from '~/lib/model-resolver'
+import type { M365ProviderEndpointConfig } from '~/lib/provider-config'
 import type { Model, ModelsResponse } from '~/types'
 
 import { randomUUID } from 'node:crypto'
 
 import { HTTPError } from '~/lib/error'
-import { M365_DEFAULT_ENDPOINT } from '~/lib/m365-endpoints'
 import { MESSAGES_ENDPOINT, RESPONSES_ENDPOINT } from '~/state/model-cache'
+import { substrateCatalog } from './m365-substrate'
 
 const M365_ANTHROPIC_VERSION = '2023-06-01'
 const M365_API_VERSION = '2026-10-16'
@@ -149,15 +150,19 @@ export function normalizeM365Catalog(payload: unknown): ModelsResponse {
  */
 export async function fetchM365Models(
   token: string,
-  endpoint: string = M365_DEFAULT_ENDPOINT,
+  endpoint: M365ProviderEndpointConfig,
   fetchImpl: (input: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<ModelsResponse> {
-  const response = await fetchImpl(`${endpoint}/models`, {
+  if (endpoint.protocol === 'substrate')
+    return substrateCatalog(endpoint)
+  const response = await fetchImpl(`${endpoint.endpoint}/models`, {
     method: 'GET',
     headers: m365Headers(token),
+    redirect: 'error',
     signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
   })
   if (!response.ok) {
+    await response.body?.cancel()
     throw new HTTPError(response.status, {
       error: {
         message: `M365 model catalog request failed with ${response.status}${response.status === 401 || response.status === 403 ? '; select a work account with gateway access and a Copilot subscription' : ''}`,

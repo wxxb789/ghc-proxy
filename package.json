@@ -20,16 +20,14 @@
   },
   "files": [
     "THIRD_PARTY_NOTICES.md",
-    "dist/**/*.mjs",
-    "dist/msc-auth/**"
+    "dist/**/*.mjs"
   ],
   "engines": {
     "bun": ">=1.4.0",
     "node": ">=26"
   },
   "scripts": {
-    "build": "bun run build:ui && tsdown && bun run build:msc-auth",
-    "build:msc-auth": "bun scripts/build-msc-auth.mjs",
+    "build": "bun run build:ui && tsdown",
     "build:ui": "bun scripts/build-ui.ts",
     "check": "bun run .harness/check.ts",
     "coverage:check": "bun scripts/check-coverage.ts",
@@ -45,7 +43,7 @@
     "smoke:packaged": "bun run scripts/smoke/packaged-cli.ts",
     "smoke:translation": "bun run scripts/smoke/translation.ts",
     "serve": "NODE_ENV=production bun run ./src/main.ts start --wait --idle-timeout=255 --upstream-timeout=1800",
-    "start": "NODE_ENV=production bun scripts/build-msc-auth.mjs --start",
+    "start": "NODE_ENV=production bun run ./src/main.ts start",
     "test:coverage": "bun test --coverage --path-ignore-patterns='**/token-file-removal.test.ts' --path-ignore-patterns='**/token-refresh-retry.test.ts' && bun test tests/token-file-removal.test.ts tests/token-refresh-retry.test.ts && bun run coverage:check",
     "test:ui": "vitest run --root ui",
     "typecheck": "tsc --project tsconfig.json && svelte-check --workspace ui --tsconfig ./tsconfig.json --fail-on-warnings"
@@ -61,6 +59,11 @@
     "undici": "^7.30.1",
     "zod": "^4.6.7"
   },
+  "optionalDependencies": {
+    "@azure/msal-node": "^7.2.4",
+    "@azure/msal-node-extensions": "^5.6.4"
+  },
+  "trustedDependencies": ["keytar"],
   "devDependencies": {
     "@antfu/eslint-config": "^7.7.3",
     "@sveltejs/vite-plugin-svelte": "7.3.1",

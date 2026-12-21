@@ -13,6 +13,7 @@ export function m365SnapshotKey(state: M365DashboardState): string {
     state.registered,
     state.hostname,
     state.endpoint,
+    state.protocol,
     state.endpoints,
     state.account,
     state.username,
@@ -31,7 +32,7 @@ export function m365SnapshotKey(state: M365DashboardState): string {
 export function m365StatusText(state: M365DashboardState): string {
   if (!state.registered) {
     return state.onboarding.status === 'available'
-      ? 'Not added.'
+      ? state.availability?.cause || 'Not added.'
       : state.onboarding.reason || 'Onboarding is unavailable for this process.'
   }
   return state.availability?.status === 'unavailable' ? state.availability.cause || 'The target is unavailable.' : 'Ready.'
@@ -40,8 +41,8 @@ export function m365StatusText(state: M365DashboardState): string {
 /** Reseeds form drafts from server state; dirty drafts are left alone. */
 export function reseedM365Drafts(state: M365DashboardState): void {
   const { drafts, dirty } = app.m365
-  if (!dirty.endpoint)
-    drafts.endpoint = state.endpoint
+  if (!dirty.endpoint || !state.endpoints.includes(drafts.endpoint))
+    drafts.endpoint = state.endpoint ?? state.endpoints[0] ?? ''
   if (!dirty.hostname)
     drafts.hostname = state.hostname ?? ''
   drafts.registerHostname ||= 'm365.localhost'
@@ -89,9 +90,11 @@ async function maybeAutoProbe(): Promise<void> {
 
 export function readinessLines(result: M365ProbeResponse): ReadinessLine[] {
   const failed = result.failedStep
+  if (failed === 'configuration')
+    return [{ text: result.error ?? 'Configure the M365 provider before probing Windows accounts.', tone: 'bad' }]
   const lines: ReadinessLine[] = [
     { text: `Windows platform: ${result.platformSupported ? 'ok' : 'required'}`, tone: result.platformSupported && failed !== 'platform' ? 'ok' : 'bad' },
-    { text: `msc-auth helper: ${result.helperAvailable ? 'found' : 'not found'}`, tone: result.helperAvailable && failed !== 'helper' ? 'ok' : 'bad' },
+    { text: `Windows account broker: ${result.brokerAvailable ? 'available' : 'unavailable'}`, tone: result.brokerAvailable ? 'ok' : 'bad' },
   ]
   if (result.accountCount !== undefined)
     lines.push({ text: `Broker accounts: ${result.accountCount}`, tone: failed === 'accounts' ? 'bad' : undefined })

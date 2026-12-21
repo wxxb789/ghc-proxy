@@ -22,6 +22,7 @@ import { getCachedConfig, updateConfigField, writeConfigField } from '~/lib/conf
 import { readGitHubCredentials, removeGitHubCredential, writeNewGitHubCredential } from '~/lib/credentials'
 import { m365EndpointSchema } from '~/lib/m365-endpoints'
 import { PATHS } from '~/lib/paths'
+import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 
 export interface AddAccountInput {
   accountName: string
@@ -48,14 +49,12 @@ export interface M365TargetInput {
   account?: string | null
   hostname?: string
   endpoint?: string
-  endpoints?: string[]
 }
 
 export interface PersistM365TargetInput {
   routing?: AccountRoutingUpdate
   account?: string | null
   endpoint?: string
-  endpoints?: string[]
 }
 
 export interface AccountManagerPersistence {
@@ -86,7 +85,6 @@ const m365TargetInputSchema = z.object({
   account: z.string().nullable().optional(),
   hostname: z.string().optional(),
   endpoint: m365EndpointSchema.optional(),
-  endpoints: z.array(m365EndpointSchema).transform(values => [...new Set(values)]).optional(),
 }).strict()
 
 export function createAccountManagerPersistence(
@@ -126,7 +124,6 @@ export function createAccountManagerPersistence(
         await writeConfigField('m365', {
           ...(input.account !== undefined ? { account: input.account ?? undefined } : {}),
           ...(input.endpoint !== undefined ? { endpoint: input.endpoint } : {}),
-          ...(input.endpoints !== undefined ? { endpoints: input.endpoints } : {}),
         }, {
           configPath: paths.CONFIG_PATH,
           failOnReadError: true,
@@ -221,6 +218,14 @@ export function parseM365TargetInput(input: M365TargetInput): M365TargetInput {
   const result = m365TargetInputSchema.safeParse(input)
   if (!result.success) {
     throw new AccountManagementError('Invalid M365 target settings.', 400, { cause: result.error })
+  }
+  if (result.data.endpoint !== undefined) {
+    try {
+      resolveM365ProviderEndpoint(result.data.endpoint)
+    }
+    catch (error) {
+      throw new AccountManagementError((error as Error).message, 400, { cause: error })
+    }
   }
   return {
     ...result.data,

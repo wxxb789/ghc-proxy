@@ -11,7 +11,6 @@
   import { formatClock } from '../../lib/format.ts'
   import {
     m365AccountCandidates,
-    m365EndpointOptions,
     m365EndpointStatus,
     m365OnboardingAvailable,
     m365RegisterAccount,
@@ -33,12 +32,12 @@
   const onboarding = $derived(m365OnboardingAvailable())
   /** Endpoint + register mutual exclusion (T:499-535). */
   const locked = $derived(!onboarding || busy.m365Target)
-  const endpoints = $derived(m365EndpointOptions())
+  const endpoints = $derived(view?.endpoints ?? [])
   const brokerAccounts = $derived(m365.probe?.accounts ?? [])
   const registerAccount = $derived(m365RegisterAccount())
   const candidates = $derived(m365AccountCandidates())
   const selectedAccount = $derived(m365SelectedAccount(candidates))
-  const signInBlocked = $derived(!!m365.probe && (!m365.probe.platformSupported || !m365.probe.helperAvailable))
+  const signInBlocked = $derived(!view?.endpoint || (!!m365.probe && (!m365.probe.platformSupported || !m365.probe.brokerAvailable)))
   const unavailable = $derived(view?.availability?.status === 'unavailable')
   const routing = $derived(view?.routing ?? [])
   const removeReason = $derived(routing.length <= 1
@@ -109,7 +108,7 @@
                   </span>
                 </label>
                 <button type='submit' class='btn secondary' aria-busy={busy.m365Account || undefined} disabled={!candidates.length || busy.m365Account}>Use this account</button>
-                <button type='button' class='btn secondary' aria-busy={busy.m365Probe || undefined} disabled={busy.m365Probe} onclick={probeM365}>Refresh broker accounts</button>
+                <button type='button' class='btn secondary' aria-busy={busy.m365Probe || undefined} disabled={busy.m365Probe || busy.m365Target} onclick={probeM365}>Refresh broker accounts</button>
               </form>
 
               <form id='m365-hostname-form' class='m365-form' onsubmit={submit(saveM365Hostname)}>
@@ -152,15 +151,15 @@
                 <h3 class='label'>Client environment</h3>
                 <CodeBlock id='m365-client' label='Client environment'
                            text={`ANTHROPIC_BASE_URL=${view.client?.baseUrl ?? ''}\nANTHROPIC_AUTH_TOKEN=dummy-token\nANTHROPIC_MODEL=${view.client?.model ?? ''}`} />
-                <p class='hint'>M365 serves Anthropic Messages (/v1/messages) and OpenAI Responses (/v1/responses). From Claude Code, GPT models work through translation.</p>
+                <p class='hint'>{view.protocol === 'substrate' ? 'Substrate serves Anthropic Messages (/v1/messages).' : 'Loki serves Anthropic Messages (/v1/messages) and OpenAI Responses (/v1/responses).'}</p>
               </div>
             </div>
           {:else}
             <ol id='m365-absent' class='steps stack'>
               <li class='stack'>
-                <p>Serve the M365 Copilot gateway next to your GitHub accounts on this same port. Requires Windows, the msc-auth helper, and a work account with an M365 Copilot subscription.</p>
+                <p>Serve M365 next to your GitHub accounts on this same port. Requires Windows, a configured provider endpoint, and a work account with M365 Copilot access.</p>
                 <div>
-                  <ReasonButton reason={onboarding ? null : 'Onboarding is unavailable for this process.'} busy={busy.m365Probe} onclick={probeM365}>Check prerequisites</ReasonButton>
+                  <ReasonButton reason={onboarding ? (busy.m365Target ? 'An M365 target change is in progress.' : null) : view.onboarding.reason ?? 'Onboarding is unavailable for this process.'} busy={busy.m365Probe} onclick={probeM365}>Check prerequisites</ReasonButton>
                 </div>
               </li>
               <li>If your work account isn't listed, sign in with Microsoft.</li>
@@ -178,7 +177,7 @@
                     <label class='field'>Hostname
                       <input id='m365-register-hostname' type='text' maxlength='253' required autocomplete='off' class='mono' value={m365.drafts.registerHostname} oninput={event => m365.drafts.registerHostname = event.currentTarget.value}>
                     </label>
-                    <button id='m365-register' type='submit' class='btn primary' aria-busy={m365TargetAction.current === 'register' || undefined} disabled={locked}>Add M365 target</button>
+                    <button id='m365-register' type='submit' class='btn primary' aria-busy={m365TargetAction.current === 'register' || undefined} disabled={locked || !view?.endpoint}>Add M365 target</button>
                   </form>
                 </li>
               {/if}
@@ -189,7 +188,7 @@
         <div class='stack'>
           <section class='stack' aria-labelledby='m365-endpoint-h'>
             <h3 id='m365-endpoint-h'>Upstream endpoint</h3>
-            <form id='m365-endpoint-form' class='m365-form' onsubmit={submit(() => saveM365Endpoint(false))}>
+            <form id='m365-endpoint-form' class='m365-form' onsubmit={submit(saveM365Endpoint)}>
               <label class='field'><span class='sr-only'>Upstream endpoint</span>
                 <span class='select'>
                   <select id='m365-endpoint' class='mono' required disabled={locked} aria-describedby='m365-endpoint-warning' title={m365.drafts.endpoint}
@@ -201,19 +200,12 @@
                   </select>
                 </span>
               </label>
-              <button id='m365-endpoint-save' type='submit' class='btn secondary' aria-busy={m365TargetAction.current === 'endpoint' || undefined} disabled={locked}>Use endpoint</button>
+              <button id='m365-endpoint-save' type='submit' class='btn secondary' aria-busy={m365TargetAction.current === 'endpoint' || undefined} disabled={locked || busy.m365Probe || busy.m365SignIn}>Use endpoint</button>
             </form>
             <div class='callout tone-warn'>
               <Icon name='triangle' />
-              <p id='m365-endpoint-warning' class='callout-text'>Your Microsoft access token is sent to the selected upstream endpoint. Only HTTPS endpoints on Microsoft-owned hosts (`*.delve.office.com`, `*.office.com`, `*.microsoft.com`) are accepted.</p>
+              <p id='m365-endpoint-warning' class='callout-text'>Your Microsoft access token is sent to the selected upstream. To add endpoints, edit provider-config.json and restart the proxy.</p>
             </div>
-            <form id='m365-custom-endpoint-form' class='m365-form' onsubmit={submit(() => saveM365Endpoint(true))}>
-              <label class='field'>Custom HTTPS endpoint
-                <input id='m365-custom-endpoint' type='url' required autocomplete='off' class='mono' placeholder='https://custom.delve.office.com/api/v1/llmapi'
-                       disabled={locked} aria-describedby='m365-endpoint-warning' value={m365.drafts.custom} oninput={event => m365.drafts.custom = event.currentTarget.value}>
-              </label>
-              <button id='m365-custom-endpoint-save' type='submit' class='btn secondary' aria-busy={m365TargetAction.current === 'custom' || undefined} disabled={locked}>Add and use endpoint</button>
-            </form>
             <p id='m365-endpoint-status' class={['status-line', 'mono', m365EndpointStatus.tone && `is-${m365EndpointStatus.tone === 'ok' ? 'ok' : 'error'}`]}
                role='status' aria-live='polite'>{m365EndpointStatus.text}</p>
           </section>
@@ -225,7 +217,7 @@
                 <label class='field'><span>Account email <span class='optional'>(optional)</span></span>
                   <input id='m365-sign-in-upn' type='email' autocomplete='username' placeholder='you@company.com' aria-describedby='m365-sign-in-help' value={m365.drafts.signInUpn} oninput={event => m365.drafts.signInUpn = event.currentTarget.value}>
                 </label>
-                <button id='m365-sign-in' type='submit' class='btn secondary' aria-busy={busy.m365SignIn || undefined} disabled={signInBlocked || busy.m365SignIn} aria-describedby='m365-sign-in-help'>Sign in another M365 account</button>
+                <button id='m365-sign-in' type='submit' class='btn secondary' aria-busy={busy.m365SignIn || undefined} disabled={signInBlocked || busy.m365SignIn || busy.m365Target} aria-describedby='m365-sign-in-help'>Sign in another M365 account</button>
               </form>
               <p id='m365-sign-in-help' class='hint'>Only Windows broker accounts are listed. Choose a work account with an M365 Copilot subscription.</p>
             </section>

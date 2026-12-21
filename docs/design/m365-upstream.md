@@ -1,99 +1,92 @@
 # M365 Upstream
 
-Second upstream provider: the Microsoft 365 Copilot coding-agent gateway. The
-default endpoint is `https://loki.delve.office.com/api/v1/llmapi`;
-`https://df.loki.delve.office.com/api/v1/llmapi` and
-`https://msit.loki.delve.office.com/api/v1/llmapi` remain built-in options.
-It serves Claude models over the Anthropic Messages protocol, which the request
-path reaches through `native-messages` without translation, and GPT models over
-the OpenAI Responses protocol.
+The M365 route target uses a Microsoft work account through Windows Web Account
+Manager (WAM). It can run beside GitHub targets or alone with
+`start --upstream m365`. It does not use GitHub credentials.
 
-Every built-in gateway serves the model catalog at `<endpoint>/models`, so
-catalog discovery works the same way whichever endpoint is selected; the listed
-models can differ between gateways. The dated model and limit observations
-below were measured on `msit.loki`.
+## Provider configuration
 
-M365 is a **route target** beside the GitHub accounts, not a process-wide mode.
-A hostname mapping registers it (`accountRouting.hostnames`), a request's
-hostname selects it, and one process can serve both upstreams on one listener.
-`--upstream m365` remains as a shorthand for a routing table that holds only
-this target; in that mode the listener still binds `127.0.0.1`.
-
-## Gateway endpoint selection
-
-In Dashboard **Accounts → M365 Copilot target**, select an **Upstream endpoint**
-and click **Use endpoint**, or enter a **Custom HTTPS endpoint** and click
-**Add and use endpoint**. Endpoint settings can be saved before adding the
-M365 target. They are distinct from the local routing hostname and client base
-URL.
-
-`config.json#m365.endpoint` stores the selected gateway;
-`config.json#m365.endpoints` stores additional saved choices. Omission of
-`endpoint` selects `loki`, including for existing configurations that only
-select a broker account. An explicitly saved endpoint remains selected. Example:
+Create `~/.local/share/ghc-proxy/provider-config.json` with the HTTPS gateway
+and Entra settings supplied by the gateway operator. The following values
+are examples, not working credentials or endpoints:
 
 ```json
 {
   "m365": {
-    "account": "uid.utid",
-    "endpoint": "https://custom.delve.office.com/api/v1/llmapi",
-    "endpoints": ["https://custom.delve.office.com/api/v1/llmapi"]
+    "defaultEndpoint": "https://gateway.example.test/api/v1/llmapi",
+    "endpoints": [
+      {
+        "endpoint": "https://gateway.example.test/api/v1/llmapi",
+        "protocol": "loki",
+        "clientId": "00000000-0000-4000-8000-000000000001",
+        "scope": "api://example/.default",
+        "tenantId": "00000000-0000-4000-8000-000000000002"
+      }
+    ]
   }
 }
 ```
 
-Endpoints must be HTTPS base URLs on a Microsoft-owned host
-(`*.delve.office.com`, `*.office.com`, or `*.microsoft.com`) without embedded
-credentials, query strings, or fragments. Arbitrary external domains, IP
-literals (including loopback, RFC1918, and link-local addresses), and lookalike
-suffixes such as `office.com.attacker.test` are rejected: the Microsoft access
-token is sent to whatever address is selected, so an unrestricted picker would
-be authenticated SSRF and token exfiltration. Whitespace and trailing slashes
-are normalized; saved choices are deduplicated. Invalid saved M365 settings
-fail startup rather than silently selecting another gateway.
+`--provider-config <path>` overrides `GHC_PROVIDER_CONFIG`, which overrides
+that default path. The proxy loads the file once at startup. Without a valid
+configured endpoint, M365 reports unavailable and includes the config path;
+GitHub targets continue to work.
 
-Startup catalog discovery, Dashboard model refresh, and Messages requests use
-the same target endpoint. Changing it persists settings, replaces the target
-runtime, and loads its catalog; in-flight requests retain their previous
-runtime. Endpoint choices survive broker-account/hostname changes and removal
-of the proxy target. There is no automatic endpoint failover.
+Each endpoint has its own authentication settings and protocol. Endpoint URLs
+must use HTTPS without credentials, queries, fragments, IP literals, or
+localhost names. A default must match a listed URL; absent it, the first entry
+is the default. Trust the file's DNS hosts: your Microsoft access token is
+sent to the chosen host. The proxy does not follow gateway redirects.
 
-Dashboard endpoint saves and target registration are mutually exclusive.
-Journal rollback restores the previously committed in-memory configuration as
-well as the disk state; a failed update does not discard saved choices.
+Dashboard **Accounts → M365 Copilot target** lists only configured endpoints.
+It saves the selection in `config.json#m365.endpoint`; change or remove any
+legacy selection that is not on the new list. To add endpoints, edit
+`provider-config.json` and restart. For processes without account management,
+set the selection directly in `config.json`.
 
-## Credential path
+## Windows account selection
 
-`src/clients/msc-auth.ts` shells out to the `msc-auth` helper (`msc-auth/` in this
-repository), which obtains a delegated token from the Windows token broker (WAM)
-through MSAL. The helper is the only Windows-specific component; `src/` stays
-runtime-neutral and talks to it over stdout JSON.
+Install the optional MSAL packages and allow the `keytar` install script when
+using Bun. The native WAM broker must be available in the Windows desktop
+session. Non-Windows hosts can run GitHub targets without these dependencies.
+The proxy uses silent acquisition for requests and opens the Windows dialog
+only for explicit dashboard sign-in. The Dashboard never returns access tokens.
 
-`src/clients/m365-credential.ts` (`acquireM365Credential`) is the only caller of
-`getMscToken`. Target initialization and each upstream request through
-`CopilotClient` use it to project the token onto the target runtime's auth or
-record the target as `unavailable` with a bounded cause. The client factory
-passes the route target's runtime to the client, so credential and
-availability writes land on the target that built the client, not on the
-ambient request runtime. Constructing an M365 `CopilotClient` without that
-runtime throws, so a misbuilt client fails before any request is sent.
+At startup, `--msc-auth-account` overrides `config.json#m365.account`, followed
+by the saved `m365.upn`. A selector must match the exact home account ID or
+an unambiguous email (case insensitive). Without a selector, the proxy uses the
+sole account in the configured tenant, or the sole broker account if there is
+no tenant match. Sign in or choose the home account ID in the Dashboard if the
+broker cannot select a unique account. Dashboard account changes replace the
+active route target and persist the selection; removal does not sign out the
+Windows account. Broker tokens are cached in memory by application, scope,
+tenant and account selectors. A gateway 401 triggers one forced refresh and
+retry; subsequent failures are returned to the caller.
 
-| Property | Value |
-| --- | --- |
-| Client | `0ec893e0-5785-4de6-99da-4ed124e5296c` (Microsoft 365 Copilot) |
-| Scope | `api://42c8f7bd-c7a8-4ba9-bc1c-91edfb716247/.default` — `Microsoft FX Gateway` |
-| Lifetime | ~70 minutes; re-acquired 5 minutes before expiry, single-flight |
+## Protocols
 
-Consequences:
+| Protocol | Catalog | Upstream inference paths |
+| --- | --- | --- |
+| Loki | Discovered from `/models`; uses a static Claude fallback on discovery outages, not on 401/403 | `/v1/messages`, `/responses` |
+| Substrate | Static Claude catalog; never calls `/models` | `/messages` |
 
-- The M365 target does not use a GitHub credential, and its model discovery
-  never targets GitHub. Mixed routing retains the normal account manager.
-- The access token lives only in memory. Nothing is written to disk.
-- Windows is mandatory: there is no non-broker flow for this client (a loopback
-  PKCE attempt fails with `AADSTS50011`, and the device-code grant is disabled by
-  tenant policy). MSAL is not a cross-platform route here.
+Substrate uses the configured `serviceTier` and `taxonomy` fields when present.
+Without them, the service tier is `default` and the experience, agent,
+inference step, and traffic type are `AppCopilots`, `LLMAPISampleApp`,
+`InferenceTest`, and `Test`, respectively. The request carries the upstream
+model ID in `X-ModelType` and `x-llm-models`, the configured tenant, a sticky
+session UUID derived from client session information, and a fresh interaction
+UUID for each attempt. The public model name is not included in the upstream
+body. The proxy translates adaptive and budget-based thinking according to the
+model and honors the existing output-token ceiling.
 
-## Catalog
+To replace the built-in Substrate catalog, specify `models` in that endpoint's
+configuration. Each model needs `id` and `upstreamModel`; optional fields
+are `displayName`, `thinkingMode` (`adaptive` or `budget`),
+`maxOutputTokens`, and `contextWindow`. All entries advertise Anthropic
+Messages only; reasoning effort is advertised when a thinking mode is set.
+
+## Loki catalog
 
 `GET /api/v1/llmapi/models` exists (the earlier `404` came from probing
 `/v1/models`) and returns every model the gateway serves: five Anthropic entries on
@@ -160,7 +153,7 @@ carrying `output_config.format` (the catalog advertises no
 `structured_outputs`), still resolves to the Chat Completions fallback, which
 this gateway refuses.
 
-## Measured limits
+### Measured Loki limits
 
 The gateway masks upstream detail (`400 {"code":"invalid_body"}`), so limits are
 established by bisection, not read from error text:
@@ -176,89 +169,6 @@ established by bisection, not read from error text:
   static fallback carries the same 1,000,000. Models outside the fallback list
   advertise no context limit when the gateway omits one, and consumers treat a
   missing limit as "do not clamp".
-
-## Account selection
-
-The Windows broker usually exposes every signed-in work account, but only some
-carry the Copilot subscription that can mint gateway tokens. A consumer account
-(for example an MSA) fails at acquisition with a broker error (`0x80070057`)
-rather than an HTTP error.
-
-Consumer accounts are **out of scope**: the picker lists whatever the broker
-returns so the operator can see why an account cannot be used, but no path is
-planned for minting gateway tokens for an MSA.
-
-- `config.json#m365.account` stores the broker **home account id**
-  (`uid.utid`), which stays unambiguous when one UPN exists in several tenants.
-- Startup precedence: `--msc-auth-account` → `config.json#m365.account` →
-  `config.json#m365.upn` → a unique broker account in the authority tenant, or
-  the only broker account. There is no hard-coded email or substring fallback;
-  an ambiguous selector requires a home account ID.
-- Dashboard registration and reconfiguration: a non-empty account chosen in
-  the Dashboard wins for the running process and is saved as `m365.account`,
-  so a later restart with `--msc-auth-account` still uses the CLI value.
-  Registering with the account left blank uses `--msc-auth-account` when it is
-  set; a blank registration also clears the saved `m365.account`, and the CLI
-  value is never written to `config.json`. Clearing the selected account later
-  returns to `--msc-auth-account`.
-- Every M365 runtime (startup and Dashboard) is built by `createTargetRuntime`
-  (`src/accounts/target-runtime.ts`). Explicit arguments win; otherwise the
-  helper path and account come from the process auth defaults (which carry
-  `--msc-auth-exe` and `--msc-auth-account`), and the endpoint and broker email
-  fall back to `config.json#m365`.
-- The Dashboard displays the selected email and Microsoft tenant ID instead of
-  a GitHub tenant. It discovers broker accounts on the first Accounts visit and
-  on explicit probes, not on every Live poll. The first visit includes a page
-  opened directly at `/dashboard#/accounts`: the initial load's M365 projection
-  starts the probe when onboarding is available, at most once per page load.
-  Other views never start it. Empty broker usernames retain
-  their stable IDs and display as unavailable rather than shifting TSV columns.
-- `GET /dashboard/api/m365` reads the committed routing table, availability,
-  and selected/available gateway endpoints. `/register`, `/account`,
-  `/hostname`, and `/endpoint` mutations use the account manager; removal goes
-  through `DELETE /dashboard/api/accounts/:accountName`.
-  `POST /dashboard/api/m365/endpoint` accepts `{ "endpoint": "https://…",
-  "endpoints": ["https://…"] }`; `endpoints` is optional. Endpoint settings
-  are persisted through the account-management journal, preserving omitted
-  broker settings. `POST /dashboard/api/m365/sign-in` opens WAM only on an
-  explicit user action, returns identity fields without tokens, and leaves
-  target selection unchanged until applied. Copilot app profiles absent from
-  WAM need this sign-in; listing accounts is not proof of subscription access.
-- `DELETE /dashboard/api/accounts/:accountName` removes a non-default proxy
-  account or target; the sole remaining target cannot be removed. Removing M365
-  does not remove a Windows/WAM account.
-- The target name `m365` is reserved: adding an account rejects it before
-  device auth starts, routing rejects it, and credential creation refuses to
-  write it.
-- `msc-auth --accounts` lists `upn<TAB>homeAccountId<TAB>environment`.
-  `msc-auth --account <homeAccountId-or-exact-email>` selects it from a shell;
-  duplicate email matches require the home ID.
-
-## Family fallbacks
-
-Unadvertised `claude-<family>-*` ids are mapped onto the catalog at rewrite time
-(`rewriteModel` step 3), before model selection, so the request never falls
-through to a strategy the gateway cannot serve. `M365_FALLBACKS` is the single
-source and every target is a catalog member:
-
-| Request family | Target |
-| --- | --- |
-| `claude-opus-*` | `claude-opus-5.5` |
-| `claude-sonnet-*` | `claude-sonnet-5.5` |
-| `claude-haiku-*` | `claude-haiku-5.5` |
-
-Verified through the proxy: `claude-opus-4.6`, `claude-sonnet-4-5-20250929`, and
-`claude-haiku-4.5` are served by the 5.5 models and return `200`.
-
-## Header contract
-
-`copilotHeaders()` branches to `m365Headers()` for this upstream, so GitHub
-identity headers (`editor-version`, `copilot-integration-id`,
-`x-github-api-version`) never reach the gateway. The gateway set is
-`Authorization`, `anthropic-version`, `X-ClientType`, `X-ClientFeature`,
-`X-ClientScenario`, `X-HostPlatform`, `X-Llm-Api-Version`, and per-request
-`X-ConversationId`/`X-ClientCallId`, with `X-Initiator: user` (the combination
-verified live).
 
 ## Security boundary
 
@@ -279,7 +189,7 @@ applies an allow-list to the path, with one trailing slash dropped:
 | Path | Decision |
 |------|----------|
 | `/v1/messages`, `/v1/messages/count_tokens` | Inference: admitted while the target is available |
-| `/responses`, `/v1/responses` | Inference (Responses creation): admitted while the target is available |
+| `/responses`, `/v1/responses` | Inference (Responses creation): supported on Loki, not Substrate |
 | `/`, `/health`, `/models`, `/v1/models` | Not inference: continue to their handlers |
 | `/dashboard`, `/dashboard/...` | Not inference: continue to the Dashboard guard |
 | Anything else | `400` naming `/v1/messages` and `/v1/responses` |
@@ -308,36 +218,14 @@ owns that rule; the gate's 403, 400, and 503 and the unknown-hostname 421 in
 Anthropic envelope. The path is normalized once (one trailing slash dropped)
 before the rule applies, so `/v1/messages//` is not a Messages path.
 
-## Known limits
 
-- GitHub account management and GHE options remain GitHub-specific; they are
-  not used here.
-- Only the Messages endpoint family and Responses creation are served for
-  inference on this target. Other inference endpoints, the Responses resource
-  routes, and every path outside the allow-list above are refused instead of
-  being forwarded. `previous_response_id` works only through the local
-  Responses emulator (`responsesOfficialEmulator`).
-- `thinking: { type: "disabled" }` maps to `reasoning.effort: "none"`, which
-  `gpt-61-sol` does not advertise; see the `reasoning.effort: none` item in
-  `docs/TODO.md`.
-- Unknown model names are not rejected up front; the gateway answers
-  `403 model_not_allowed`, which the proxy returns unchanged (probed with
-  `claude-unknown-1`).
-- Request queue, retry, and timeout settings apply unchanged. Only 429 and 529
-  are replayed, as for every other completion endpoint.
-
-## Verification
+## Verify local setup
 
 ```bash
-bun run start --upstream m365 --msc-auth-account you@company.com --port 4199
+bun run start --upstream m365 --provider-config ./provider-config.json --port 4199
 curl -s http://127.0.0.1:4199/v1/models
 ```
 
-On Windows, source `start` prepares the native helper before the CLI loads.
-Local compilation requires the .NET 10 SDK, C++ tools, and Windows SDK; a complete
-explicit helper or `MSC_AUTH_DIR` prebuilt payload avoids that toolchain.
-
-Expected: the gateway's Claude and GPT models are listed, `POST /v1/messages`
-returns `200` for both (GPT through Responses Translation), streaming returns
-Anthropic SSE, `POST /v1/responses` with a GPT model returns a Responses
-object, and the listener binds `127.0.0.1` only.
+Expect Claude models on both protocols, and GPT models only when advertised by
+the Loki gateway. Check Dashboard **Accounts** for configuration and broker
+errors. In M365-only mode the server binds to `127.0.0.1`.

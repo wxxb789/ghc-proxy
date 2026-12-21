@@ -3,8 +3,7 @@ import type { CapiRequestContext } from '~/core/capi'
 
 import { randomUUID } from 'node:crypto'
 
-import { M365_DEFAULT_ENDPOINT } from '~/lib/m365-endpoints'
-import { m365Headers } from './m365-upstream'
+import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 
 export function standardHeaders() {
   return {
@@ -33,7 +32,7 @@ function editorHeaders(config: ClientConfig, apiVersion = API_VERSION) {
 
 export function copilotBaseUrl(config: ClientConfig) {
   if (config.upstream === 'm365') {
-    return (config.m365Endpoint ?? M365_DEFAULT_ENDPOINT).replace(TRAILING_SLASHES_RE, '')
+    return resolveM365ProviderEndpoint(config.m365Endpoint).endpoint
   }
   if (config.copilotApiBase) {
     return config.copilotApiBase.replace(TRAILING_SLASHES_RE, '')
@@ -54,10 +53,6 @@ export function copilotHeaders(
   config: ClientConfig,
   options: CopilotHeaderOptions = {},
 ) {
-  if (config.upstream === 'm365') {
-    return m365Headers(auth.copilotToken ?? '')
-  }
-
   const requestContext = options.requestContext
   const headers: Record<string, string> = {
     'Authorization': `Bearer ${auth.copilotToken}`,

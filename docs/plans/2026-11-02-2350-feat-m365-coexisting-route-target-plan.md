@@ -438,7 +438,7 @@ Ships as one pull request; units are ordered by dependency.
 
 | Gate | Command | Covers |
 | --- | --- | --- |
-| Targeted unit tests | `bun test tests/account-routing.test.ts tests/config-state.test.ts tests/target-runtime.test.ts tests/account-manager.test.ts tests/account-routing-runtime.test.ts tests/dashboard-route.test.ts tests/dashboard-assets.test.ts tests/msc-auth.test.ts tests/m365-upstream.test.ts` | U1–U7 |
+| Targeted unit tests | `bun test tests/account-routing.test.ts tests/config-state.test.ts tests/target-runtime.test.ts tests/account-manager.test.ts tests/account-routing-runtime.test.ts tests/dashboard-route.test.ts tests/dashboard-assets.test.ts tests/msc-auth-token.test.ts tests/m365-upstream.test.ts` | U1–U7 |
 | Full suite | `bun test` | Regression safety |
 | Lint | `bun run lint:all` | Repo style gates |
 | Types | `bun run typecheck` | Strict TypeScript |

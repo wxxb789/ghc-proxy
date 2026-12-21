@@ -9,10 +9,11 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 
 import { AccountManager, createAccountManagerPersistence } from '~/accounts/manager'
 import { createTargetRuntime } from '~/accounts/target-runtime'
-import { resetMscTokenCache, setMscHelperRunner } from '~/clients/msc-auth'
+import { MscAuthError, setMsalBrokerLoader } from '~/clients/msc-auth'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { readGitHubCredentials, writeGitHubCredential } from '~/lib/credentials'
+import { setProviderConfigForTests } from '~/lib/provider-config'
 import {
   configureAccountRuntimes,
   getCurrentAccountName,
@@ -28,6 +29,8 @@ import {
   useAccountRuntimeReset,
   useCachedConfigIsolation,
 } from './helpers/account-manager'
+
+import { LOKI } from './helpers/m365'
 
 useAccountRuntimeReset()
 
@@ -224,14 +227,8 @@ describe('M365 target mutations', () => {
     })
   }
 
-  beforeEach(() => {
-    resetMscTokenCache()
-    setMscHelperRunner(async () => ({ stdout: '', stderr: '', code: 2 }))
-  })
-  afterEach(() => {
-    setMscHelperRunner(undefined)
-    resetMscTokenCache()
-  })
+  beforeEach(() => setProviderConfigForTests({}))
+  afterEach(() => setProviderConfigForTests())
 
   test('registers the target and its hostname mapping', async () => {
     const manager = new AccountManager(buildInitialAccountState(), m365Dependencies())
@@ -332,17 +329,15 @@ describe('M365 target mutations', () => {
   })
 
   test('publishes a registered target only after its commit and warm-up', async () => {
-    const helperDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ghc-proxy-m365-warm-up-'))
-    const helperExe = path.join(helperDir, 'msc-auth.exe')
-    await fs.writeFile(helperExe, 'unused')
+    setProviderConfigForTests({ m365: { endpoints: [LOKI] } })
     const routedTarget = () => resolveRequestAccountRuntime(new Request('http://m365.localhost/v1/messages'))
     const observed: Array<{ step: string, routed: string | undefined }> = []
-    setMscHelperRunner(async () => {
+    setMsalBrokerLoader(async () => {
       observed.push({ step: 'warm-up', routed: routedTarget()?.name })
-      return { stdout: '', stderr: '[msc-auth] broker unavailable', code: 2 }
+      throw new MscAuthError('Windows broker unavailable', 'broker')
     })
     const manager = new AccountManager(
-      { ...buildInitialAccountState(), authDefaults: { mscAuthExe: helperExe } },
+      buildInitialAccountState(),
       m365Dependencies(async (_input, applyRuntime) => {
         applyRuntime()
         observed.push({ step: 'journal', routed: routedTarget()?.name })
@@ -356,7 +351,8 @@ describe('M365 target mutations', () => {
     }
     finally {
       await manager.stop()
-      await fs.rm(helperDir, { recursive: true, force: true })
+      setProviderConfigForTests()
+      setMsalBrokerLoader()
     }
   })
 
@@ -417,14 +413,8 @@ describe('account routing shared by several processes', () => {
     return { paths, startProcess, readRouting, tempDir }
   }
 
-  beforeEach(() => {
-    resetMscTokenCache()
-    setMscHelperRunner(async () => ({ stdout: '', stderr: '', code: 2 }))
-  })
-  afterEach(() => {
-    setMscHelperRunner(undefined)
-    resetMscTokenCache()
-  })
+  beforeEach(() => setProviderConfigForTests({}))
+  afterEach(() => setProviderConfigForTests())
 
   test('a change in another process keeps the M365 target this process registered', async () => {
     const { startProcess, readRouting, tempDir } = await sharedProfile()

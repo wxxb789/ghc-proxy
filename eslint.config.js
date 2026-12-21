@@ -16,8 +16,6 @@ export default antfu({
     'dist/**',
     'node_modules/**',
     'plans/**',
-    // .NET project: no JavaScript to lint, and bin/obj hold generated JSON.
-    'msc-auth/**',
     // Locally installed agent skills; not part of the package or CI.
     '.agents/**',
     'docs/superpowers/**',

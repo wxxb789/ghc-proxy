@@ -147,19 +147,17 @@ describe('config module', () => {
     expect(getCachedConfig()).toEqual({})
   })
 
-  test('restores and normalizes saved M365 endpoints without dropping broker selection', async () => {
+  test('restores and normalizes the saved M365 endpoint without dropping broker selection', async () => {
     await fs.writeFile(tempConfigPath, JSON.stringify({
       m365: {
         account: 'home-account',
-        endpoint: ' https://loki.delve.office.com/api/ ',
-        endpoints: ['https://loki.delve.office.com/api/', 'https://loki.delve.office.com/api'],
+        endpoint: ' https://gateway.example.test/api/ ',
       },
     }))
 
     expect((await readConfig()).m365).toEqual({
       account: 'home-account',
-      endpoint: 'https://loki.delve.office.com/api',
-      endpoints: ['https://loki.delve.office.com/api'],
+      endpoint: 'https://gateway.example.test/api',
     })
   })
 

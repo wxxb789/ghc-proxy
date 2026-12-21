@@ -15,7 +15,7 @@ import type { AuthStore } from '~/state/auth'
 import { acquireM365Credential, isM365CatalogAccessDenied, markM365Unavailable } from '~/clients/m365-credential'
 import { fetchM365Models, M365_MODELS } from '~/clients/m365-upstream'
 import { getCachedConfig } from '~/lib/config'
-import { M365_DEFAULT_ENDPOINT } from '~/lib/m365-endpoints'
+import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 import { createAccountRuntime, setTargetAvailability } from '~/state/account-runtime'
 
 export interface TargetRuntimeOptions {
@@ -40,7 +40,7 @@ export function createTargetRuntime(
     return createAccountRuntime(name, {
       ...auth,
       upstream: 'm365',
-      m365Endpoint: options.m365Endpoint ?? auth.m365Endpoint ?? saved?.endpoint ?? M365_DEFAULT_ENDPOINT,
+      m365Endpoint: options.m365Endpoint ?? auth.m365Endpoint ?? saved?.endpoint,
       mscAuthAccount: options.mscAuthAccount ?? auth.mscAuthAccount,
       mscAuthUpn: auth.mscAuthUpn ?? saved?.upn,
     })
@@ -64,10 +64,15 @@ export async function initializeM365Target(
     return
 
   try {
-    const catalog = await fetchCatalog(credential.accessToken, runtime.auth.m365Endpoint).catch((error: unknown) => {
-      if (isM365CatalogAccessDenied(error))
-        throw error
-      return M365_MODELS
+    const endpoint = resolveM365ProviderEndpoint(runtime.auth.m365Endpoint)
+    const catalog = await fetchCatalog(credential.accessToken, endpoint).catch(async (error: unknown) => {
+      if (isM365CatalogAccessDenied(error) && error.status === 401) {
+        const refreshed = await acquireM365Credential(runtime, deps.acquireToken, true)
+        if (refreshed.status === 'unavailable')
+          throw new Error(refreshed.cause)
+        return fetchCatalog(refreshed.accessToken, endpoint).catch(fallbackCatalog)
+      }
+      return fallbackCatalog(error)
     })
     runtime.models.cacheModels(catalog)
     setTargetAvailability(runtime, { status: 'ready' })
@@ -75,4 +80,10 @@ export async function initializeM365Target(
   catch (error) {
     markM365Unavailable(runtime, (error as Error).message)
   }
+}
+
+function fallbackCatalog(error: unknown) {
+  if (isM365CatalogAccessDenied(error))
+    throw error
+  return M365_MODELS
 }

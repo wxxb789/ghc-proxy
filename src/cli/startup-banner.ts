@@ -17,9 +17,16 @@ export function printStartupBanner(serverUrl: string): void {
     : authStore.githubLogin
   const dashboardUrl = new URL('/dashboard', serverUrl)
   dashboardUrl.hostname = '127.0.0.1'
+  let endpoint: string
+  try {
+    endpoint = copilotBaseUrl(getClientConfig())
+  }
+  catch {
+    endpoint = 'Unavailable (see M365 target status)'
+  }
   lines.push(
     info('Account', account ?? getCurrentAccountName()),
-    info('Endpoint', copilotBaseUrl(getClientConfig())),
+    info('Endpoint', endpoint),
     info('Dashboard', dashboardUrl.href),
     info('Local Proxy', colorize('cyan', serverUrl)),
   )

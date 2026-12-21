@@ -27,7 +27,7 @@ import {
   getDashboardRequests,
 } from './handler'
 
-import { getM365DashboardState, probeM365Readiness } from './m365'
+import { getM365DashboardEndpoint, getM365DashboardState, probeM365Readiness } from './m365'
 import { dashboardMetadataRefresher } from './metadata-refresh'
 
 const DASHBOARD_CSP = [
@@ -104,17 +104,15 @@ const m365SignInSchema = z.object({ upn: z.string().trim().min(1).optional() }).
 
 const configureM365EndpointSchema = z.object({
   endpoint: m365EndpointSchema,
-  endpoints: z.array(m365EndpointSchema).optional(),
 }).strict()
 
 export interface DashboardAccountManagement {
   beginAddAccount: (input: AddAccountInput) => Promise<AccountAuthenticationSession>
   bootstrapAccountRouting: (hostname: string) => Promise<void>
   configureM365Target: (
-    input: { account?: string | null, hostname?: string, endpoint?: string, endpoints?: string[] },
+    input: { account?: string | null, hostname?: string, endpoint?: string },
   ) => Promise<void>
   getAuthenticationSession: (id: string) => AccountAuthenticationSession | undefined
-  getMscAuthExe?: () => string | undefined
   getAccountSnapshot: () => AccountManagementSnapshot
   registerM365Target: (
     input: { account?: string | null, hostname?: string, endpoint?: string },
@@ -180,7 +178,7 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
       serverPort: options.serverPort,
     })))
     .post('/dashboard/api/m365/probe', async () =>
-      apiResponse(await probeM365Readiness(accountManager?.getMscAuthExe?.())))
+      apiResponse(await probeM365Readiness(accountManager)))
     .post('/dashboard/api/m365/sign-in', async ({ body }) => {
       if (!accountManager)
         return accountManagementUnavailable()
@@ -189,7 +187,7 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
         return apiError('Invalid M365 sign-in request.', 400)
       try {
         const account = await signInMscAccount({
-          exe: accountManager.getMscAuthExe?.(),
+          ...getM365DashboardEndpoint(accountManager),
           upn: parsed.data.upn,
         })
         return apiResponse({ account })
@@ -254,7 +252,7 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
         return accountManagementUnavailable()
       const parsed = configureM365EndpointSchema.safeParse(body)
       if (!parsed.success)
-        return apiError('Invalid M365 endpoint payload. Use an HTTPS URL on a Microsoft host without credentials, query, or fragment.', 400)
+        return apiError('Invalid M365 endpoint payload. Select an HTTPS endpoint from provider-config.json.', 400)
       try {
         await accountManager.configureM365Target(parsed.data)
         return apiResponse(getM365DashboardState({

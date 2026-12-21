@@ -50,7 +50,7 @@ than line numbers; recheck current contents before acting.
 | [M365 client constants and catalog](../../src/clients/m365-upstream.ts) | `M365_BASE_URL`, `fetchM365Models`, `normalizeM365Catalog`, `m365Headers`, and family fallbacks. |
 | [API configuration](../../src/clients/api-config.ts) | `copilotBaseUrl` returns the M365 constant before considering the GitHub-derived `copilotApiBase`. |
 | [Target initialization](../../src/accounts/target-runtime.ts) | `initializeM365Target` acquires credentials and catalog; catalog 401/403 is not converted into a static-catalog success. |
-| [Broker credential source](../../src/clients/msc-auth.ts) | Credential-identity-keyed token caching, acquisition deduplication, helper boundary, and expiration handling. |
+| [Broker credential source](../../src/clients/msc-auth.ts) | Credential-identity-keyed token caching, acquisition deduplication, Windows broker boundary, and expiration handling. |
 | [Copilot client](../../src/clients/copilot-client.ts) | `requestStreamable` restricts generation HTTP-status replay to capacity responses; JSON/SSE share request dispatch. |
 | [Capacity error classification](../../src/lib/error.ts) | `resolveCapacityCooldownScope`: 429 is account-scoped; 529 is model-scoped when a model is known, otherwise request-scoped. |
 | [Upstream queue](../../src/clients/upstream-queue.ts) | Existing admission, cooldown, recovery budget, and Retry-After handling; do not build a parallel scheduler without an observed need. |
@@ -64,14 +64,13 @@ than line numbers; recheck current contents before acting.
 ### Confirmed by current repository inspection
 
 - M365 is a hostname-selected route target alongside GitHub targets.
-- The configured M365 gateway base is
-  `https://msit.loki.delve.office.com/api/v1/llmapi`.
+- The study used a configured Loki gateway.
 - The M365 inference surface currently exposed by this target is Anthropic
   Messages, not general Chat Completions, Responses, or Embeddings dispatch.
 - The upstream catalog contains more endpoint families than the proxy exposes;
   the supported public catalog filters to the Messages subset.
 - The credential resource is Microsoft FX Gateway, acquired through a Windows
-  broker helper. Source runtime neutrality is separate from credential-platform
+  broker. Source runtime neutrality is separate from credential-platform
   availability.
 - `m365Headers` generates fresh `X-ConversationId` and `X-ClientCallId` values.
 - The M365 base currently has no dedicated override in `copilotBaseUrl`.

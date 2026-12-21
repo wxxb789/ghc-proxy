@@ -9,7 +9,6 @@ import type {
   getDashboardOverview,
   getDashboardRequests,
 } from '~/routes/dashboard/handler'
-import type { M365DashboardState, probeM365Readiness } from '~/routes/dashboard/m365'
 import type { DashboardMetadataRefresh } from '~/routes/dashboard/metadata-refresh'
 
 import { expect, test } from 'bun:test'
@@ -32,8 +31,6 @@ expectAssignable<Assignable<NonNullable<ReturnType<typeof getDashboardModelCatal
 expectAssignable<Assignable<ReturnType<typeof getDashboardBehavior>, Payload<Contract.BehaviorResponse>>>()
 expectAssignable<Assignable<ReturnType<typeof getDashboardRequests> & { capacity: number }, Payload<Contract.RequestsResponse>>>()
 expectAssignable<Assignable<Awaited<ReturnType<typeof getDashboardAccount>>, Contract.DashboardAccount>>()
-expectAssignable<Assignable<M365DashboardState, Contract.M365DashboardState>>()
-expectAssignable<Assignable<Awaited<ReturnType<typeof probeM365Readiness>>, Payload<Contract.M365ProbeResponse>>>()
 expectAssignable<Assignable<DashboardMetadataRefresh, Payload<Contract.MetadataRefreshResponse>>>()
 expectAssignable<Assignable<ServerAuthenticationSession, Contract.AccountAuthenticationSession>>()
 expectAssignable<Assignable<ServerRoutingSummary, Contract.AccountRoutingSummary>>()

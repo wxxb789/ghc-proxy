@@ -1,6 +1,6 @@
 import type { ModelsResponse } from '~/types'
 
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { createTargetRuntime, initializeM365Target } from '~/accounts/target-runtime'
 import { acquireM365Credential } from '~/clients/m365-credential'
@@ -8,6 +8,7 @@ import { M365_MODELS } from '~/clients/m365-upstream'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
+import { setProviderConfigForTests } from '~/lib/provider-config'
 import { getM365DashboardState } from '~/routes/dashboard/m365'
 import {
   configureAccountRuntimes,
@@ -16,6 +17,11 @@ import {
   isM365OnlyRouting,
   resetAccountRuntimes,
 } from '~/state/account-runtime'
+
+import { LOKI } from './helpers/m365'
+
+beforeEach(() => setProviderConfigForTests({ m365: { endpoints: [LOKI] } }))
+afterEach(() => setProviderConfigForTests())
 
 function catalog(ids: Array<string>): ModelsResponse {
   return {
@@ -45,19 +51,16 @@ describe('target runtime factory', () => {
       mscAuthAccount: 'home-account-id',
       auth: {
         mscAuthAccount: 'cli-account',
-        mscAuthExe: 'C:/tools/msc-auth.exe',
       },
     })
 
     expect(runtime.auth.upstream).toBe('m365')
     expect(runtime.auth.mscAuthAccount).toBe('home-account-id')
-    expect(runtime.auth.mscAuthExe).toBe('C:/tools/msc-auth.exe')
   })
 
   test('keeps the M365 identity supplied through auth defaults', () => {
     const runtime = createTargetRuntime('m365', 'm365', {
       auth: {
-        mscAuthExe: 'X.exe',
         mscAuthAccount: 'cli-account',
         mscAuthUpn: 'auth@example.com',
         m365Endpoint: 'https://custom.example.com/api',
@@ -66,7 +69,6 @@ describe('target runtime factory', () => {
 
     expect(runtime.auth).toMatchObject({
       upstream: 'm365',
-      mscAuthExe: 'X.exe',
       mscAuthAccount: 'cli-account',
       mscAuthUpn: 'auth@example.com',
       m365Endpoint: 'https://custom.example.com/api',
@@ -100,7 +102,7 @@ describe('target runtime factory', () => {
       fetchCatalog: async () => catalog(['claude-opus-5.5']),
     })
 
-    expect(seen).toEqual([{ exe: undefined, account: undefined, upn: undefined }])
+    expect(seen).toEqual([{ clientId: LOKI.clientId, scope: LOKI.scope, tenantId: LOKI.tenantId, account: undefined, upn: undefined, forceRefresh: false }])
     expect(runtime.models.getModelIds()).toEqual(['claude-opus-5.5'])
     expect(getTargetAvailability(runtime)?.status).toBe('ready')
   })

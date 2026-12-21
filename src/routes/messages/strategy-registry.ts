@@ -95,9 +95,16 @@ export function canServeMessagesOutputFormat(model: Model | undefined): boolean 
 
 const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
   name: 'native-messages',
-  canHandle: (model, ctx) => resolveMessagesStrategyName(model, ctx?.anthropicPayload) === 'native-messages',
+  canHandle: (model, ctx) => {
+    if (ctx?.copilotClient.usesSubstrateMessages())
+      return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
+    return resolveMessagesStrategyName(model, ctx?.anthropicPayload) === 'native-messages'
+  },
   async execute(ctx) {
-    if (convertEnabledThinkingToAdaptive(ctx.anthropicPayload, ctx.selectedModel))
+    // Substrate normalizes thinking from its own model catalog, not the
+    // GitHub/Loki native Messages capability rules.
+    const substrate = ctx.copilotClient.usesSubstrateMessages()
+    if (!substrate && convertEnabledThinkingToAdaptive(ctx.anthropicPayload, ctx.selectedModel))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.thinking_adapted')
     const filteredThinkingBlocks = filterThinkingBlocksForNativeMessages(ctx.anthropicPayload)
     if (filteredThinkingBlocks > 0) {
@@ -107,9 +114,9 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
         filteredThinkingBlocks,
       )
     }
-    if (sanitizeOutputConfig(ctx.anthropicPayload, ctx.selectedModel))
+    if (!substrate && sanitizeOutputConfig(ctx.anthropicPayload, ctx.selectedModel))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.output_config_sanitized')
-    if (reduceOutputFormatForNativeMessages(ctx.anthropicPayload))
+    if (!substrate && reduceOutputFormatForNativeMessages(ctx.anthropicPayload))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.output_format_reduced')
     if (sanitizeExclusiveSamplingParams(ctx.anthropicPayload))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.sampling_filtered')
@@ -131,6 +138,8 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
       {
         signal: ctx.upstreamSignal.signal,
         requestContext: ctx.requestContext,
+        anthropicVersion: ctx.headers.get('anthropic-version')?.trim() || undefined,
+        sessionSeed: ctx.headers.get('x-session-id') || ctx.headers.get('x-conversation-id') || undefined,
       },
     )
     return await runStrategy(strategy, ctx.upstreamSignal, {

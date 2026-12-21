@@ -5,7 +5,7 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
 COPY tsconfig.json tsdown.config.ts ./
-COPY scripts/build-msc-auth.mjs scripts/build-ui.ts ./scripts/
+COPY scripts/build-ui.ts ./scripts/
 COPY scripts/lib ./scripts/lib
 COPY src ./src
 COPY ui ./ui

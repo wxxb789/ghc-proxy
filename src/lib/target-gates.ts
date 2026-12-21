@@ -64,7 +64,7 @@ export async function enforceTargetGates(
     return undefined
 
   // A recovered broker must restore service without a restart, so an
-  // unavailable target retries acquisition through the helper's single-flight
+  // unavailable target retries acquisition through the broker's single-flight
   // path before the request is refused.
   await initializeM365Target(runtime)
   const availability = getTargetAvailability(runtime)

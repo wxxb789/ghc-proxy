@@ -288,6 +288,7 @@ export interface MscAccount {
   upn: string
   homeAccountId: string
   environment: string
+  tenantId: string
 }
 
 export interface M365RoutingRow {
@@ -299,7 +300,8 @@ export interface M365RoutingRow {
 
 export interface M365DashboardState {
   registered: boolean
-  endpoint: string
+  endpoint?: string
+  protocol?: 'loki' | 'substrate'
   endpoints: string[]
   hostname?: string
   account?: string
@@ -308,7 +310,7 @@ export interface M365DashboardState {
   tokenExpiresAt?: IsoString
   modelCount: number
   models: string[]
-  availability?: { status: 'ready' | 'unavailable', cause?: string, updatedAt: number }
+  availability?: { status: 'ready' | 'unavailable', cause?: string, updatedAt?: number }
   routing: M365RoutingRow[]
   client?: { baseUrl: string, model: string }
   onboarding: { status: 'available' | 'unavailable', reason?: string }
@@ -318,10 +320,10 @@ export interface M365Response extends DashboardEnvelope, M365DashboardState {}
 
 export interface M365ProbeResponse extends DashboardEnvelope {
   platformSupported: boolean
-  helperAvailable: boolean
+  brokerAvailable: boolean
   accountCount?: number
   accounts?: MscAccount[]
-  failedStep?: 'platform' | 'helper' | 'accounts'
+  failedStep?: 'configuration' | 'platform' | 'broker' | 'accounts'
   error?: string
 }
 
@@ -347,4 +349,4 @@ export interface BootstrapRoutingBody { hostname: string }
 export interface SetDefaultAccountBody { accountName: string }
 export interface M365TargetBody { account?: string | null, hostname?: string, endpoint?: string }
 export interface M365SignInBody { upn?: string }
-export interface M365EndpointBody { endpoint: string, endpoints?: string[] }
+export interface M365EndpointBody { endpoint: string }

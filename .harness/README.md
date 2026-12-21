@@ -24,7 +24,7 @@ never restates individual check commands.
 | `test` | `unit-tests`, `ui-tests`, `harness-tests` |
 | `build` | `build`, `package-contents`, `packaged-smoke` |
 | `node-current` | `build`, `package-contents`, `packaged-smoke` |
-| `windows-bun-floor` | `msc-auth-tests`, `build`, `package-contents`, `packaged-smoke` |
+| `windows-bun-floor` | `wam-tests`, `build`, `package-contents`, `packaged-smoke` |
 
 Groups map 1:1 to non-Docker jobs in `.github/workflows/ci.yml`; the `docker`
 job stays separate. `node-current` and `windows-bun-floor` run the same build

@@ -5,8 +5,6 @@ export class AuthStore {
   /** Upstream API in use; the M365 path needs no GitHub credentials. */
   upstream: 'github' | 'm365' = 'github'
   m365Endpoint?: string
-  /** Explicit helper path for the M365 upstream. */
-  mscAuthExe?: string
   /** Broker home account id or exact email selected for the M365 upstream. */
   mscAuthAccount?: string
   /** Broker account UPN when no account selector is configured. */

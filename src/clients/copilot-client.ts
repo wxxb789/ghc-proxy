@@ -30,12 +30,14 @@ import type {
 import { events } from 'fetch-event-stream'
 
 import { HTTPError, throwUpstreamError } from '~/lib/error'
+import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 import { setTargetAvailability } from '~/state/account-runtime'
 
 import { copilotBaseUrl, copilotHeaders, MODELS_API_VERSION } from './api-config'
 import { refreshCopilotTokenOnDemand } from './copilot-token'
 import { acquireM365Credential, isM365CatalogAccessDenied, markM365Unavailable } from './m365-credential'
-import { normalizeM365Catalog } from './m365-upstream'
+import { deriveSubstrateSessionId, prepareSubstrateMessages, substrateCatalog, substrateHeaders } from './m365-substrate'
+import { m365Headers, normalizeM365Catalog } from './m365-upstream'
 import { TerminalUpstreamRecoveryError } from './upstream-queue'
 
 export type UpstreamErrorMapper = (message: string, response: Response) => Promise<HTTPError>
@@ -46,6 +48,7 @@ interface RequestOptions {
   signal?: AbortSignal
   headerOptions?: CopilotHeaderOptions
   extraHeaders?: Record<string, string>
+  buildHeaders?: (token: string) => Record<string, string>
   retryable?: boolean | 'capacity'
   effectiveModel?: string
   errorMapper?: UpstreamErrorMapper
@@ -80,7 +83,7 @@ export class CopilotClient {
       this.m365Runtime = deps.runtime
     }
     this.auth = auth
-    this.config = config
+    this.config = this.m365Runtime ? { ...config, m365Endpoint: this.m365Runtime.auth.m365Endpoint } : config
     this.fetchImpl = deps?.fetch ?? fetch
     this.requestQueue = deps?.requestQueue
     this.recovery = deps?.recovery
@@ -94,43 +97,53 @@ export class CopilotClient {
     }
   }
 
+  private m365Endpoint() {
+    if (!this.m365Runtime)
+      return undefined
+    try {
+      return resolveM365ProviderEndpoint(this.m365Runtime.auth.m365Endpoint)
+    }
+    catch (error) {
+      throw m365Unavailable(markM365Unavailable(this.m365Runtime, (error as Error).message))
+    }
+  }
+
+  usesSubstrateMessages(): boolean {
+    return this.m365Endpoint()?.protocol === 'substrate'
+  }
+
   /** Low-level fetch with token check, header injection, and error handling */
   private async request(
     path: string,
     errorMessage: string,
     options: RequestOptions = {},
   ): Promise<QueuedUpstreamResponse> {
+    options.signal?.throwIfAborted()
+    let headers: Record<string, string>
     if (this.m365Runtime) {
-      const credential = await acquireM365Credential(this.m365Runtime)
-      if (credential.status === 'unavailable') {
-        throw new HTTPError(503, {
-          error: {
-            message: `The Microsoft 365 target is unavailable: ${credential.cause}`,
-            type: 'invalid_request_error',
-          },
+      const endpoint = this.m365Endpoint()
+      if (endpoint?.protocol === 'substrate' && path !== '/messages') {
+        throw new HTTPError(400, {
+          error: { message: 'The M365 Substrate endpoint only serves Anthropic Messages.', type: 'invalid_request_error' },
         })
       }
+      const credential = await waitForRefresh(acquireM365Credential(this.m365Runtime, undefined, options.retriedAfterUnauthorized), options.signal)
+      if (credential.status === 'unavailable') {
+        throw m365Unavailable(credential.cause)
+      }
+      headers = options.buildHeaders?.(credential.accessToken) ?? m365Headers(credential.accessToken)
+    }
+    else {
+      this.requireToken()
+      if (this.auth.copilotTokenExpiresAt !== undefined && this.auth.copilotTokenExpiresAt <= Date.now()) {
+        // An expired token guarantees a 401; refresh before dispatch.
+        await waitForRefresh(refreshCopilotTokenOnDemand(this.auth, this.config), options.signal)
+        this.syncCopilotApiBase()
+      }
+      headers = copilotHeaders(this.auth, this.config, options.headerOptions)
     }
 
-    this.requireToken()
-    if (
-      !this.m365Runtime
-      && !options.signal?.aborted
-      && this.auth.copilotTokenExpiresAt !== undefined
-      && this.auth.copilotTokenExpiresAt <= Date.now()
-    ) {
-      // An already-expired token guarantees a 401; refresh once here so the
-      // dispatch that follows is the only upstream attempt.
-      await waitForRefresh(
-        refreshCopilotTokenOnDemand(this.auth, this.config),
-        options.signal,
-      )
-      this.syncCopilotApiBase()
-    }
-
-    const headers = options.extraHeaders
-      ? { ...copilotHeaders(this.auth, this.config, options.headerOptions), ...options.extraHeaders }
-      : copilotHeaders(this.auth, this.config, options.headerOptions)
+    Object.assign(headers, options.extraHeaders)
 
     // Fetch must generate the multipart boundary together with the body.
     if (options.body instanceof FormData)
@@ -144,6 +157,7 @@ export class CopilotClient {
         headers,
         body: options.body,
         signal: options.signal,
+        redirect: this.m365Runtime ? 'error' as const : undefined,
       },
     }
 
@@ -153,6 +167,12 @@ export class CopilotClient {
       options.effectiveModel,
     )
     const { response } = queuedResponse
+
+    if (response.status === 401 && this.m365Runtime && !options.retriedAfterUnauthorized && !options.signal?.aborted) {
+      queuedResponse.release()
+      await response.body?.cancel().catch(() => {})
+      return this.request(path, errorMessage, { ...options, retriedAfterUnauthorized: true })
+    }
 
     if (
       response.status === 401
@@ -419,6 +439,17 @@ export class CopilotClient {
   }
 
   async getModels(options: { signal?: AbortSignal } = {}): Promise<ModelsResponse> {
+    const endpoint = this.m365Endpoint()
+    if (endpoint?.protocol === 'substrate') {
+      options.signal?.throwIfAborted()
+      if (this.m365Runtime) {
+        const credential = await acquireM365Credential(this.m365Runtime)
+        if (credential.status === 'unavailable')
+          throw m365Unavailable(credential.cause)
+        setTargetAvailability(this.m365Runtime, { status: 'ready' })
+      }
+      return substrateCatalog(endpoint)
+    }
     try {
       const payload = await this.requestJson<unknown>(
         '/models',
@@ -548,8 +579,21 @@ export class CopilotClient {
     options?: {
       signal?: AbortSignal
       requestContext?: Partial<CapiRequestContext>
+      anthropicVersion?: string
+      sessionSeed?: string
     },
   ) {
+    const endpoint = this.m365Endpoint()
+    if (endpoint?.protocol === 'substrate') {
+      const { upstreamModel, body } = prepareSubstrateMessages(endpoint, payload)
+      const session = deriveSubstrateSessionId(options?.sessionSeed ?? options?.requestContext?.clientSessionId ?? payload.metadata?.user_id)
+      return this.requestStreamable('/messages', body, 'Failed to create messages', {
+        signal: options?.signal,
+        effectiveModel: payload.model,
+        buildHeaders: token => substrateHeaders(endpoint, token, upstreamModel, session, options?.anthropicVersion),
+        extraHeaders: anthropicBetaHeader ? { 'anthropic-beta': anthropicBetaHeader } : undefined,
+      })
+    }
     return this.requestStreamable(
       '/v1/messages',
       payload,
@@ -628,15 +672,17 @@ export function isNonStreamingResponse(
   return Object.hasOwn(response, 'choices')
 }
 
-/**
- * Wait for the shared on-demand refresh without making this request
- * uncancellable. The refresh keeps running for other waiters; only this
- * request's wait ends when its signal aborts.
- */
-async function waitForRefresh(
-  pending: Promise<boolean>,
+function m365Unavailable(cause: string): HTTPError {
+  return new HTTPError(503, {
+    error: { message: `The Microsoft 365 target is unavailable: ${cause}`, type: 'invalid_request_error' },
+  })
+}
+
+/** Cancel this request's wait without interrupting a shared refresh. */
+async function waitForRefresh<T>(
+  pending: Promise<T>,
   signal: AbortSignal | undefined,
-): Promise<boolean> {
+): Promise<T> {
   if (!signal)
     return pending
 
