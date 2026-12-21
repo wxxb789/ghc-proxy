@@ -208,7 +208,7 @@ transient retries, cooldowns, and queue drain scheduling, while
 normalization, `Retry-After` parsing, deadline signals, and effect recording.
 `clients/msc-auth.ts` owns WAM token acquisition, account listing, and interactive
 sign-in. `lib/provider-config.ts` resolves the gateway and credential identity;
-`clients/m365-substrate.ts` owns the static catalog and Substrate Messages contract.
+`clients/m365-sbt.ts` owns the static catalog and SBT Messages contract.
 
 ### `src/core/capi/` -- Copilot API Abstraction
 

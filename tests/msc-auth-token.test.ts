@@ -1,7 +1,7 @@
 import process from 'node:process'
 import { afterEach, expect, mock, test } from 'bun:test'
 
-import { getMscToken, listMscAccounts, MscAuthError, resetMscTokenCache, setMsalBrokerLoader, signInMscAccount } from '~/clients/msc-auth'
+import { getMscToken, listMscAccounts, MscAuthError, rejectMscToken, resetMscTokenCache, setMsalBrokerLoader, signInMscAccount } from '~/clients/msc-auth'
 import { BROKER_ACCOUNT, brokerResult, createTestBroker, LOKI } from './helpers/m365'
 
 afterEach(() => setMsalBrokerLoader())
@@ -77,4 +77,39 @@ test('does not poison later acquisitions when the optional broker fails to load'
   })
   await expect(getMscToken(LOKI)).rejects.toMatchObject({ name: 'MscAuthError', code: 'broker' })
   expect((await getMscToken(LOKI)).accessToken).toBe('test-token')
+})
+
+test('fails fast when broker re-issues a rejected token and evicts it from cache', async () => {
+  let calls = 0
+  setMsalBrokerLoader(async () => createTestBroker({
+    acquireTokenSilent: async ({ account }) => brokerResult(account, ++calls <= 2 ? 'bad-token' : 'good-token'),
+  }))
+  expect((await getMscToken(LOKI)).accessToken).toBe('bad-token')
+  await expect(getMscToken({ ...LOKI, forceRefresh: true, rejectedToken: 'bad-token' }))
+    .rejects
+    .toMatchObject({ name: 'MscAuthError', code: 'token' })
+  expect((await getMscToken(LOKI)).accessToken).toBe('good-token')
+  rejectMscToken('good-token')
+  calls = 2
+  await expect(getMscToken(LOKI)).rejects.toMatchObject({ name: 'MscAuthError', code: 'token' })
+})
+
+test('rejects tokens returned for a different account or tenant than requested', async () => {
+  const wrongAccount = { ...BROKER_ACCOUNT, homeAccountId: 'wrong.tenant', username: 'other@example.com' }
+  setMsalBrokerLoader(async () => createTestBroker({
+    acquireTokenSilent: async () => brokerResult(wrongAccount, 'wrong-account-token'),
+  }))
+  await expect(getMscToken({ ...LOKI, account: BROKER_ACCOUNT.homeAccountId }))
+    .rejects
+    .toMatchObject({ name: 'MscAuthError', code: 'accounts' })
+
+  setMsalBrokerLoader(async () => createTestBroker({
+    acquireTokenSilent: async ({ account }) => ({
+      ...brokerResult(account, 'wrong-tenant-token'),
+      tenantId: '99999999-9999-4999-8999-999999999999',
+    }),
+  }))
+  await expect(getMscToken(LOKI))
+    .rejects
+    .toMatchObject({ name: 'MscAuthError', code: 'accounts' })
 })

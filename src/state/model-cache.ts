@@ -41,6 +41,10 @@ const MODELS_BLOCKING_NATIVE_STRUCTURED_OUTPUT = new Set([
   'claude-sonnet-4.6',
 ])
 
+export function normalizeModelId(modelId: string): string {
+  return modelId.replaceAll('.', '-')
+}
+
 export class ModelCache {
   private models?: ModelsResponse
   private byId?: ReadonlyMap<string, Model>
@@ -54,7 +58,7 @@ export class ModelCache {
     const byNormalizedId = new Map<string, string>()
     for (const model of models.data) {
       byId.set(model.id, model)
-      const normalized = model.id.replaceAll('.', '-')
+      const normalized = normalizeModelId(model.id)
       if (!byNormalizedId.has(normalized)) {
         byNormalizedId.set(normalized, model.id)
       }
@@ -101,7 +105,7 @@ export class ModelCache {
       return undefined
     if (this.byId?.has(modelId))
       return modelId
-    return this.byNormalizedId?.get(modelId.replaceAll('.', '-'))
+    return this.byNormalizedId?.get(normalizeModelId(modelId))
   }
 
   getModelIds(): Array<string> {

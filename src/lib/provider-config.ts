@@ -20,11 +20,14 @@ const modelSchema = z.strictObject({
 
 const endpointSchema = z.strictObject({
   endpoint: m365EndpointSchema,
-  protocol: z.enum(['loki', 'substrate']),
+  protocol: z.enum(['loki', 'sbt']),
   clientId: z.guid(),
   scope: nonempty.regex(/^\S+$/, 'Specify a single OAuth scope.'),
   tenantId: z.guid(),
   serviceTier: headerValue.optional(),
+  scenarioGuid: z.guid().optional(),
+  stickyRoute: z.enum(['session', 'opt-out']).optional(),
+  sendModelInBody: z.boolean().optional(),
   taxonomy: z.strictObject({
     experience: headerValue.optional(),
     agent: headerValue.optional(),
@@ -54,8 +57,7 @@ export function resolveProviderConfigPath(cliPath?: string): string {
   return resolve(
     cliPath?.trim()
     || process.env.GHC_PROVIDER_CONFIG?.trim()
-    || PATHS.PROVIDER_CONFIG_PATH
-    || resolve(PATHS.APP_DIR, 'provider-config.json'),
+    || PATHS.PROVIDER_CONFIG_PATH,
   )
 }
 
@@ -81,7 +83,6 @@ export function loadProviderConfig(cliPath?: string): ProviderConfigState {
   }
 }
 
-/** Test hook: install an isolated config or restore lazy loading. */
 export function setProviderConfigForTests(config?: ProviderConfig): void {
   cached = config && { path: resolveProviderConfigPath(), config: providerConfigSchema.parse(config) }
 }

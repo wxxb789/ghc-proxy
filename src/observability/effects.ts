@@ -85,6 +85,10 @@ export const PROXY_EFFECT_DEFINITIONS = {
     category: 'Output',
     label: 'Messages output token limit lowered',
   },
+  'messages.beta_header_stripped_retry': {
+    category: 'Recovery',
+    label: 'Retried after stripping unsupported anthropic-beta header',
+  },
   'responses.function_apply_patch': {
     category: 'Tools',
     label: 'apply_patch converted to a function tool',

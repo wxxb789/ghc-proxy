@@ -59,7 +59,7 @@ export async function initializeM365Target(
 ): Promise<void> {
   const fetchCatalog = deps.fetchCatalog ?? fetchM365Models
 
-  const credential = await acquireM365Credential(runtime, deps.acquireToken)
+  const credential = await acquireM365Credential(runtime, { acquireToken: deps.acquireToken })
   if (credential.status === 'unavailable')
     return
 
@@ -67,7 +67,7 @@ export async function initializeM365Target(
     const endpoint = resolveM365ProviderEndpoint(runtime.auth.m365Endpoint)
     const catalog = await fetchCatalog(credential.accessToken, endpoint).catch(async (error: unknown) => {
       if (isM365CatalogAccessDenied(error) && error.status === 401) {
-        const refreshed = await acquireM365Credential(runtime, deps.acquireToken, true)
+        const refreshed = await acquireM365Credential(runtime, { acquireToken: deps.acquireToken, forceRefresh: true })
         if (refreshed.status === 'unavailable')
           throw new Error(refreshed.cause)
         return fetchCatalog(refreshed.accessToken, endpoint).catch(fallbackCatalog)

@@ -202,11 +202,14 @@ function createFallbackUpstreamError(
 function getDiagnosticHeaders(response: Response): Record<string, string> | undefined {
   const headerNames = [
     'retry-after',
+    'retry-after-ms',
+    'x-ms-throttle-scope',
     'x-ratelimit-limit',
     'x-ratelimit-remaining',
     'x-ratelimit-reset',
     'x-github-request-id',
     'x-request-id',
+    'request-id',
   ]
   const headers: Record<string, string> = {}
   for (const name of headerNames) {
@@ -218,17 +221,21 @@ function getDiagnosticHeaders(response: Response): Record<string, string> | unde
   return Object.keys(headers).length > 0 ? headers : undefined
 }
 
-export async function throwUpstreamError(message: string, response: Response): Promise<never> {
-  let rawText = ''
-  try {
-    rawText = await response.text()
-  }
-  catch (error) {
-    consola.debug('Upstream error body could not be read', {
-      status: response.status,
-      url: response.url,
-      error: error instanceof Error ? error.message : String(error),
-    })
+export async function throwUpstreamError(message: string, response: Response, rawText?: string): Promise<never> {
+  // The beta retry probe used to replay a synthetic response with no URL.
+  const url = rawText === undefined ? response.url : ''
+  if (rawText === undefined) {
+    try {
+      rawText = await response.text()
+    }
+    catch (error) {
+      rawText = ''
+      consola.debug('Upstream error body could not be read', {
+        status: response.status,
+        url,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
   let body: HTTPErrorBody
@@ -245,7 +252,7 @@ export async function throwUpstreamError(message: string, response: Response): P
     catch (error) {
       consola.debug('Upstream error body is not valid JSON', {
         status: response.status,
-        url: response.url,
+        url,
         error: error instanceof Error ? error.message : String(error),
         rawBody: previewBody(rawText),
       })
@@ -255,15 +262,24 @@ export async function throwUpstreamError(message: string, response: Response): P
   consola.error('Upstream error:', {
     status: response.status,
     statusText: response.statusText,
-    url: response.url,
+    url,
     body,
     rawBody: rawText ? previewBody(rawText) : '<empty>',
     headers: getDiagnosticHeaders(response),
   })
   const retryAfter = response.headers.get('retry-after')
+  const retryAfterMs = response.headers.get('retry-after-ms')
+  const requestId = response.headers.get('x-request-id') ?? response.headers.get('request-id')
+  const errorHeaders: Record<string, string> = {}
+  if (retryAfter)
+    errorHeaders['retry-after'] = retryAfter
+  if (retryAfterMs)
+    errorHeaders['retry-after-ms'] = retryAfterMs
+  if (requestId)
+    errorHeaders['x-request-id'] = requestId
   throw new HTTPError(
     response.status,
     body,
-    retryAfter ? { headers: { 'retry-after': retryAfter } } : undefined,
+    Object.keys(errorHeaders).length > 0 ? { headers: errorHeaders } : undefined,
   )
 }

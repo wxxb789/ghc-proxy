@@ -1,5 +1,6 @@
 import type { AccountInfo, AuthenticationResult, InteractiveRequest, SilentFlowRequest } from '@azure/msal-node'
 
+import { createHash } from 'node:crypto'
 import process from 'node:process'
 
 interface MscBrokerOptions {
@@ -12,6 +13,7 @@ export interface MscTokenOptions extends MscBrokerOptions {
   account?: string
   upn?: string
   forceRefresh?: boolean
+  rejectedToken?: string
 }
 
 export interface MscToken {
@@ -77,11 +79,60 @@ let brokerLoader = loadBroker
 const brokers = new Map<string, Promise<MsalBroker>>()
 const cachedTokens = new Map<string, MscToken>()
 const inflight = new Map<string, { forced: boolean, promise: Promise<MscToken> }>()
+const rejectedTokenDigests = new Map<string, number>()
 const REFRESH_SKEW_MS = 5 * 60 * 1000
+const REJECTED_TOKEN_TTL_MS = 10 * 60 * 1000
+const MAX_REJECTED_TOKENS = 256
+
+function tokenDigest(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+function pruneRejectedTokens(now = Date.now()): void {
+  for (const [digest, expiresAt] of rejectedTokenDigests) {
+    if (expiresAt <= now)
+      rejectedTokenDigests.delete(digest)
+  }
+  while (rejectedTokenDigests.size > MAX_REJECTED_TOKENS) {
+    const oldest = rejectedTokenDigests.keys().next().value
+    if (oldest === undefined)
+      break
+    rejectedTokenDigests.delete(oldest)
+  }
+}
+
+export function rejectMscToken(token: string): void {
+  if (!token)
+    return
+  const now = Date.now()
+  pruneRejectedTokens(now)
+  const digest = tokenDigest(token)
+  rejectedTokenDigests.delete(digest)
+  rejectedTokenDigests.set(digest, now + REJECTED_TOKEN_TTL_MS)
+  for (const [key, cached] of cachedTokens) {
+    if (cached.accessToken === token)
+      cachedTokens.delete(key)
+  }
+}
+
+function isRejectedToken(token: string): boolean {
+  if (rejectedTokenDigests.size === 0)
+    return false
+  const digest = tokenDigest(token)
+  const expiresAt = rejectedTokenDigests.get(digest)
+  if (expiresAt === undefined)
+    return false
+  if (expiresAt <= Date.now()) {
+    rejectedTokenDigests.delete(digest)
+    return false
+  }
+  return true
+}
 
 export function resetMscTokenCache(): void {
   cachedTokens.clear()
   inflight.clear()
+  rejectedTokenDigests.clear()
 }
 
 /** Test hook: replace native broker loading; omit the loader to restore it. */
@@ -165,36 +216,77 @@ export async function signInMscAccount(options: Pick<MscTokenOptions, 'clientId'
   }
 }
 
+function verifyReturnedIdentity(
+  options: MscTokenOptions,
+  selected: AccountInfo,
+  identity: AccountInfo,
+  returnedTenant: string,
+): void {
+  const selector = (options.account ?? options.upn)?.toLowerCase()
+  if (selector) {
+    const matchesId = options.account !== undefined
+      && identity.homeAccountId.toLowerCase() === selector
+    const matchesUpn = identity.username.toLowerCase() === selector
+    if (!matchesId && !matchesUpn) {
+      throw new MscAuthError('Windows broker returned a different account than selected. Check your account selection in Dashboard Accounts.', 'accounts')
+    }
+  }
+  else if (
+    selected.homeAccountId
+    && identity.homeAccountId
+    && identity.homeAccountId.toLowerCase() !== selected.homeAccountId.toLowerCase()
+  ) {
+    throw new MscAuthError('Windows broker returned a different account than selected. Check your account selection in Dashboard Accounts.', 'accounts')
+  }
+  if (
+    returnedTenant
+    && selected.tenantId
+    && selected.tenantId.toLowerCase() === options.tenantId.toLowerCase()
+    && returnedTenant.toLowerCase() !== options.tenantId.toLowerCase()
+  ) {
+    throw new MscAuthError('Windows broker returned a token for a different tenant than configured. Check your provider configuration.', 'accounts')
+  }
+}
+
 async function acquire(options: MscTokenOptions): Promise<MscToken> {
   const broker = await getBroker(options)
   const account = selectAccount(await getAccounts(broker), options)
+  let result: BrokerResult
   try {
-    const result = await broker.acquireTokenSilent({ account, scopes: [options.scope], forceRefresh: options.forceRefresh })
-    if (!result.accessToken || !result.expiresOn || !(result.expiresOn.getTime() > Date.now()))
-      throw new Error('WAM did not return a usable access token and expiry')
-    const identity = result.account ?? account
-    return {
-      accessToken: result.accessToken,
-      expiresOn: result.expiresOn,
-      tenant: result.tenantId || identity.tenantId,
-      username: identity.username,
-      homeAccountId: identity.homeAccountId,
-      environment: identity.environment,
-    }
+    result = await broker.acquireTokenSilent({ account, scopes: [options.scope], forceRefresh: options.forceRefresh })
   }
   catch (cause) {
     throw new MscAuthError('Windows broker could not acquire a token for the selected account. Check its gateway access and sign in again in Dashboard Accounts.', 'token', { cause })
   }
+  if (!result.accessToken || !result.expiresOn || !(result.expiresOn.getTime() > Date.now())) {
+    throw new MscAuthError('Windows broker could not acquire a token for the selected account. Check its gateway access and sign in again in Dashboard Accounts.', 'token')
+  }
+  if (isRejectedToken(result.accessToken)) {
+    throw new MscAuthError('Windows broker returned a token already rejected by the gateway. Check account/gateway authorization or sign in again in Dashboard Accounts.', 'token')
+  }
+  const identity = result.account ?? account
+  const tenant = result.tenantId || identity.tenantId
+  verifyReturnedIdentity(options, account, identity, tenant)
+  return {
+    accessToken: result.accessToken,
+    expiresOn: result.expiresOn,
+    tenant,
+    username: identity.username,
+    homeAccountId: identity.homeAccountId,
+    environment: identity.environment,
+  }
 }
 
 export async function getMscToken(options: MscTokenOptions): Promise<MscToken> {
+  if (options.rejectedToken)
+    rejectMscToken(options.rejectedToken)
   const key = JSON.stringify([options.clientId, options.scope, options.tenantId, options.account?.toLowerCase(), options.upn?.toLowerCase()])
   const pending = inflight.get(key)
   if (pending && (!options.forceRefresh || pending.forced))
     return pending.promise
 
   const cached = cachedTokens.get(key)
-  if (!options.forceRefresh && cached && cached.expiresOn.getTime() - Date.now() > REFRESH_SKEW_MS)
+  if (!options.forceRefresh && cached && cached.expiresOn.getTime() - Date.now() > REFRESH_SKEW_MS && !isRejectedToken(cached.accessToken))
     return cached
 
   cachedTokens.delete(key)

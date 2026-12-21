@@ -1,20 +1,19 @@
 import type { M365ProbeResponse, MscAccount } from '@contract'
 import type { FakeFetch, RouteHandler } from '../../test/fake-fetch.ts'
-import { render, screen, waitFor } from '@testing-library/svelte'
+import { render, screen, waitFor, within } from '@testing-library/svelte'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { removeTarget } from '../../lib/account-actions.svelte.ts'
+import ConfirmDialog from '../../components/ConfirmDialog.svelte'
 import { m365EndpointStatus, registerM365, saveM365Endpoint } from '../../lib/m365-actions.svelte.ts'
 import { applyM365State } from '../../lib/m365-load.svelte.ts'
 import { loadAllViews } from '../../lib/poller.svelte.ts'
 import { app, faults } from '../../lib/store.svelte.ts'
 import { createFakeFetch, jsonError } from '../../test/fake-fetch.ts'
+import { routingSummary } from '../../test/fixtures-accounts.ts'
 import { clearFaults, dashboardRoutes, m365Absent, m365Ready } from '../../test/fixtures.ts'
 import M365Panel from './M365Panel.svelte'
 
-vi.mock('../../lib/account-actions.svelte.ts', () => ({ removeTarget: vi.fn() }))
-
-const ENDPOINT_A = 'https://substrate.example.test/api/v1/llmapi'
+const ENDPOINT_A = 'https://sbt.example.test/api/v1/llmapi'
 const ENDPOINT_B = 'https://gateway.example.test/api/v1/llmapi'
 const broker: MscAccount = { upn: 'new@corp.com', homeAccountId: 'new-home-account-id-0001', environment: 'login.example.test', tenantId: 'test-tenant' }
 const other: MscAccount = { upn: 'old@corp.com', homeAccountId: 'old-home-account-id-0002', environment: 'login.example.test', tenantId: 'test-tenant' }
@@ -25,7 +24,7 @@ function probeResult(accounts: MscAccount[] = [], overrides: Partial<M365ProbeRe
 
 let fake: FakeFetch
 const byId = (id: string) => document.getElementById(id)!
-const posts = () => fake.log.filter(request => request.method !== 'GET').map(request => `${request.method} ${request.path}`)
+const mutations = () => fake.log.filter(request => request.method !== 'GET').map(request => `${request.method} ${request.path}`)
 
 function setup(routes: Record<string, RouteHandler> = {}) {
   fake = createFakeFetch(dashboardRoutes(routes))
@@ -33,7 +32,6 @@ function setup(routes: Record<string, RouteHandler> = {}) {
   return fake
 }
 
-/** Applies a state the way a load does, then renders the panel. */
 function renderWith(state = m365Ready(), probe: M365ProbeResponse | null = null) {
   app.m365.probe = probe
   applyM365State(state)
@@ -64,13 +62,11 @@ beforeEach(() => {
 describe('registered target (T:452-497)', () => {
   it('shows Ready., the client environment and the summary without the hostname', () => {
     renderWith()
-    // Resting "Ready." repeats the header tag: still announced, but visually hidden.
-    expect(byId('m365-status').textContent).toBe('Ready.')
-    expect(byId('m365-status')).toHaveClass('sr-only')
+    const status = screen.getAllByRole('status').find(element => element.textContent === 'Ready.')
+    expect(status).toHaveClass('sr-only')
     expect(byId('m365-client').textContent).toBe('ANTHROPIC_BASE_URL=http://m365.localhost:4141\nANTHROPIC_AUTH_TOKEN=dummy-token\nANTHROPIC_MODEL=claude-opus-5.5')
     expect(byId('m365-client')).toHaveAccessibleName('Client environment')
     expect(screen.getByRole('button', { name: 'Copy Client environment' })).toBeInTheDocument()
-    // Targets lists the same rows outside 409 mode.
     expect(document.getElementById('m365-routing')).toBeNull()
     expect(byId('m365-summary').textContent).toMatch(/^user@corp\.com · 2 models · token until \d\d:\d\d$/)
     expect(screen.getByRole('heading', { level: 2, name: 'M365 Copilot target' })).toHaveAttribute('id', 'm365-h')
@@ -95,16 +91,21 @@ describe('registered target (T:452-497)', () => {
     expect(byId('m365-active').querySelector('.callout')).toHaveTextContent('Token expired')
   })
 
-  it('removes through the shared flow, and explains when it cannot', async () => {
+  it('removes the M365 target only after confirming', async () => {
     const user = userEvent.setup()
+    setup({ 'DELETE /dashboard/api/accounts/m365': () => routingSummary() })
     renderWith()
-    // Refresh sits with the broker select; Remove sits in its own footer after the setup flow.
+    render(ConfirmDialog)
     expect(byId('m365-form')).toContainElement(screen.getByRole('button', { name: 'Refresh broker accounts' }))
     const remove = screen.getByRole('button', { name: 'Remove M365 target' })
     expect(byId('m365-active')).not.toContainElement(remove)
     expect(remove.closest('.danger-zone')).not.toBeNull()
     await user.click(remove)
-    expect(removeTarget).toHaveBeenCalledWith({ name: 'm365', hostname: 'm365.localhost' })
+    const dialog = await screen.findByRole('dialog', { name: 'Remove m365' })
+    expect(mutations()).toEqual([])
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(remove).not.toBeInTheDocument())
+    expect(mutations()).toEqual(['DELETE /dashboard/api/accounts/m365'])
   })
 
   it.each([
@@ -113,12 +114,14 @@ describe('registered target (T:452-497)', () => {
   ])('keeps Remove M365 target aria-disabled with a visible reason', async (routing, reason) => {
     const user = userEvent.setup()
     renderWith(m365Ready({ routing }))
+    render(ConfirmDialog)
     const button = screen.getByRole('button', { name: 'Remove M365 target' })
     expect(button).toHaveAttribute('aria-disabled', 'true')
     expect(button).toHaveAccessibleDescription(reason)
     expect(screen.getByText(reason)).toBeVisible()
     await user.click(button)
-    expect(removeTarget).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mutations()).toEqual([])
   })
 
   it('keeps a failed hostname save dirty, and reseeds only after success (quirk 8)', async () => {
@@ -153,7 +156,6 @@ describe('registered target (T:452-497)', () => {
     setup({ 'POST /dashboard/api/m365/account': () => m365Ready() })
     renderWith(m365Ready(), probeResult([broker]))
     const select = byId('m365-account') as HTMLSelectElement
-    // The registered account is prepended because the probe does not list it.
     expect(Array.from(select.options, option => option.value)).toEqual(['home-account-id-1234567890', broker.homeAccountId])
     expect(select.value).toBe('home-account-id-1234567890')
     await user.selectOptions(select, broker.homeAccountId)
@@ -180,7 +182,7 @@ describe('upstream endpoint', () => {
     const pending = start()
     await compete()
     await waitFor(() => expect(byId('m365-register')).toBeDisabled())
-    expect(posts()).toEqual([`POST /dashboard/api/m365/${path}`])
+    expect(mutations()).toEqual([`POST /dashboard/api/m365/${path}`])
     for (const id of ['m365-endpoint', 'm365-endpoint-save'])
       expect(byId(id)).toBeDisabled()
     for (const id of ['m365-endpoint-save', 'm365-register'])
@@ -190,7 +192,7 @@ describe('upstream endpoint', () => {
     await waitFor(() => expect(byId('m365-endpoint')).toBeEnabled())
     expect(byId('m365-register')).toBeEnabled()
     expect(byId(busyId)).not.toHaveAttribute('aria-busy')
-    expect(posts()).toEqual(path === 'endpoint' ? ['POST /dashboard/api/m365/endpoint', 'POST /dashboard/api/m365/probe'] : ['POST /dashboard/api/m365/register'])
+    expect(mutations()).toEqual(path === 'endpoint' ? ['POST /dashboard/api/m365/endpoint', 'POST /dashboard/api/m365/probe'] : ['POST /dashboard/api/m365/register'])
   })
 
   it('only offers configured endpoints and reloads accounts after saving', async () => {
@@ -211,7 +213,7 @@ describe('upstream endpoint', () => {
     await user.click(screen.getByRole('button', { name: 'Use endpoint' }))
     await waitFor(() => expect(byId('m365-endpoint-status').textContent).toBe(`Saved upstream endpoint: ${ENDPOINT_B}`))
     expect(fake.log.find(entry => entry.path === '/dashboard/api/m365/endpoint')?.body).toEqual({ endpoint: ENDPOINT_B })
-    expect(posts()).toEqual(['POST /dashboard/api/m365/endpoint', 'POST /dashboard/api/m365/probe'])
+    expect(mutations()).toEqual(['POST /dashboard/api/m365/endpoint', 'POST /dashboard/api/m365/probe'])
     expect(select.value).toBe(ENDPOINT_B)
   })
 
@@ -265,7 +267,7 @@ describe('not added', () => {
     await user.click(screen.getByRole('button', { name: 'Sign in another M365 account' }))
     await waitFor(() => expect(byId('m365-readiness').textContent)
       .toBe('Signed in as new@corp.com. Select Add M365 target or Use this account to apply it.'))
-    expect(posts()).toEqual(['POST /dashboard/api/m365/sign-in', 'POST /dashboard/api/m365/probe'])
+    expect(mutations()).toEqual(['POST /dashboard/api/m365/sign-in', 'POST /dashboard/api/m365/probe'])
     expect(fake.log[0]!.body).toEqual({ upn: 'new@corp.com' })
     expect(app.m365.drafts.registerAccount).toBe(broker.homeAccountId)
     expect(app.m365.drafts.account).toBe(broker.homeAccountId)
@@ -281,7 +283,6 @@ describe('not added', () => {
     await waitFor(() => expect(byId('m365-readiness').querySelectorAll('li')).toHaveLength(4))
     const lines = Array.from(byId('m365-readiness').querySelectorAll('li'), item => item.textContent)
     expect(lines).toEqual(['Windows platform: required', 'Windows account broker: unavailable', 'Broker accounts: 0', 'Windows is required.'])
-    // Every line starts with an 8 px mark: a lamp, or an empty slot for a toneless line.
     for (const item of byId('m365-readiness').querySelectorAll('li'))
       expect(item.firstElementChild).toHaveClass(item.textContent === 'Broker accounts: 0' ? 'lamp-slot' : 'lamp')
     expect(screen.getByRole('button', { name: 'Sign in another M365 account' })).toBeDisabled()

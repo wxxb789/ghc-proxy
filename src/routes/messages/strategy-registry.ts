@@ -37,25 +37,11 @@ export interface StrategyContext {
   modelMapping: ModelMappingInfo
 }
 
-// Structured output is served natively when the model advertises
-// `structured_outputs` and the format carries nothing native drops — probed
-// 2026-07-26 (`scripts/probes/messages/output-format.ts`): 6 of 8 Messages
-// models return 200 for a bare `{ type, schema }`. The two that fail
-// (claude-opus-4.7, claude-sonnet-4.6) fail on a Vertex organization policy
-// rather than a protocol limit — they advertise the capability, so
-// `supportsStructuredOutputs` excludes them by ID rather than by flag.
-//
-// `supportsOutputConfig` is a separate gate: `sanitizeOutputConfig` deletes
-// the whole `output_config` for models in `MODELS_REJECTING_OUTPUT_CONFIG`,
-// format included, so native Messages cannot serve a schema there even when
-// the model advertises `structured_outputs`. Keep this predicate and the
-// sanitizer in agreement; the Dashboard projects both through
-// `canServeMessagesOutputFormat`.
-function isActiveSubstrateTarget(): boolean {
+function isActiveSbtTarget(): boolean {
   if (authStore.upstream !== 'm365')
     return false
   try {
-    return resolveM365ProviderEndpoint(authStore.m365Endpoint).protocol === 'substrate'
+    return resolveM365ProviderEndpoint(authStore.m365Endpoint).protocol === 'sbt'
   }
   catch {
     return false
@@ -66,7 +52,7 @@ function canUseNativeMessages(
   model: Model | undefined,
   payload?: AnthropicMessagesPayload,
 ): boolean {
-  if (isActiveSubstrateTarget())
+  if (isActiveSbtTarget())
     return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
   return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
     && (!hasOutputConfigFormat(payload)
@@ -95,13 +81,7 @@ const BARE_OUTPUT_FORMAT_PROBE: AnthropicMessagesPayload = {
   output_config: { format: { type: 'json_schema', schema: { type: 'object' } } },
 }
 
-/**
- * Whether `/v1/messages` serves a bare `output_config.format` (`{ type, schema }`)
- * for this model: the Chat Completions fallback rejects every format. A format
- * carrying `description` or `strict` additionally keeps native Messages out, so
- * a native-only model can still reject one — a payload-dependent case this
- * per-model answer does not cover.
- */
+/** Checks a bare `output_config.format` (`{ type, schema }`), not every payload shape. */
 export function canServeMessagesOutputFormat(model: Model | undefined): boolean {
   const strategy = resolveMessagesStrategyName(model, BARE_OUTPUT_FORMAT_PROBE)
   return strategy === 'native-messages' || strategy === 'responses-api'
@@ -111,10 +91,8 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
   name: 'native-messages',
   canHandle: (model, ctx) => resolveMessagesStrategyName(model, ctx?.anthropicPayload) === 'native-messages',
   async execute(ctx) {
-    // Substrate normalizes thinking from its own model catalog, not the
-    // GitHub/Loki native Messages capability rules.
-    const substrate = ctx.copilotClient.usesSubstrateMessages()
-    if (!substrate && convertEnabledThinkingToAdaptive(ctx.anthropicPayload, ctx.selectedModel))
+    const usesSbtCatalogRules = ctx.copilotClient.usesSbtMessages()
+    if (!usesSbtCatalogRules && convertEnabledThinkingToAdaptive(ctx.anthropicPayload, ctx.selectedModel))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.thinking_adapted')
     const filteredThinkingBlocks = filterThinkingBlocksForNativeMessages(ctx.anthropicPayload)
     if (filteredThinkingBlocks > 0) {
@@ -124,9 +102,9 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
         filteredThinkingBlocks,
       )
     }
-    if (!substrate && sanitizeOutputConfig(ctx.anthropicPayload, ctx.selectedModel))
+    if (!usesSbtCatalogRules && sanitizeOutputConfig(ctx.anthropicPayload, ctx.selectedModel))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.output_config_sanitized')
-    if (!substrate && reduceOutputFormatForNativeMessages(ctx.anthropicPayload))
+    if (!usesSbtCatalogRules && reduceOutputFormatForNativeMessages(ctx.anthropicPayload))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.output_format_reduced')
     if (sanitizeExclusiveSamplingParams(ctx.anthropicPayload))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.sampling_filtered')
@@ -149,7 +127,9 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
         signal: ctx.upstreamSignal.signal,
         requestContext: ctx.requestContext,
         anthropicVersion: ctx.headers.get('anthropic-version')?.trim() || undefined,
-        sessionSeed: ctx.headers.get('x-session-id') || ctx.headers.get('x-conversation-id') || undefined,
+        sessionSeed: ctx.headers.get('x-session-id') || ctx.headers.get('x-claude-code-session-id') || ctx.headers.get('x-conversation-id') || undefined,
+        interactionId: ctx.headers.get('x-interactionid') || ctx.headers.get('x-claude-code-prompt-id') || undefined,
+        correlationVector: ctx.headers.get('x-cv') || undefined,
       },
     )
     return await runStrategy(strategy, ctx.upstreamSignal, {

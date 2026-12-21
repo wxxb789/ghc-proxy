@@ -113,8 +113,8 @@ export function m365Absent(overrides: Partial<M365Response> = {}): M365Response 
   return {
     ...envelope,
     registered: false,
-    endpoint: 'https://substrate.example.test/api/v1/llmapi',
-    endpoints: ['https://substrate.example.test/api/v1/llmapi'],
+    endpoint: 'https://sbt.example.test/api/v1/llmapi',
+    endpoints: ['https://sbt.example.test/api/v1/llmapi'],
     modelCount: 0,
     models: [],
     routing: [],

@@ -31,6 +31,7 @@ import {
   formatNextRetryAt,
   formatRequestContext,
   formatRetryAfter,
+  getServerRetryDelay,
   LocalModelCooldownError,
   mergeDefinedQueueOptions,
   normalizeQueueOptions,
@@ -704,12 +705,7 @@ export class UpstreamRequestQueue {
     attempt: number,
     recovery: UpstreamRecoveryRecord,
   ): RetryDelay {
-    const retryAfterMs = parseRetryAfterMs(response.headers, this.wallNow())
-    const retryAfter = response.headers.get('retry-after') ?? undefined
-    if (retryAfterMs !== undefined) {
-      return { delayMs: retryAfterMs, source: 'retry-after', retryAfter }
-    }
-    return {
+    return getServerRetryDelay(response, this.wallNow()) ?? {
       delayMs: this.getBackoffDelay(attempt, this.remainingBudget(recovery)),
       source: 'backoff',
     }
@@ -819,7 +815,7 @@ export class UpstreamRequestQueue {
     }
     return {
       response: retryDelay
-        ? ensureRetryAfter(response, retryDelay.retryAfter ?? formatRetryAfter(retryDelay.delayMs))
+        ? ensureRetryAfter(response, retryDelay.retryAfter ?? formatRetryAfter(retryDelay.delayMs), retryDelay.delayMs)
         : response,
       release: lease.release,
       recovery,

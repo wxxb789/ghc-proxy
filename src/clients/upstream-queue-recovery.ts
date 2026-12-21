@@ -216,16 +216,52 @@ export function discardResponse(response: Response): void {
   try {
     void response.body?.cancel().catch(() => {})
   }
-  catch {
-    // Cleanup is best effort; the causal upstream outcome remains authoritative.
-  }
+  catch {}
 }
 
-export function ensureRetryAfter(response: Response, retryAfter: string): Response {
-  if (response.headers.get('retry-after') === retryAfter)
+const USER_THROTTLE_FLOOR_MS = 300_000
+
+function isUserThrottleResponse(response: Response): boolean {
+  return response.status === 429
+    && response.headers.get('x-ms-throttle-scope')?.trim().toLowerCase() === 'user'
+}
+
+export function getServerRetryDelay(response: Response, now: number): { delayMs: number, retryAfter: string, source: 'retry-after' } | undefined {
+  const delayMs = parseRetryAfterMs(response.headers, now)
+  if (isUserThrottleResponse(response) && (delayMs === undefined || delayMs < USER_THROTTLE_FLOOR_MS)) {
+    return {
+      delayMs: USER_THROTTLE_FLOOR_MS,
+      retryAfter: formatRetryAfter(USER_THROTTLE_FLOOR_MS),
+      source: 'retry-after',
+    }
+  }
+  if (delayMs !== undefined)
+    return { delayMs, retryAfter: response.headers.get('retry-after')!, source: 'retry-after' }
+}
+
+export function applyUserThrottleFloor(response: Response, now = Date.now()): Response {
+  if (!isUserThrottleResponse(response))
     return response
+  const { delayMs, retryAfter } = getServerRetryDelay(response, now)!
+  return ensureRetryAfter(response, retryAfter, delayMs)
+}
+
+export function ensureRetryAfter(response: Response, retryAfter: string, delayMs: number): Response {
+  const needsRequestId = !response.headers.has('x-request-id') && response.headers.has('request-id')
+  const expectedMs = isUserThrottleResponse(response) ? String(delayMs) : undefined
+  if (
+    response.headers.get('retry-after') === retryAfter
+    && (!expectedMs || response.headers.get('retry-after-ms') === expectedMs)
+    && !needsRequestId
+  ) {
+    return response
+  }
   const headers = new Headers(response.headers)
   headers.set('retry-after', retryAfter)
+  if (expectedMs)
+    headers.set('retry-after-ms', expectedMs)
+  if (needsRequestId)
+    headers.set('x-request-id', response.headers.get('request-id')!)
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

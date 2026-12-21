@@ -1,5 +1,5 @@
 import type { CopilotClient } from '~/clients'
-import type { CapiRequestContext } from '~/core/capi'
+import type { CreateMessagesOptions } from '~/clients/copilot-client'
 import type { ExecutionStrategy } from '~/lib/execution-strategy'
 import type {
   AnthropicAssistantContentBlock,
@@ -106,12 +106,7 @@ export function createNativeMessagesStrategy(
   copilotClient: CopilotClient,
   payload: AnthropicMessagesPayload,
   anthropicBetaHeader: string | undefined,
-  options: {
-    signal: AbortSignal
-    requestContext: Partial<CapiRequestContext>
-    anthropicVersion?: string
-    sessionSeed?: string
-  },
+  options: CreateMessagesOptions & Required<Pick<CreateMessagesOptions, 'signal' | 'requestContext'>>,
 ): ExecutionStrategy<NativeMessagesResult, MessagesStreamChunk> {
   const sanitizedPayload = sanitizeNativeMessagesPayloadForCopilot(payload)
 

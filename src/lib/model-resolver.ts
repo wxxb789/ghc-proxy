@@ -1,6 +1,6 @@
 import process from 'node:process'
 
-import { M365_FALLBACKS } from '~/clients/m365-upstream'
+import { M365_FALLBACKS, m365FallbackFor } from '~/clients/m365-upstream'
 import { authStore, modelCache } from '~/state'
 
 import { getCachedConfig } from './config'
@@ -51,16 +51,17 @@ export function getModelFallbackConfig(
   }
 }
 
-/**
- * The family fallbacks requests on the current target actually get. The M365
- * gateway rejects the GitHub defaults and ignores `MODEL_FALLBACK_*` and
- * `modelFallback`, so it always maps onto its own catalog — the same table
- * `rewriteModel` applies before strategy selection. Every reader (Messages
- * Chat Completions translation, startup banner, Dashboard) goes through here.
- */
 export function getEffectiveModelFallbackConfig(): ModelFallbackConfig {
-  if (authStore.upstream === 'm365')
-    return M365_FALLBACKS
+  if (authStore.upstream === 'm365') {
+    const knownIds = modelCache.getModelIds()
+    if (knownIds.length === 0)
+      return M365_FALLBACKS
+    return {
+      claudeOpus: m365FallbackFor('claude-opus-_', knownIds) ?? M365_FALLBACKS.claudeOpus,
+      claudeSonnet: m365FallbackFor('claude-sonnet-_', knownIds) ?? M365_FALLBACKS.claudeSonnet,
+      claudeHaiku: m365FallbackFor('claude-haiku-_', knownIds) ?? M365_FALLBACKS.claudeHaiku,
+    }
+  }
   return getModelFallbackConfig(modelCache.getModelIdSet())
 }
 
