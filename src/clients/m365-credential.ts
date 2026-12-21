@@ -26,6 +26,7 @@ export async function acquireM365Credential(
   runtime: AccountRuntime,
   acquireToken: typeof getMscToken = getMscToken,
   forceRefresh = false,
+  rejectedToken?: string,
 ): Promise<M365CredentialResult> {
   try {
     const { clientId, scope, tenantId } = resolveM365ProviderEndpoint(runtime.auth.m365Endpoint)
@@ -36,6 +37,7 @@ export async function acquireM365Credential(
       account: runtime.auth.mscAuthAccount,
       upn: runtime.auth.mscAuthUpn,
       forceRefresh,
+      rejectedToken,
     })
     runtime.auth.copilotToken = credential.accessToken
     runtime.auth.copilotTokenExpiresAt = credential.expiresOn.getTime()

@@ -10,10 +10,10 @@ export const LOKI: M365ProviderEndpointConfig = {
   tenantId: '00000000-0000-4000-8000-000000000002',
 }
 
-export const SUBSTRATE: M365ProviderEndpointConfig = {
+export const SBT: M365ProviderEndpointConfig = {
   ...LOKI,
-  endpoint: 'https://substrate.example.test/api/v1/llmapi',
-  protocol: 'substrate',
+  endpoint: 'https://sbt.example.test/api/v1/llmapi',
+  protocol: 'sbt',
   clientId: '00000000-0000-4000-8000-000000000003',
   scope: 'api://sample/.default',
   tenantId: '00000000-0000-4000-8000-000000000004',

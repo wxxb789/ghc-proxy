@@ -301,7 +301,7 @@ export interface M365RoutingRow {
 export interface M365DashboardState {
   registered: boolean
   endpoint?: string
-  protocol?: 'loki' | 'substrate'
+  protocol?: 'loki' | 'sbt'
   endpoints: string[]
   hostname?: string
   account?: string

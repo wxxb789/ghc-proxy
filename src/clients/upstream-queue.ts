@@ -31,6 +31,7 @@ import {
   formatNextRetryAt,
   formatRequestContext,
   formatRetryAfter,
+  isUserThrottleResponse,
   LocalModelCooldownError,
   mergeDefinedQueueOptions,
   normalizeQueueOptions,
@@ -38,6 +39,7 @@ import {
   recordRecoveryEffect,
   RecoveryBudgetError,
   TerminalUpstreamRecoveryError,
+  USER_THROTTLE_FLOOR_MS,
 } from './upstream-queue-recovery'
 
 export type {
@@ -706,6 +708,17 @@ export class UpstreamRequestQueue {
   ): RetryDelay {
     const retryAfterMs = parseRetryAfterMs(response.headers, this.wallNow())
     const retryAfter = response.headers.get('retry-after') ?? undefined
+    if (isUserThrottleResponse(response)) {
+      const flooredMs = Math.max(retryAfterMs ?? 0, USER_THROTTLE_FLOOR_MS)
+      const flooredSeconds = formatRetryAfter(flooredMs)
+      return {
+        delayMs: flooredMs,
+        source: 'retry-after',
+        retryAfter: retryAfterMs !== undefined && retryAfterMs >= USER_THROTTLE_FLOOR_MS
+          ? retryAfter
+          : flooredSeconds,
+      }
+    }
     if (retryAfterMs !== undefined) {
       return { delayMs: retryAfterMs, source: 'retry-after', retryAfter }
     }
@@ -819,7 +832,7 @@ export class UpstreamRequestQueue {
     }
     return {
       response: retryDelay
-        ? ensureRetryAfter(response, retryDelay.retryAfter ?? formatRetryAfter(retryDelay.delayMs))
+        ? ensureRetryAfter(response, retryDelay.retryAfter ?? formatRetryAfter(retryDelay.delayMs), retryDelay.delayMs)
         : response,
       release: lease.release,
       recovery,

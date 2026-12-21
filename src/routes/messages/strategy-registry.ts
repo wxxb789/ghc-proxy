@@ -51,11 +51,11 @@ export interface StrategyContext {
 // the model advertises `structured_outputs`. Keep this predicate and the
 // sanitizer in agreement; the Dashboard projects both through
 // `canServeMessagesOutputFormat`.
-function isActiveSubstrateTarget(): boolean {
+function isActiveSbtTarget(): boolean {
   if (authStore.upstream !== 'm365')
     return false
   try {
-    return resolveM365ProviderEndpoint(authStore.m365Endpoint).protocol === 'substrate'
+    return resolveM365ProviderEndpoint(authStore.m365Endpoint).protocol === 'sbt'
   }
   catch {
     return false
@@ -66,7 +66,7 @@ function canUseNativeMessages(
   model: Model | undefined,
   payload?: AnthropicMessagesPayload,
 ): boolean {
-  if (isActiveSubstrateTarget())
+  if (isActiveSbtTarget())
     return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
   return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
     && (!hasOutputConfigFormat(payload)
@@ -111,10 +111,10 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
   name: 'native-messages',
   canHandle: (model, ctx) => resolveMessagesStrategyName(model, ctx?.anthropicPayload) === 'native-messages',
   async execute(ctx) {
-    // Substrate normalizes thinking from its own model catalog, not the
+    // SBT normalizes thinking from its own model catalog, not the
     // GitHub/Loki native Messages capability rules.
-    const substrate = ctx.copilotClient.usesSubstrateMessages()
-    if (!substrate && convertEnabledThinkingToAdaptive(ctx.anthropicPayload, ctx.selectedModel))
+    const sbt = ctx.copilotClient.usesSbtMessages()
+    if (!sbt && convertEnabledThinkingToAdaptive(ctx.anthropicPayload, ctx.selectedModel))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.thinking_adapted')
     const filteredThinkingBlocks = filterThinkingBlocksForNativeMessages(ctx.anthropicPayload)
     if (filteredThinkingBlocks > 0) {
@@ -124,9 +124,9 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
         filteredThinkingBlocks,
       )
     }
-    if (!substrate && sanitizeOutputConfig(ctx.anthropicPayload, ctx.selectedModel))
+    if (!sbt && sanitizeOutputConfig(ctx.anthropicPayload, ctx.selectedModel))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.output_config_sanitized')
-    if (!substrate && reduceOutputFormatForNativeMessages(ctx.anthropicPayload))
+    if (!sbt && reduceOutputFormatForNativeMessages(ctx.anthropicPayload))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.output_format_reduced')
     if (sanitizeExclusiveSamplingParams(ctx.anthropicPayload))
       runtimeStore.requests.recordEffect(ctx.requestId, 'messages.sampling_filtered')
@@ -149,7 +149,9 @@ const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
         signal: ctx.upstreamSignal.signal,
         requestContext: ctx.requestContext,
         anthropicVersion: ctx.headers.get('anthropic-version')?.trim() || undefined,
-        sessionSeed: ctx.headers.get('x-session-id') || ctx.headers.get('x-conversation-id') || undefined,
+        sessionSeed: ctx.headers.get('x-session-id') || ctx.headers.get('x-claude-code-session-id') || ctx.headers.get('x-conversation-id') || undefined,
+        interactionId: ctx.headers.get('x-interactionid') || ctx.headers.get('x-claude-code-prompt-id') || undefined,
+        correlationVector: ctx.headers.get('x-cv') || undefined,
       },
     )
     return await runStrategy(strategy, ctx.upstreamSignal, {

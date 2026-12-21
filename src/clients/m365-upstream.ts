@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 
 import { HTTPError } from '~/lib/error'
 import { MESSAGES_ENDPOINT, RESPONSES_ENDPOINT } from '~/state/model-cache'
-import { substrateCatalog } from './m365-substrate'
+import { sbtCatalog } from './m365-sbt'
 
 const M365_ANTHROPIC_VERSION = '2023-06-01'
 const M365_API_VERSION = '2026-10-16'
@@ -153,8 +153,8 @@ export async function fetchM365Models(
   endpoint: M365ProviderEndpointConfig,
   fetchImpl: (input: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<ModelsResponse> {
-  if (endpoint.protocol === 'substrate')
-    return substrateCatalog(endpoint)
+  if (endpoint.protocol === 'sbt')
+    return sbtCatalog(endpoint)
   const response = await fetchImpl(`${endpoint.endpoint}/models`, {
     method: 'GET',
     headers: m365Headers(token),
@@ -189,7 +189,16 @@ export function m365FallbackFor(modelId: string, knownModelIds: ReadonlyArray<st
     return undefined
   }
   const family = FALLBACK_BY_FAMILY.find(entry => modelId.startsWith(entry.prefix))
-  return family ? M365_FALLBACKS[family.key] : undefined
+  if (!family) {
+    return undefined
+  }
+  const preferred = M365_FALLBACKS[family.key]
+  if (knownModelIds.length === 0 || knownModelIds.includes(preferred)) {
+    return preferred
+  }
+  const normalizedPreferred = preferred.replaceAll('.', '-')
+  return knownModelIds.find(id => id.replaceAll('.', '-') === normalizedPreferred)
+    ?? knownModelIds.find(id => id.startsWith(family.prefix))
 }
 
 export const M365_MODELS: ModelsResponse = {

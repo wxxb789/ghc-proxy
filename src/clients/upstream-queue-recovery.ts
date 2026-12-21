@@ -221,11 +221,43 @@ export function discardResponse(response: Response): void {
   }
 }
 
-export function ensureRetryAfter(response: Response, retryAfter: string): Response {
-  if (response.headers.get('retry-after') === retryAfter)
+export const USER_THROTTLE_FLOOR_MS = 300_000
+
+export function isUserThrottleResponse(response: Response): boolean {
+  return response.status === 429
+    && response.headers.get('x-ms-throttle-scope')?.trim().toLowerCase() === 'user'
+}
+
+export function applyUserThrottleFloor(response: Response, now = Date.now()): Response {
+  if (!isUserThrottleResponse(response))
     return response
+  const parsedMs = parseRetryAfterMs(response.headers, now)
+  const flooredMs = Math.max(parsedMs ?? 0, USER_THROTTLE_FLOOR_MS)
+  const retryAfter = parsedMs !== undefined && parsedMs >= USER_THROTTLE_FLOOR_MS
+    ? response.headers.get('retry-after')!
+    : formatRetryAfter(flooredMs)
+  return ensureRetryAfter(response, retryAfter, flooredMs)
+}
+
+export function ensureRetryAfter(response: Response, retryAfter: string, retryAfterMs?: number): Response {
+  const throttleUser = isUserThrottleResponse(response)
+  const needsRequestId = !response.headers.has('x-request-id') && response.headers.has('request-id')
+  const expectedMs = throttleUser
+    ? String(retryAfterMs ?? Math.max(0, Number(retryAfter) * 1_000))
+    : undefined
+  if (
+    response.headers.get('retry-after') === retryAfter
+    && (!expectedMs || response.headers.get('retry-after-ms') === expectedMs)
+    && !needsRequestId
+  ) {
+    return response
+  }
   const headers = new Headers(response.headers)
   headers.set('retry-after', retryAfter)
+  if (expectedMs)
+    headers.set('retry-after-ms', expectedMs)
+  if (needsRequestId)
+    headers.set('x-request-id', response.headers.get('request-id')!)
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

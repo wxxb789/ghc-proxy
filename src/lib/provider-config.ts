@@ -20,11 +20,14 @@ const modelSchema = z.strictObject({
 
 const endpointSchema = z.strictObject({
   endpoint: m365EndpointSchema,
-  protocol: z.enum(['loki', 'substrate']),
+  protocol: z.enum(['loki', 'sbt']),
   clientId: z.guid(),
   scope: nonempty.regex(/^\S+$/, 'Specify a single OAuth scope.'),
   tenantId: z.guid(),
   serviceTier: headerValue.optional(),
+  scenarioGuid: z.guid().optional(),
+  stickyRoute: z.enum(['session', 'opt-out']).optional(),
+  sendModelInBody: z.boolean().optional(),
   taxonomy: z.strictObject({
     experience: headerValue.optional(),
     agent: headerValue.optional(),

@@ -14,7 +14,7 @@ import M365Panel from './M365Panel.svelte'
 
 vi.mock('../../lib/account-actions.svelte.ts', () => ({ removeTarget: vi.fn() }))
 
-const ENDPOINT_A = 'https://substrate.example.test/api/v1/llmapi'
+const ENDPOINT_A = 'https://sbt.example.test/api/v1/llmapi'
 const ENDPOINT_B = 'https://gateway.example.test/api/v1/llmapi'
 const broker: MscAccount = { upn: 'new@corp.com', homeAccountId: 'new-home-account-id-0001', environment: 'login.example.test', tenantId: 'test-tenant' }
 const other: MscAccount = { upn: 'old@corp.com', homeAccountId: 'old-home-account-id-0002', environment: 'login.example.test', tenantId: 'test-tenant' }

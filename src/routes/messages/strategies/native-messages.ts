@@ -111,6 +111,8 @@ export function createNativeMessagesStrategy(
     requestContext: Partial<CapiRequestContext>
     anthropicVersion?: string
     sessionSeed?: string
+    interactionId?: string
+    correlationVector?: string
   },
 ): ExecutionStrategy<NativeMessagesResult, MessagesStreamChunk> {
   const sanitizedPayload = sanitizeNativeMessagesPayloadForCopilot(payload)

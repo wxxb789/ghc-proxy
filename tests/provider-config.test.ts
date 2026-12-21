@@ -8,7 +8,7 @@ import { createTargetRuntime, initializeM365Target } from '~/accounts/target-run
 import { PATHS } from '~/lib/paths'
 import { loadProviderConfig, providerConfigSchema, resolveM365ProviderEndpoint, resolveProviderConfigPath, setProviderConfigForTests } from '~/lib/provider-config'
 import { getTargetAvailability } from '~/state/account-runtime'
-import { LOKI, SUBSTRATE } from './helpers/m365'
+import { LOKI, SBT } from './helpers/m365'
 
 afterEach(() => setProviderConfigForTests())
 
@@ -22,12 +22,12 @@ test('uses CLI then environment then default path, caches the selected file, and
     expect(resolveProviderConfigPath()).toBe(PATHS.PROVIDER_CONFIG_PATH)
     process.env.GHC_PROVIDER_CONFIG = env
     writeFileSync(env, JSON.stringify({ m365: { endpoints: [LOKI] } }))
-    writeFileSync(cli, JSON.stringify({ m365: { endpoints: [LOKI, SUBSTRATE], defaultEndpoint: `${SUBSTRATE.endpoint}/` } }))
+    writeFileSync(cli, JSON.stringify({ m365: { endpoints: [LOKI, SBT], defaultEndpoint: `${SBT.endpoint}/` } }))
     expect(loadProviderConfig().path).toBe(env)
     expect(resolveM365ProviderEndpoint()).toEqual(LOKI)
     expect(loadProviderConfig(cli).path).toBe(cli)
     rmSync(cli)
-    expect(resolveM365ProviderEndpoint()).toEqual(SUBSTRATE)
+    expect(resolveM365ProviderEndpoint()).toEqual(SBT)
     expect(resolveM365ProviderEndpoint(LOKI.endpoint)).toEqual(LOKI)
     expect(() => resolveM365ProviderEndpoint('https://outside.example.test')).toThrow('not configured')
   }
@@ -45,11 +45,12 @@ test.each(['http://host.example.test', 'https://user:pass@host.example.test', 'h
 })
 
 test.each([
-  { m365: { endpoints: [LOKI], defaultEndpoint: SUBSTRATE.endpoint } },
+  { m365: { endpoints: [LOKI], defaultEndpoint: SBT.endpoint } },
   { m365: { endpoints: [LOKI, { ...LOKI, endpoint: `${LOKI.endpoint}/` }] } },
   { m365: { endpoints: [{ ...LOKI, clientId: 'invalid' }] } },
   { m365: { endpoints: [{ ...LOKI, scope: ' ' }] } },
-  { m365: { endpoints: [{ ...SUBSTRATE, taxonomy: { agent: 'one\r\ntwo' } }] } },
+  { m365: { endpoints: [{ ...SBT, taxonomy: { agent: 'one\r\ntwo' } }] } },
+  { m365: { endpoints: [{ ...SBT, scenarioGuid: 'not-a-guid' }] } },
   { m365: { endpoints: [{ ...LOKI, appId: LOKI.clientId }] } },
 ])('rejects conflicting, malformed, or unknown configuration', (input) => {
   expect(providerConfigSchema.safeParse(input).success).toBe(false)

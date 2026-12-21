@@ -68,19 +68,23 @@ retry; subsequent failures are returned to the caller.
 | Protocol | Catalog | Upstream inference paths |
 | --- | --- | --- |
 | Loki | Discovered from `/models`; uses a static Claude fallback on discovery outages, not on 401/403 | `/v1/messages`, `/responses` |
-| Substrate | Static Claude catalog; never calls `/models` | `/messages` |
+| SBT (`sbt`) | Static Claude catalog; never calls `/models` | `/messages` |
 
-Substrate uses the configured `serviceTier` and `taxonomy` fields when present.
+SBT uses the configured `serviceTier`, `scenarioGuid`, `stickyRoute`, `sendModelInBody`, and `taxonomy` fields when present.
 Without them, the service tier is `default` and the experience, agent,
 inference step, and traffic type are `AppCopilots`, `LLMAPISampleApp`,
 `InferenceTest`, and `Test`, respectively. The request carries the upstream
 model ID in `X-ModelType` and `x-llm-models`, the configured tenant, a sticky
-session UUID derived from client session information, and a fresh interaction
-UUID for each attempt. The public model name is not included in the upstream
-body. The proxy translates adaptive and budget-based thinking according to the
-model and honors the existing output-token ceiling.
+session ticket (`opt-out` when `stickyRoute` is `opt-out`, else a session UUID
+derived from client session information), a correlation vector (`X-CV`), an
+optional `X-ScenarioGUID`, and an interaction UUID (forwarding a valid incoming
+`X-InteractionId` / `x-claude-code-prompt-id`, else a fresh UUID). The public
+model name is omitted from the upstream body unless `sendModelInBody: true` is
+set, which rewrites `body.model` to the configured `upstreamModel`. The proxy
+translates adaptive and budget-based thinking according to the model and honors
+the existing output-token ceiling.
 
-To replace the built-in Substrate catalog, specify `models` in that endpoint's
+To replace the built-in SBT catalog, specify `models` in that endpoint's
 configuration. Each model needs `id` and `upstreamModel`; optional fields
 are `displayName`, `thinkingMode` (`adaptive` or `budget`),
 `maxOutputTokens`, and `contextWindow`. All entries advertise Anthropic
@@ -189,7 +193,7 @@ applies an allow-list to the path, with one trailing slash dropped:
 | Path | Decision |
 |------|----------|
 | `/v1/messages`, `/v1/messages/count_tokens` | Inference: admitted while the target is available |
-| `/responses`, `/v1/responses` | Inference (Responses creation): supported on Loki, not Substrate |
+| `/responses`, `/v1/responses` | Inference (Responses creation): supported on Loki, not SBT |
 | `/`, `/health`, `/models`, `/v1/models` | Not inference: continue to their handlers |
 | `/dashboard`, `/dashboard/...` | Not inference: continue to the Dashboard guard |
 | Anything else | `400` naming `/v1/messages` and `/v1/responses` |
