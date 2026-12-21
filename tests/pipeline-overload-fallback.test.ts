@@ -22,6 +22,7 @@ import {
   makeParams,
   makeSingleRegistry,
   observeRequest,
+  parseChatTestRequest,
   usePipelineTestHarness,
 } from './helpers/pipeline-internals'
 
@@ -56,7 +57,8 @@ describe('runPipeline overload fallback', () => {
     const { result } = await runPipeline<SimplePayload, { payload: SimplePayload, recovery: PipelineRecovery }>(
       makeParams({ model: 'source', messages: [{ role: 'user', content: 'original' }] }),
       {
-        protocol: 'openai-chat',
+        parse: parseChatTestRequest,
+        strategyEffect: () => 'strategy.chat_completions',
         checkFallbackTarget: acceptFallbackTarget,
         strategyRegistry: registry,
         afterTransform({ payload }) {
@@ -101,7 +103,7 @@ describe('runPipeline overload fallback', () => {
     }, 'shared-timeout-test')
 
     const { result } = await runPipeline<SimplePayload, Context>(makeParams(), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       buildStrategyContext: ({ payload, recovery, upstreamSignal }) => ({ model: payload.model, recovery, upstreamSignal }),
@@ -142,7 +144,7 @@ describe('runPipeline overload fallback', () => {
     }, 'expired-fallback-deadline')
 
     const thrown = await runPipeline<SimplePayload, Context>(makeParams(), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       buildStrategyContext: ({ payload, recovery, upstreamSignal }) => ({ model: payload.model, recovery, upstreamSignal }),
@@ -170,7 +172,8 @@ describe('runPipeline overload fallback', () => {
       }, 'terminal-test')
 
       await expect(runPipeline<SimplePayload, { payload: SimplePayload, recovery: PipelineRecovery }>(makeParams(), {
-        protocol: 'openai-chat',
+        parse: parseChatTestRequest,
+        strategyEffect: () => 'strategy.chat_completions',
         checkFallbackTarget: acceptFallbackTarget,
         strategyRegistry: registry,
         buildStrategyContext: ({ payload, recovery }) => ({ payload, recovery }),
@@ -192,7 +195,7 @@ describe('runPipeline overload fallback', () => {
     }, 'local-cooldown-test')
 
     const { result } = await runPipeline<SimplePayload, { payload: SimplePayload, recovery: PipelineRecovery }>(makeParams(), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       buildStrategyContext: ({ payload, recovery }) => ({ payload, recovery }),
@@ -222,7 +225,7 @@ describe('runPipeline overload fallback', () => {
     }, 'target-failure-test')
 
     await expect(runPipeline<SimplePayload, { payload: SimplePayload, recovery: PipelineRecovery }>(makeParams(), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       buildStrategyContext: ({ payload, recovery }) => ({ payload, recovery }),
@@ -243,7 +246,7 @@ describe('runPipeline overload fallback', () => {
     }, 'pre-fetch-failure-test')
 
     await expect(runPipeline<SimplePayload, { payload: SimplePayload, recovery: PipelineRecovery }>(makeParams(), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       buildStrategyContext: ({ payload, recovery }) => ({ payload, recovery }),
@@ -273,7 +276,7 @@ describe('runPipeline overload fallback', () => {
     })
 
     await expect(runPipeline(makeParams(), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       afterTransform({ selectedModel }) {
@@ -324,7 +327,7 @@ describe('runPipeline overload fallback', () => {
     })
 
     const pending = runPipeline<SimplePayload, Context>(makeParams(), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       afterTransform({ selectedModel }) {
@@ -385,7 +388,7 @@ describe('runPipeline overload fallback', () => {
     })
 
     await expect(runPipeline<SimplePayload, Context>(makeParams(undefined, { signal: clientSignal }), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       buildStrategyContext: ({ payload, upstreamSignal }) => ({ model: payload.model, upstreamSignal }),
@@ -446,7 +449,8 @@ describe('runPipeline overload fallback', () => {
         }, `fallback-log-${outcome}`)
 
         const thrown = await runPipeline<SimplePayload, Context>(makeParams(), {
-          protocol: 'openai-chat',
+          parse: parseChatTestRequest,
+          strategyEffect: () => 'strategy.chat_completions',
           checkFallbackTarget: acceptFallbackTarget,
           strategyRegistry: registry,
           buildStrategyContext: ({ payload, recovery, upstreamSignal }) => ({ model: payload.model, recovery, upstreamSignal }),
@@ -491,7 +495,8 @@ describe('runPipeline overload fallback', () => {
       await expect(runPipeline<SimplePayload, { recovery: PipelineRecovery }>(
         makeParams({ model: 'source', messages: [{ role: 'user', content: 'ingested' }] }),
         {
-          protocol: 'openai-chat',
+          parse: parseChatTestRequest,
+          strategyEffect: () => 'strategy.chat_completions',
           strategyRegistry: registry,
           afterIngest: ({ payload }) => ({ ...payload, messages: [{ role: 'user', content: 'replaced' }] }),
           afterTransform({ payload }) { payload.messages[0]!.content += '|prepared' },
@@ -526,7 +531,7 @@ describe('runPipeline overload fallback', () => {
     }, 'abort-during-prepare-test')
 
     await expect(runPipeline<SimplePayload, { payload: SimplePayload, recovery: PipelineRecovery }>(makeParams(undefined, { signal: controller.signal }), {
-      protocol: 'openai-chat',
+      parse: parseChatTestRequest,
       checkFallbackTarget: acceptFallbackTarget,
       strategyRegistry: registry,
       afterTransform() {

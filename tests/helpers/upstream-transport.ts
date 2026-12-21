@@ -1,7 +1,10 @@
 import type { UpstreamRequestQueueOptions } from '~/clients/upstream-queue'
+import type { AuthStore } from '~/state/auth'
+import type { RouteTarget, TargetCallContext } from '~/targets'
 
-import { CopilotClient } from '~/clients'
 import { UpstreamRequestQueue } from '~/clients/upstream-queue'
+import { createAccountRuntime } from '~/state'
+import { createGitHubCopilotTarget } from '~/targets'
 
 type QueueDeps = NonNullable<ConstructorParameters<typeof UpstreamRequestQueue>[1]>
 
@@ -36,18 +39,25 @@ export function createDeterministicQueue(
   }
 }
 
-export function createTestCopilotClient(
+export function createTestGitHubTarget(
   fetchImpl: (...args: Parameters<typeof fetch>) => Promise<Response>,
-  extraDeps: Omit<NonNullable<ConstructorParameters<typeof CopilotClient>[2]>, 'fetch'> = {},
-): CopilotClient {
-  return new CopilotClient(
-    { copilotToken: 'test-token' },
-    { accountType: 'individual', vsCodeVersion: '1.99.0' },
-    {
-      ...extraDeps,
-      fetch: fetchImpl as unknown as typeof fetch,
-    },
-  )
+  extraDeps: {
+    queue?: UpstreamRequestQueue
+    auth?: Partial<AuthStore>
+  } = {},
+): { target: RouteTarget, runtime: ReturnType<typeof createAccountRuntime>, defaultCall?: TargetCallContext } {
+  const runtime = createAccountRuntime('test-github', {
+    copilotToken: 'test-token',
+    accountType: 'individual',
+    ...extraDeps.auth,
+  })
+  runtime.models.setVSCodeVersion('1.99.0')
+  const target = createGitHubCopilotTarget(runtime, {
+    fetch: fetchImpl as unknown as typeof fetch,
+    queue: extraDeps.queue,
+  })
+  runtime.target = target
+  return { target, runtime }
 }
 
 export function createAbortableErrorStream(

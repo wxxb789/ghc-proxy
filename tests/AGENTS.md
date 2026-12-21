@@ -42,7 +42,7 @@ exact exports:
 - `fixtures-accounts.ts` — Accounts-view render harness, state reset, location spy, and routing/auth session fixtures.
 
 Fixtures type their payloads with `import type` from `@contract`
-(`src/routes/dashboard/contract.ts`), so a contract change fails the UI type
+(`src/slices/dashboard/contract.ts`), so a contract change fails the UI type
 check instead of drifting silently.
 
 ## Test helper files
@@ -90,17 +90,19 @@ importing. This list is navigation only:
 - **Intercepting upstream calls.** There are two seams, and which one you use
   depends on what you're testing:
   - *Transport concerns* (headers, retries, base URL, error mapping) —
-    construct a client directly with an injected fetch:
-    `new CopilotClient(auth, config, { fetch })`. See
-    `upstream-transport.test.ts` and `clients-auth.test.ts`.
-  - *Routing and translation* — assign to `CopilotClient.prototype.*` and
-    restore it in `afterEach`, which is how the route tests reach a client
-    built deep inside the request path.
+    construct a route target directly with an injected `fetch` (and optional
+    deterministic queue / broker): `createTestGitHubTarget(fetch, { queue })`,
+    `createM365LokiTarget(runtime, { fetch })`, or `createM365SbtTarget(runtime, { fetch })`.
+    See `upstream-transport.test.ts` and `clients-auth.test.ts`.
+  - *Routing and translation* — use `stubCurrentTarget({ messages, responses, ... })`
+    or `createFakeRouteTarget(...)` from `tests/helpers/fake-target.ts` (re-exported
+    by `tests/helpers/route-harness.ts`, which rebinds `runtime.target` in
+    `beforeEach`/`afterEach`).
 
   The handlers that bypass `runPipeline` (`handleEmbeddingsCore`,
   `handleModelsCore`, `handleDecisionsCore`, and the `/responses/{id}` resource
-  handlers) also take an optional `client`, so a new test can inject one instead
-  of patching the prototype. Prefer that when calling those handlers directly.
+  handlers) also take an optional `target`, so a new test can inject a fake
+  `RouteTarget` directly.
 - **Bun-native APIs are fine here.** Unlike `src/`, the test runtime is
   always Bun.
 - **No fixture files larger than ~5KB inline.** Move large captured payloads

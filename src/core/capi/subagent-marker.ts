@@ -1,15 +1,6 @@
 import type { CapiRequestContext } from './types'
 
 import type {
-  AnthropicAssistantContentBlock,
-  AnthropicCountTokensPayload,
-  AnthropicMessage,
-  AnthropicMessagesPayload,
-  AnthropicSystemContentBlock,
-  AnthropicTextBlock,
-  AnthropicUserContentBlock,
-} from '~/translator'
-import type {
   ChatCompletionsPayload,
   Message,
   ResponseInputContent,
@@ -17,6 +8,15 @@ import type {
   ResponsesInputTokensPayload,
   ResponsesPayload,
 } from '~/types'
+import type {
+  AnthropicAssistantContentBlock,
+  AnthropicCountTokensPayload,
+  AnthropicMessage,
+  AnthropicMessagesPayload,
+  AnthropicSystemContentBlock,
+  AnthropicTextBlock,
+  AnthropicUserContentBlock,
+} from '~/types/anthropic'
 
 import { readHeader } from './headers'
 

@@ -20,7 +20,7 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      '@contract': fileURLToPath(new URL('../src/routes/dashboard/contract.ts', import.meta.url)),
+      '@contract': fileURLToPath(new URL('../src/slices/dashboard/contract.ts', import.meta.url)),
     },
   },
   server: {

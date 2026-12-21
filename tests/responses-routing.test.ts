@@ -2,7 +2,6 @@ import type { CapturedResponsesCall } from './helpers'
 
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
@@ -11,6 +10,7 @@ import {
   buildModelWithEndpoints,
   cacheModels,
   postJson,
+  stubCurrentTarget,
   useRouteTestHarness,
 } from './helpers/route-harness'
 
@@ -19,10 +19,12 @@ useRouteTestHarness()
 function setupResponses(modelId = 'gpt-4.1', mutate?: Parameters<typeof buildModelWithEndpoints>[2]) {
   const calls: Array<CapturedResponsesCall> = []
   cacheModels(buildModelWithEndpoints(modelId, ['/responses'], mutate))
-  CopilotClient.prototype.createResponses = mockResponses(
-    buildResponsesResult({ id: 'resp_1', model: modelId, status: 'completed', output_text: 'ok', usage: null }),
-    calls,
-  )
+  stubCurrentTarget({
+    responses: mockResponses(
+      buildResponsesResult({ id: 'resp_1', model: modelId, status: 'completed', output_text: 'ok', usage: null }),
+      calls,
+    ),
+  })
   const post = (body: Record<string, unknown> = {}) => postJson(createApp(), '/v1/responses', {
     model: modelId,
     input: [{ type: 'message', role: 'user', content: 'hello' }],
@@ -41,16 +43,18 @@ describe('responses and routing', () => {
       }),
     )
     getCachedConfig().overloadFallbacks = { source: 'target' }
-    CopilotClient.prototype.createResponses = (async (payload, options) => {
-      calls.push({ payload, options })
-      if (calls.length === 1) {
-        throw new TerminalUpstreamRecoveryError(
-          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
-          { requestId: 'responses-fallback', retryCount: 1, sourceModel: 'source' },
-        )
-      }
-      return buildResponsesResult({ model: 'source', status: 'completed' })
-    }) as typeof CopilotClient.prototype.createResponses
+    stubCurrentTarget({
+      responses: async (payload, options) => {
+        calls.push({ payload, options })
+        if (calls.length === 1) {
+          throw new TerminalUpstreamRecoveryError(
+            new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }),
+            { requestId: 'responses-fallback', retryCount: 1, sourceModel: 'source' },
+          )
+        }
+        return buildResponsesResult({ model: 'source', status: 'completed' })
+      },
+    })
 
     const response = await postJson(createApp(), '/v1/responses', {
       model: 'source',
@@ -73,13 +77,15 @@ describe('responses and routing', () => {
     )
     getCachedConfig().overloadFallbacks = { source: 'target' }
     let calls = 0
-    CopilotClient.prototype.createResponses = (async () => {
-      calls++
-      throw new TerminalUpstreamRecoveryError(
-        new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }, { headers: { 'retry-after': '4' } }),
-        { requestId: 'responses-rejected', retryCount: 1, sourceModel: 'source' },
-      )
-    }) as typeof CopilotClient.prototype.createResponses
+    stubCurrentTarget({
+      responses: async () => {
+        calls++
+        throw new TerminalUpstreamRecoveryError(
+          new HTTPError(529, { error: { message: 'source overloaded', type: 'overloaded_error' } }, { headers: { 'retry-after': '4' } }),
+          { requestId: 'responses-rejected', retryCount: 1, sourceModel: 'source' },
+        )
+      },
+    })
 
     const response = await postJson(createApp(), '/v1/responses', {
       model: 'source',

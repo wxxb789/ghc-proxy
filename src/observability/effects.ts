@@ -165,24 +165,3 @@ export function effectForModelTransform(tag: ModelTransformTag): ProxyEffectId |
       return undefined
   }
 }
-
-export function effectForStrategy(
-  protocol: string,
-  strategy: string,
-): ProxyEffectId | undefined {
-  if (protocol === 'anthropic-messages') {
-    if (strategy === 'native-messages')
-      return 'strategy.native_messages'
-    if (strategy === 'responses-api')
-      return 'strategy.responses_translation'
-    if (strategy === 'chat-completions')
-      return 'strategy.chat_fallback'
-  }
-  if (protocol === 'responses' && strategy === 'responses-passthrough')
-    return 'strategy.responses_passthrough'
-  if (protocol === 'responses' && strategy === 'responses-chat-completions')
-    return 'strategy.responses_chat_completions'
-  if (protocol === 'openai-chat' && strategy === 'chat-completions')
-    return 'strategy.chat_completions'
-  return undefined
-}

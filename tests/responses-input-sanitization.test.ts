@@ -12,11 +12,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
 import { PATHS } from '~/lib/paths'
-import { createResponsesPassthroughStrategy } from '~/routes/responses/strategy'
+import { createResponsesPassthroughStrategy } from '~/slices/responses/strategy'
 import { runtimeStore } from '~/state'
 import {
   buildResponsesResult,
@@ -31,8 +30,10 @@ import {
 import {
   buildModelWithEndpoints,
   cacheModels,
+  createFakeRouteTarget,
   getJson,
   postJson,
+  stubCurrentTarget,
   useRouteTestHarness,
 } from './helpers/route-harness'
 
@@ -41,10 +42,12 @@ useRouteTestHarness()
 function setupResponses(modelId = 'gpt-4.1', mutate?: Parameters<typeof buildModelWithEndpoints>[2]) {
   const calls: Array<CapturedResponsesCall> = []
   cacheModels(buildModelWithEndpoints(modelId, ['/responses'], mutate))
-  CopilotClient.prototype.createResponses = mockResponses(
-    buildResponsesResult({ id: 'resp_1', model: modelId, status: 'completed', output_text: 'ok', usage: null }),
-    calls,
-  )
+  stubCurrentTarget({
+    responses: mockResponses(
+      buildResponsesResult({ id: 'resp_1', model: modelId, status: 'completed', output_text: 'ok', usage: null }),
+      calls,
+    ),
+  })
   const post = (body: Record<string, unknown> = {}, headers?: Record<string, string>) => postJson(createApp(), '/v1/responses', {
     model: modelId,
     input: [{ type: 'message', role: 'user', content: 'hello' }],
@@ -93,7 +96,7 @@ describe('responses input sanitization and compaction', () => {
   test('/v1/responses rejects external image URLs explicitly', async () => {
     const calls: Array<CapturedResponsesCall> = []
     cacheModels(buildVisionModel('gpt-5', { supported_endpoints: ['/responses'] }))
-    CopilotClient.prototype.createResponses = mockResponses(buildResponsesResult({ id: 'resp_unused', model: 'gpt-5', status: 'completed', usage: null }), calls)
+    stubCurrentTarget({ responses: mockResponses(buildResponsesResult({ id: 'resp_unused', model: 'gpt-5', status: 'completed', usage: null }), calls) })
 
     const response = await postJson(createApp(), '/v1/responses', {
       model: 'gpt-5',
@@ -238,9 +241,11 @@ describe('responses input sanitization and compaction', () => {
 
   test('/v1/responses surfaces upstream 400 errors without requiring payload dumps', async () => {
     cacheModels(buildModelWithEndpoints('gpt-4.1', ['/responses']))
-    CopilotClient.prototype.createResponses = (() => {
-      throw new HTTPError(400, { error: { message: 'Invalid request', type: 'invalid_request_error' } })
-    }) as typeof CopilotClient.prototype.createResponses
+    stubCurrentTarget({
+      responses: () => {
+        throw new HTTPError(400, { error: { message: 'Invalid request', type: 'invalid_request_error' } })
+      },
+    })
 
     const response = await postJson(createApp(), '/v1/responses', {
       model: 'gpt-4.1',
@@ -277,24 +282,28 @@ describe('responses input sanitization and compaction', () => {
     const getCalls: Array<CapturedGetResponseCall> = []
     const deleteCalls: Array<CapturedDeleteResponseCall> = []
 
-    CopilotClient.prototype.getResponseInputItems = mockGetResponseInputItems({
-      object: 'list',
-      data: [{ type: 'message', role: 'user', content: 'hello' }],
-      has_more: false,
-    }, inputItemsCalls)
-    CopilotClient.prototype.createResponseInputTokens = mockCreateResponseInputTokens({
-      object: 'response.input_tokens',
-      input_tokens: 12,
-    }, inputTokensCalls)
-    CopilotClient.prototype.getResponse = mockGetResponse(
-      buildResponsesResult({ id: 'resp_123', status: 'completed', model: 'gpt-5', usage: null }) as unknown as Record<string, unknown>,
-      getCalls,
-    )
-    CopilotClient.prototype.deleteResponse = mockDeleteResponse({
-      id: 'resp_123',
-      object: 'response.deleted',
-      deleted: true,
-    }, deleteCalls)
+    stubCurrentTarget({
+      responseResources: {
+        listInputItems: mockGetResponseInputItems({
+          object: 'list',
+          data: [{ type: 'message', role: 'user', content: 'hello' }],
+          has_more: false,
+        }, inputItemsCalls),
+        createInputTokens: mockCreateResponseInputTokens({
+          object: 'response.input_tokens',
+          input_tokens: 12,
+        }, inputTokensCalls),
+        retrieve: mockGetResponse(
+          buildResponsesResult({ id: 'resp_123', status: 'completed', model: 'gpt-5', usage: null }) as unknown as Record<string, unknown>,
+          getCalls,
+        ),
+        delete: mockDeleteResponse({
+          id: 'resp_123',
+          object: 'response.deleted',
+          deleted: true,
+        }, deleteCalls),
+      },
+    })
 
     expect((await getJson(app, '/v1/responses/resp_123/input_items?limit=2&order=desc&include=reasoning.encrypted_content,file_search_call.results')).status).toBe(200)
     expect(inputItemsCalls[0]).toEqual({
@@ -345,12 +354,12 @@ describe('responses failed payload dumps', () => {
     PATHS.APP_DIR = tempDir
     runtimeStore.dumpFailedPayloads = dumpEnabled
     try {
-      const client = {
-        createResponses() {
+      const target = createFakeRouteTarget({
+        responses() {
           throw error
         },
-      } as unknown as CopilotClient
-      const strategy = createResponsesPassthroughStrategy(client, dumpPayload, {
+      })
+      const strategy = createResponsesPassthroughStrategy(target, dumpPayload, {
         vision: false,
         initiator: 'user',
         requestContext: {},

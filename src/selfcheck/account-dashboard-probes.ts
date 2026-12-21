@@ -17,9 +17,9 @@ import {
   writeGitHubCredential,
 } from '~/lib/credentials'
 import { createRuntimeApp, listenRuntimeServer } from '~/lib/server-runtime'
-import { DashboardQuotaCache } from '~/routes/dashboard/handler'
-import { createDashboardRoutes } from '~/routes/dashboard/route'
 import { createServer as createProxyServer } from '~/server'
+import { DashboardQuotaCache } from '~/slices/dashboard/handler'
+import { createDashboardRoutes } from '~/slices/dashboard/route'
 import { DEFAULT_ACCOUNT_HOSTNAME, prepareLegacySingleAccountRoutingMigration } from '~/start'
 import {
   configureAccountRuntimes,

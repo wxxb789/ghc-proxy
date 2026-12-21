@@ -1,12 +1,11 @@
 import type { CapturedChatCall, CapturedDecisionsCall, CapturedEmbeddingCall, CapturedResponsesCall } from './helpers'
 import type { CapiChatCompletionChunk } from '~/core/capi'
 import type { HTTPErrorBody } from '~/lib/error'
-import type { AnthropicResponse } from '~/translator'
 import type { ChatCompletionChunk, ChatCompletionResponse, DecisionsResponse, EmbeddingResponse, ResponsesResult } from '~/types'
+import type { AnthropicResponse } from '~/types/anthropic'
 
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { getCachedConfig } from '~/lib/config'
 import { createServer } from '~/server'
 import { authStore, modelCache } from '~/state'
@@ -29,6 +28,7 @@ import {
   cacheModels,
   getJson,
   postJson,
+  stubCurrentTarget,
   useRouteTestHarness,
 } from './helpers/route-harness'
 
@@ -71,9 +71,11 @@ describe('API smoke', () => {
 
   test.each(['/v1/messages', '/v1/chat/completions'])('%s rejects an image-only model before inference', async (path) => {
     cacheModels(buildModelWithEndpoints('gpt-image-2.5-flare', ['/v1/images/generations', '/v1/images/edits']))
-    CopilotClient.prototype.createChatCompletions = async () => {
-      throw new Error('Image requests must not reach Chat Completions')
-    }
+    stubCurrentTarget({
+      chatCompletions: async () => {
+        throw new Error('Image requests must not reach Chat Completions')
+      },
+    })
 
     const response = await postJson(createApp(), path, {
       model: 'gpt-image-2.5-flare',
@@ -94,7 +96,7 @@ describe('API smoke', () => {
     const calls: Array<CapturedResponsesCall> = []
     Object.assign(getCachedConfig(), { responsesOfficialEmulator: true, responsesOfficialEmulatorTtlSeconds: 14_400 })
     cacheModels(buildModelWithEndpoints('gpt-5', ['/responses']))
-    CopilotClient.prototype.createResponses = mockResponses(buildCompletedResponse('gpt-5', 'smoke ok', { id: 'resp_smoke_1' }), calls)
+    stubCurrentTarget({ responses: mockResponses(buildCompletedResponse('gpt-5', 'smoke ok', { id: 'resp_smoke_1' }), calls) })
 
     const createRes = await postJson(app, '/v1/responses', { model: 'gpt-5', input: [{ type: 'message', role: 'user', content: 'hello smoke' }] })
     const created = await createRes.json() as ResponsesResult
@@ -111,28 +113,30 @@ describe('API smoke', () => {
 
   test('Anthropic non-stream preserves Claude reasoning/tool semantics and CAPI cache planning', async () => {
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-      id: 'msg_123',
-      object: 'chat.completion',
-      created: 1,
-      model: 'claude-sonnet-4.5',
-      choices: [{
-        index: 0,
-        finish_reason: 'tool_calls',
-        logprobs: null,
-        message: {
-          role: 'assistant',
-          content: 'I will inspect the file.',
-          reasoning_text: 'Need to read src/main.ts before editing.',
-          reasoning_opaque: 'opaque-state',
-          encrypted_content: 'encrypted-state',
-          phase: 'tool',
-          copilot_annotations: { source: 'copilot' },
-          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"src/main.ts"}' } }],
-        },
-      }],
-      usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150, prompt_tokens_details: { cached_tokens: 80 } },
-    }, calls)
+    stubCurrentTarget({
+      chatCompletions: mockNonStreamingResponse({
+        id: 'msg_123',
+        object: 'chat.completion',
+        created: 1,
+        model: 'claude-sonnet-4.5',
+        choices: [{
+          index: 0,
+          finish_reason: 'tool_calls',
+          logprobs: null,
+          message: {
+            role: 'assistant',
+            content: 'I will inspect the file.',
+            reasoning_text: 'Need to read src/main.ts before editing.',
+            reasoning_opaque: 'opaque-state',
+            encrypted_content: 'encrypted-state',
+            phase: 'tool',
+            copilot_annotations: { source: 'copilot' },
+            tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"src/main.ts"}' } }],
+          },
+        }],
+        usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150, prompt_tokens_details: { cached_tokens: 80 } },
+      }, calls),
+    })
 
     const response = await postJson(createApp(), '/v1/messages', {
       model: 'claude-sonnet-4-20250514',
@@ -161,13 +165,15 @@ describe('API smoke', () => {
 
   test('Anthropic streaming emits official SSE events while keeping Claude stream usage and tool deltas', async () => {
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockStreamingResponse([
-      streamChunk('stream_123', { reasoning_text: 'Need a tool before answering.' }),
-      streamChunk('stream_123', { content: 'I will read the file.' }),
-      streamChunk('stream_123', { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read_file' } }] }),
-      streamChunk('stream_123', { tool_calls: [{ index: 0, function: { arguments: '{"path":"src/main.ts"}' } }] }, 'tool_calls', { prompt_tokens: 90, completion_tokens: 12, total_tokens: 102, prompt_tokens_details: { cached_tokens: 50 } }),
-      '[DONE]',
-    ], calls)
+    stubCurrentTarget({
+      chatCompletions: mockStreamingResponse([
+        streamChunk('stream_123', { reasoning_text: 'Need a tool before answering.' }),
+        streamChunk('stream_123', { content: 'I will read the file.' }),
+        streamChunk('stream_123', { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read_file' } }] }),
+        streamChunk('stream_123', { tool_calls: [{ index: 0, function: { arguments: '{"path":"src/main.ts"}' } }] }, 'tool_calls', { prompt_tokens: 90, completion_tokens: 12, total_tokens: 102, prompt_tokens_details: { cached_tokens: 50 } }),
+        '[DONE]',
+      ], calls),
+    })
 
     const response = await postJson(createApp(), '/v1/messages', {
       model: 'claude-sonnet-4.5',
@@ -193,7 +199,7 @@ describe('API smoke', () => {
 
   test('Anthropic requests consume subagent markers and preserve root session context', async () => {
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(buildChatReply('claude-sonnet-4.5', 'done', { id: 'msg_subagent' }), calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(buildChatReply('claude-sonnet-4.5', 'done', { id: 'msg_subagent' }), calls) })
     const marker = '<system-reminder>\nSubagentStart hook additional context: __SUBAGENT_MARKER__{"session_id":"subagent-session-1","agent_id":"subagent-session-1","agent_type":"opencode-subagent"}\n</system-reminder>'
 
     const response = await postJson(createApp(), '/v1/messages', {
@@ -215,28 +221,30 @@ describe('API smoke', () => {
 
   test('OpenAI non-stream keeps public schema clean while sharing Claude planning core', async () => {
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse({
-      id: 'chatcmpl_123',
-      object: 'chat.completion',
-      created: 1,
-      model: 'claude-sonnet-4.5',
-      choices: [{
-        index: 0,
-        finish_reason: 'tool_calls',
-        logprobs: null,
-        message: {
-          role: 'assistant',
-          content: 'Running the tool now.',
-          reasoning_text: 'Need to inspect the file first.',
-          reasoning_opaque: 'opaque-state',
-          encrypted_content: 'encrypted-state',
-          phase: 'tool',
-          copilot_annotations: { source: 'copilot' },
-          tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"src/main.ts"}' } }],
-        },
-      }],
-      usage: { prompt_tokens: 60, completion_tokens: 20, total_tokens: 80, prompt_tokens_details: { cached_tokens: 30 } },
-    }, calls)
+    stubCurrentTarget({
+      chatCompletions: mockNonStreamingResponse({
+        id: 'chatcmpl_123',
+        object: 'chat.completion',
+        created: 1,
+        model: 'claude-sonnet-4.5',
+        choices: [{
+          index: 0,
+          finish_reason: 'tool_calls',
+          logprobs: null,
+          message: {
+            role: 'assistant',
+            content: 'Running the tool now.',
+            reasoning_text: 'Need to inspect the file first.',
+            reasoning_opaque: 'opaque-state',
+            encrypted_content: 'encrypted-state',
+            phase: 'tool',
+            copilot_annotations: { source: 'copilot' },
+            tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"src/main.ts"}' } }],
+          },
+        }],
+        usage: { prompt_tokens: 60, completion_tokens: 20, total_tokens: 80, prompt_tokens_details: { cached_tokens: 30 } },
+      }, calls),
+    })
 
     const response = await postJson(createApp(), '/v1/chat/completions', {
       model: 'claude-sonnet-4.5',
@@ -266,7 +274,7 @@ describe('API smoke', () => {
   test('OpenAI route rejects malformed completion options before upstream call', async () => {
     const app = createApp()
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockNonStreamingResponse(buildChatReply('claude-sonnet-4.5', '', { id: 'chatcmpl_unused', choices: [] }), calls)
+    stubCurrentTarget({ chatCompletions: mockNonStreamingResponse(buildChatReply('claude-sonnet-4.5', '', { id: 'chatcmpl_unused', choices: [] }), calls) })
 
     const badOpts = await postJson(app, '/v1/chat/completions', { model: 'claude-sonnet-4.5', messages: [{ role: 'user', content: 'Open src/main.ts' }], n: '2', response_format: { type: 'json_schema' } })
     expect(badOpts.status).toBe(400)
@@ -281,7 +289,7 @@ describe('API smoke', () => {
   test('OpenAI embeddings preserves public schema while normalizing Copilot upstream input shape', async () => {
     const calls: Array<CapturedEmbeddingCall> = []
     const expected: EmbeddingResponse = { object: 'list', model: 'text-embedding-3-small', data: [{ object: 'embedding', embedding: [0.11, 0.22, 0.33], index: 0 }], usage: { prompt_tokens: 1, total_tokens: 1 } }
-    CopilotClient.prototype.createEmbeddings = mockEmbeddings(expected, calls)
+    stubCurrentTarget({ embeddings: mockEmbeddings(expected, calls) })
 
     const response = await postJson(createApp(), '/v1/embeddings', { model: 'text-embedding-3-small', input: 'hello', dimensions: 256, encoding_format: 'float', user: 'smoke-user' })
     expect(response.status).toBe(200)
@@ -318,11 +326,13 @@ describe('API smoke', () => {
 
   test('OpenAI streaming preserves public reasoning_text but does not leak Copilot-private fields', async () => {
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockStreamingResponse([
-      streamChunk('chatcmpl_stream_1', { role: 'assistant', reasoning_text: 'Need to inspect before writing.', reasoning_opaque: 'opaque-state', encrypted_content: 'encrypted-state', phase: 'tool', copilot_annotations: { source: 'copilot' } }),
-      streamChunk('chatcmpl_stream_1', { content: 'I will run the tool.', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"src/main.ts"}' } }] }, 'tool_calls', { prompt_tokens: 70, completion_tokens: 12, total_tokens: 82, prompt_tokens_details: { cached_tokens: 35 } }),
-      '[DONE]',
-    ], calls)
+    stubCurrentTarget({
+      chatCompletions: mockStreamingResponse([
+        streamChunk('chatcmpl_stream_1', { role: 'assistant', reasoning_text: 'Need to inspect before writing.', reasoning_opaque: 'opaque-state', encrypted_content: 'encrypted-state', phase: 'tool', copilot_annotations: { source: 'copilot' } }),
+        streamChunk('chatcmpl_stream_1', { content: 'I will run the tool.', tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"src/main.ts"}' } }] }, 'tool_calls', { prompt_tokens: 70, completion_tokens: 12, total_tokens: 82, prompt_tokens_details: { cached_tokens: 35 } }),
+        '[DONE]',
+      ], calls),
+    })
 
     const response = await postJson(createApp(), '/v1/chat/completions', {
       model: 'claude-sonnet-4.5',
@@ -351,7 +361,7 @@ describe('API smoke', () => {
   test('Decisions translates a valid predicate and rejects unsupported evidence before upstream', async () => {
     cacheModels(buildModel('microsoft-decision-1', { vendor: 'microsoft', supported_endpoints: ['/v1/systemone'] }))
     const calls: Array<CapturedDecisionsCall> = []
-    CopilotClient.prototype.createSystemOne = mockSystemOne({ model: 'microsoft-decision-1', answers: { q0: { type: 'noul', noul: 0.82 } }, usage: { input_tokens: 3, output_tokens: 1 } }, calls)
+    stubCurrentTarget({ systemOne: mockSystemOne({ model: 'microsoft-decision-1', answers: { q0: { type: 'noul', noul: 0.82 } }, usage: { input_tokens: 3, output_tokens: 1 } }, calls) })
     const app = createApp('decisions')
     const validBody = { model: 'microsoft-decision-1', input: 'Customer asks for a refund.', questions: [{ type: 'predicate', name: 'refund', instructions: 'Is the customer asking for a refund?' }] }
 
@@ -379,7 +389,7 @@ describe('API smoke', () => {
       buildModelWithEndpoints('gpt-6-luna-decisions', ['/v1/decisions']),
     )
     const calls: Array<CapturedDecisionsCall> = []
-    CopilotClient.prototype.createSystemOne = mockSystemOne(upstream, calls)
+    stubCurrentTarget({ systemOne: mockSystemOne(upstream, calls) })
     const app = createServer()
 
     for (const path of ['/systemone', '/v1/systemone']) {
@@ -402,10 +412,12 @@ describe('API smoke', () => {
       answers: [{ type: 'predicate', name: 'refund', probability: 0.82 }],
       usage: { input_tokens: 3, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 }, output_tokens: 0, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 3 },
     }
-    CopilotClient.prototype.createDecisions = (async (payload) => {
-      payloads.push(payload)
-      return upstream
-    }) as typeof CopilotClient.prototype.createDecisions
+    stubCurrentTarget({
+      decisions: async (payload) => {
+        payloads.push(payload)
+        return upstream
+      },
+    })
     const body = {
       model: 'gpt-6-luna-decisions',
       input: [{ role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,AAAA' }] }],

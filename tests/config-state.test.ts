@@ -547,18 +547,6 @@ describe('state store initialization', () => {
     expect(modelCache.getVSCodeVersion()).toBe('1.85.0')
   })
 
-  test('createCopilotClient reads from authStore', async () => {
-    const { createCopilotClient, getClientConfig } = await import('~/clients/factory')
-    authStore.copilotToken = 'test-token'
-    authStore.copilotApiBase = 'https://test-api.com'
-    const client = createCopilotClient()
-    expect(client).toBeDefined()
-    // CopilotClient keeps auth/config private with no getters, so assert the
-    // authStore read through getClientConfig() — the same source the client is
-    // constructed from — mirroring the sibling getClientConfig test below.
-    expect(getClientConfig().copilotApiBase).toBe('https://test-api.com')
-  })
-
   test('getClientConfig reads from authStore and modelCache', async () => {
     const { getClientConfig } = await import('~/clients/factory')
     authStore.accountType = 'enterprise'

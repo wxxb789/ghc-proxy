@@ -1,6 +1,6 @@
 import type { AccountAuthenticationSession as ServerAuthenticationSession, AccountRoutingSummary as ServerRoutingSummary } from '~/accounts/manager'
 import type { MscAccount as ServerMscAccount } from '~/clients/msc-auth'
-import type * as Contract from '~/routes/dashboard/contract'
+import type * as Contract from '~/slices/dashboard/contract'
 import type {
   getDashboardAccount,
   getDashboardBehavior,
@@ -8,8 +8,8 @@ import type {
   getDashboardModels,
   getDashboardOverview,
   getDashboardRequests,
-} from '~/routes/dashboard/handler'
-import type { DashboardMetadataRefresh } from '~/routes/dashboard/metadata-refresh'
+} from '~/slices/dashboard/handler'
+import type { DashboardMetadataRefresh } from '~/slices/dashboard/metadata-refresh'
 
 import { expect, test } from 'bun:test'
 import { RECENT_REQUEST_LIMIT } from '~/observability/request-store'

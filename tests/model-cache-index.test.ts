@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+import { matchesGlob } from '~/pipeline/model-rewrite'
 import { ModelCache } from '~/state/model-cache'
-import { matchesGlob } from '~/transform/model-rewrite'
 
 import { buildModel, buildModelsResponse } from './helpers'
 

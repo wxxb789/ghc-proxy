@@ -5,8 +5,10 @@ import type { PipelineConfig } from '~/pipeline/runner'
 import { afterEach, beforeEach } from 'bun:test'
 
 import { TerminalUpstreamRecoveryError } from '~/clients/upstream-queue'
+import { normalizeChatRequestContext } from '~/core/capi'
 import { StrategyRegistry } from '~/dispatch'
 import { HTTPError } from '~/lib/error'
+import { parseOpenAIChatPayload } from '~/slices/chat-completions/schema'
 import { runtimeStore } from '~/state'
 import { clearConfig, restoreStateSnapshot, saveStateSnapshot, setupDefaultTestState } from '../helpers'
 
@@ -67,15 +69,30 @@ export function makeParams(
   }
 }
 
+export function parseChatTestRequest(body: unknown, headers: Headers) {
+  const payload = parseOpenAIChatPayload(body) as unknown as SimplePayload
+  return { payload, meta: { requestContext: normalizeChatRequestContext(payload as never, headers) } }
+}
+
 export function makeConfig(
-  overrides: Partial<PipelineConfig<SimplePayload, { payload: SimplePayload }>> = {},
+  overrides: Partial<Omit<PipelineConfig<SimplePayload, { payload: SimplePayload }>, 'strategy' | 'strategyRegistry'>>
+    & {
+      strategy?: PipelineConfig<SimplePayload, { payload: SimplePayload }>['strategy']
+      strategyRegistry?: PipelineConfig<SimplePayload, { payload: SimplePayload }>['strategyRegistry']
+    } = {},
 ): PipelineConfig<SimplePayload, { payload: SimplePayload }> {
-  return {
-    protocol: 'openai-chat',
+  const { strategy, strategyRegistry, ...rest } = overrides
+  const base = {
+    parse: parseChatTestRequest,
     checkFallbackTarget: acceptFallbackTarget,
-    strategyRegistry: makeSingleRegistry(async () => ({ kind: 'json', data: { ok: true } })),
-    buildStrategyContext: ({ payload }) => ({ payload }),
-    ...overrides,
+    buildStrategyContext: ({ payload }: { payload: SimplePayload }) => ({ payload }),
+    ...rest,
+  }
+  if (strategy)
+    return { ...base, strategy }
+  return {
+    ...base,
+    strategyRegistry: strategyRegistry ?? makeSingleRegistry(async () => ({ kind: 'json', data: { ok: true } })),
   }
 }
 

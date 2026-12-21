@@ -1,6 +1,7 @@
+import type { ModelCapabilityRequirements } from '~/core/capabilities'
 import type { Model } from '~/types'
 
-import { modelCache } from '~/state'
+import { evaluateModelCompatibility } from '~/core/capabilities'
 
 /**
  * Whether an overload-fallback target can serve a request. A rejection's
@@ -10,46 +11,13 @@ export type FallbackEligibility
   = | { ok: true }
     | { ok: false, reason: string }
 
-/**
- * What a request explicitly asks of the model serving it. Each pipeline
- * endpoint derives these from its own payload shape; matching them against
- * advertised target capabilities is shared.
- */
-export interface FallbackRequirements {
-  tools: boolean
-  parallelToolCalls: boolean
-  streaming: boolean
-  vision: boolean
-  reasoningEffort: boolean
-  thinking: boolean
-}
+export type FallbackRequirements = ModelCapabilityRequirements
 
 export function checkFallbackRequirements(
   requirements: FallbackRequirements,
   target: Model,
 ): FallbackEligibility {
-  if (requirements.tools && !modelCache.supportsToolCalls(target))
-    return { ok: false, reason: 'unsupported-tools' }
-  if (
-    requirements.parallelToolCalls
-    && target.capabilities.supports.parallel_tool_calls !== true
-  ) {
-    return { ok: false, reason: 'unsupported-parallel-tools' }
-  }
-  if (requirements.streaming && target.capabilities.supports.streaming === false)
-    return { ok: false, reason: 'unsupported-streaming' }
-  if (requirements.vision && !modelCache.supportsVision(target))
-    return { ok: false, reason: 'unsupported-vision' }
-  if (requirements.reasoningEffort && !modelCache.supportsReasoningEffort(target))
-    return { ok: false, reason: 'unsupported-reasoning' }
-  if (
-    requirements.thinking
-    && !modelCache.supportsAdaptiveThinking(target)
-    && !modelCache.supportsReasoningEffort(target)
-  ) {
-    return { ok: false, reason: 'unsupported-thinking' }
-  }
-  return { ok: true }
+  return evaluateModelCompatibility(requirements, target)
 }
 
 export function hasTools(tools: unknown): boolean {

@@ -1,16 +1,13 @@
 import type { ClientAuth, ClientConfig } from '../src/clients/types'
-import type { StateSnapshot } from './helpers'
 import type { ChatCompletionsPayload } from '~/types'
 
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 import consola from 'consola'
 
-import { authStore, modelCache } from '~/state'
-import { CopilotClient } from '../src/clients/copilot-client'
-import { getClientConfig } from '../src/clients/factory'
+import { requireOp } from '~/targets'
 
 import { applyGheDomain, buildGitHubUrls, normalizeGheDomain } from '../src/clients/ghe-domain'
-import { restoreStateSnapshot, saveStateSnapshot } from './helpers'
+import { createTestGitHubTarget } from './helpers/upstream-transport'
 
 // Use import.meta.resolve to get the absolute file URL, bypassing Bun's mock.module registry.
 // This ensures we always test the real GitHubClient even if another test file
@@ -363,32 +360,14 @@ describe('GitHubClient URL routing', () => {
 
 // ── createChatCompletions — header injection + api base resolution ──
 
-// Helper to mock fetch
-const fetchMock = mock(
-  (_url: string, opts: { headers: Record<string, string> }) => {
-    return {
-      ok: true,
-      json: () => ({ id: '123', object: 'chat.completion', choices: [] }),
-      headers: opts.headers,
-    }
-  },
-)
-describe('createChatCompletions', () => {
-  let snapshot: StateSnapshot
+function setupChatTransport(auth?: { copilotApiBase: string }) {
+  const fetchMock = mock(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+    Response.json({ id: '123', object: 'chat.completion', choices: [] }))
+  const { target } = createTestGitHubTarget(fetchMock, { auth })
+  return { chatCompletions: requireOp(target, 'chatCompletions'), fetchMock }
+}
 
-  beforeEach(() => {
-    snapshot = saveStateSnapshot()
-    // Mock state applied per-test from a clean snapshot so it never leaks to siblings.
-    authStore.copilotToken = 'test-token'
-    authStore.accountType = 'individual'
-    modelCache.setVSCodeVersion('1.0.0')
-    fetchMock.mockClear()
-  })
-
-  afterEach(() => {
-    restoreStateSnapshot(snapshot)
-  })
-
+describe('chatCompletions transport', () => {
   test('sets X-Initiator to agent if tool/assistant present', async () => {
     const payload: ChatCompletionsPayload = {
       messages: [
@@ -397,17 +376,11 @@ describe('createChatCompletions', () => {
       ],
       model: 'gpt-test',
     }
-    const client = new CopilotClient(
-      authStore,
-      getClientConfig(),
-      { fetch: fetchMock as unknown as typeof fetch },
-    )
-    await client.createChatCompletions(payload)
+    const { chatCompletions, fetchMock } = setupChatTransport()
+    await chatCompletions(payload)
     expect(fetchMock).toHaveBeenCalled()
-    const headers = (
-      fetchMock.mock.calls[0][1] as { headers: Record<string, string> }
-    ).headers
-    expect(headers['X-Initiator']).toBe('agent')
+    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers)
+    expect(headers.get('X-Initiator')).toBe('agent')
   })
 
   test('sets X-Initiator to user if only user present', async () => {
@@ -418,33 +391,21 @@ describe('createChatCompletions', () => {
       ],
       model: 'gpt-test',
     }
-    const client = new CopilotClient(
-      authStore,
-      getClientConfig(),
-      { fetch: fetchMock as unknown as typeof fetch },
-    )
-    await client.createChatCompletions(payload)
+    const { chatCompletions, fetchMock } = setupChatTransport()
+    await chatCompletions(payload)
     expect(fetchMock).toHaveBeenCalled()
-    const headers = (
-      fetchMock.mock.calls[0][1] as { headers: Record<string, string> }
-    ).headers
-    expect(headers['X-Initiator']).toBe('user')
+    const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers)
+    expect(headers.get('X-Initiator')).toBe('user')
   })
 
   test('prefers dynamic copilot api base from token state', async () => {
-    authStore.copilotApiBase = 'https://api.enterprise.githubcopilot.com/'
-
     const payload: ChatCompletionsPayload = {
       messages: [{ role: 'user', content: 'hi' }],
       model: 'gpt-test',
     }
 
-    const client = new CopilotClient(
-      authStore,
-      getClientConfig(),
-      { fetch: fetchMock as unknown as typeof fetch },
-    )
-    await client.createChatCompletions(payload)
+    const { chatCompletions, fetchMock } = setupChatTransport({ copilotApiBase: 'https://api.enterprise.githubcopilot.com/' })
+    await chatCompletions(payload)
 
     expect(fetchMock).toHaveBeenCalled()
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.enterprise.githubcopilot.com/chat/completions')

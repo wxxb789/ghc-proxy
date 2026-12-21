@@ -1,14 +1,10 @@
 export type {
-  ConversationDelta,
-  ConversationDeltaMetadata,
-  ConversationStopReason,
-  ConversationUsage,
-} from './delta'
-export type {
   CompletionOptions,
   ConversationBlock,
   ConversationImageBlock,
   ConversationRequest,
+  ConversationResponseFormat,
+  ConversationResponseFormatJsonSchema,
   ConversationRole,
   ConversationTextBlock,
   ConversationThinkingBlock,

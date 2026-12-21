@@ -1,9 +1,9 @@
-import type { CopilotClient } from '~/clients'
 import type { SSEOutput } from '~/lib/execution-strategy'
 import type { ResponsesPayload, ResponsesResult } from '~/types'
 import { describe, expect, test } from 'bun:test'
 
-import { createResponsesPassthroughStrategy } from '~/routes/responses/strategy'
+import { createResponsesPassthroughStrategy } from '~/slices/responses/strategy'
+import { createFakeRouteTarget } from './helpers/fake-target'
 
 const payload: ResponsesPayload = {
   model: 'gpt-5.4',
@@ -16,7 +16,7 @@ function createStrategy(options: {
   onTerminalResponse?: (response: ResponsesResult) => void
   onStreamEndWithoutTerminal?: () => void
 } = {}) {
-  return createResponsesPassthroughStrategy({} as CopilotClient, payload, {
+  return createResponsesPassthroughStrategy(createFakeRouteTarget(), payload, {
     vision: false,
     initiator: 'user',
     requestContext: {},

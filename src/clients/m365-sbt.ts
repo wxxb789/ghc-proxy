@@ -1,6 +1,6 @@
 import type { M365ProviderEndpointConfig } from '~/lib/provider-config'
-import type { AnthropicMessagesPayload } from '~/translator'
 import type { ModelsResponse } from '~/types'
+import type { AnthropicMessagesPayload } from '~/types/anthropic'
 
 import { createHash, randomUUID } from 'node:crypto'
 

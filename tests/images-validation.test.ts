@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
+import { HTTPError } from '~/lib/error'
 import {
   parseImageEditFormData,
   parseImageEditRequest,
   parseImageGenerationRequest,
-} from '~/ingest/validation/images'
-import { HTTPError } from '~/lib/error'
+} from '~/slices/images/schema'
 
 function editFormData(): FormData {
   const body = new FormData()

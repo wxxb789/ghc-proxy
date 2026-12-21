@@ -8,7 +8,8 @@ import {
   MAX_UPSTREAM_RECOVERY_BUDGET_SECONDS,
   MIN_UPSTREAM_RECOVERY_BUDGET_SECONDS,
 } from '~/lib/config'
-import { HTTPError, upstreamErrorType } from '~/lib/error'
+import { upstreamErrorType } from '~/lib/error'
+import { HTTPError } from '~/lib/http-error'
 import { runtimeStore } from '~/state/runtime'
 
 export interface UpstreamRequestQueueOptions {

@@ -1,12 +1,11 @@
 import type { CapiChatCompletionResponse } from '~/core/capi'
-import type { AnthropicResponse } from '~/translator'
 import type { Model, ResponsesResult } from '~/types'
+import type { AnthropicResponse } from '~/types/anthropic'
 
 import { afterEach, beforeEach, setSystemTime } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { getCachedConfig } from '~/lib/config'
-import { authStore, modelCache, runtimeStore } from '~/state'
+import { authStore, getCurrentAccountRuntime, modelCache, rebindAccountTarget, runtimeStore } from '~/state'
 import {
   buildModel,
   buildModelsResponse,
@@ -17,23 +16,14 @@ import {
   setupDefaultTestState,
 } from '../helpers'
 
+export { createFakeRouteTarget, stubCurrentTarget } from './fake-target'
+export type { TargetOpOverrides } from './fake-target'
+
 export interface RouteHarnessOptions {
   resetRequests?: boolean
 }
 
 export function useRouteTestHarness(options: RouteHarnessOptions = {}): void {
-  const originals = {
-    createResponses: CopilotClient.prototype.createResponses,
-    createMessages: CopilotClient.prototype.createMessages,
-    createChatCompletions: CopilotClient.prototype.createChatCompletions,
-    createEmbeddings: CopilotClient.prototype.createEmbeddings,
-    createSystemOne: CopilotClient.prototype.createSystemOne,
-    createDecisions: CopilotClient.prototype.createDecisions,
-    getResponse: CopilotClient.prototype.getResponse,
-    getResponseInputItems: CopilotClient.prototype.getResponseInputItems,
-    createResponseInputTokens: CopilotClient.prototype.createResponseInputTokens,
-    deleteResponse: CopilotClient.prototype.deleteResponse,
-  }
   const stateSnapshot = saveStateSnapshot()
   const originalConfig = structuredClone(getCachedConfig())
 
@@ -42,14 +32,15 @@ export function useRouteTestHarness(options: RouteHarnessOptions = {}): void {
     authStore.showToken = false
     authStore.upstreamTimeoutSeconds = undefined
     clearConfig()
+    rebindAccountTarget(getCurrentAccountRuntime())
     if (options.resetRequests) {
       runtimeStore.requests.reset()
     }
   })
 
   afterEach(() => {
-    Object.assign(CopilotClient.prototype, originals)
     restoreStateSnapshot(stateSnapshot)
+    rebindAccountTarget(getCurrentAccountRuntime())
     setSystemTime()
     clearConfig()
     Object.assign(getCachedConfig(), structuredClone(originalConfig))

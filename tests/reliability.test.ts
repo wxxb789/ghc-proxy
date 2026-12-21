@@ -1,16 +1,16 @@
 import type { ServerSentEventMessage } from 'fetch-event-stream'
 
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import consola from 'consola'
 
-import { CopilotClient } from '~/clients'
+import { TranslationFailure } from '~/core/translation/issue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
 import { formatElapsed, getOrCreateRequestCorrelation, logRecoveryEvent } from '~/lib/request-logger'
 import { createServer, toErrorResponse } from '~/server'
 import { createAccountRuntime, modelCache, runtimeStore, runWithAccountRuntime } from '~/state'
-import { TranslationFailure } from '~/translator/anthropic/translation-issue'
-import { buildModel, buildModelsResponse, createApp, restoreStateSnapshot, saveStateSnapshot } from './helpers'
+import { buildModel, buildModelsResponse, createApp } from './helpers'
+import { stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
 // Mock sleep before importing retry so backoff delays are observed without waiting.
 const sleepMock = mock((_ms: number) => Promise.resolve())
@@ -21,13 +21,10 @@ const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[\\d+m`, 'g')
 const DURATION_RE = /^\d+(?:ms|s)$/
 const TIMEOUT_BODY = { type: 'error', error: { message: 'Upstream request timed out before a response was received.', type: 'timeout_error' } }
 
-function useCreateChatCompletionsSnapshot() {
-  let original: typeof CopilotClient.prototype.createChatCompletions
+function useMessagesTestHarness() {
+  useRouteTestHarness({ resetRequests: true })
   beforeEach(() => {
-    original = CopilotClient.prototype.createChatCompletions
-  })
-  afterEach(() => {
-    CopilotClient.prototype.createChatCompletions = original
+    modelCache.cacheModels(buildModelsResponse(buildModel('claude-haiku-4.5'), buildModel('claude-sonnet-4.5')))
   })
 }
 
@@ -77,7 +74,7 @@ async function captureAccessLogLine(options: { request?: Request, reject?: () =>
     if (options.severity === 'debug')
       consola.level = 4
     if (options.reject)
-      CopilotClient.prototype.createChatCompletions = options.reject as never
+      stubCurrentTarget({ chatCompletions: options.reject })
     await createServer().handle(options.request ?? makeMessagesReq({ callerRequestId: options.callerRequestId }))
     await drainAccessLog()
   }
@@ -95,7 +92,7 @@ function parseAccessLogLine(line: string) {
 }
 
 describe('Error classification in onError handler', () => {
-  useCreateChatCompletionsSnapshot()
+  useMessagesTestHarness()
 
   test.each([
     { name: 'AbortError (Error subclass) returns 504', makeError: abortError, stream: false, status: 504, body: TIMEOUT_BODY },
@@ -107,7 +104,7 @@ describe('Error classification in onError handler', () => {
     { name: 'Generic Error returns 500', makeError: () => new Error('Something went wrong'), stream: false, status: 500, body: { type: 'error', error: { message: 'Something went wrong', type: 'error' } } },
     { name: 'HTTPError returns upstream status code via toResponse()', makeError: () => new HTTPError(429, { error: { message: 'Upstream error', type: 'error' } }), stream: false, status: 429, body: { type: 'error', error: { message: 'Upstream error', type: 'error' } } },
   ])('$name', async ({ makeError, stream, status, body }) => {
-    CopilotClient.prototype.createChatCompletions = () => Promise.reject(makeError())
+    stubCurrentTarget({ chatCompletions: () => Promise.reject(makeError()) })
     const response = await createApp('messages').handle(makeMessagesReq({ stream }))
     expect(response.status).toBe(status)
     expect(await response.json()).toEqual(body)
@@ -115,7 +112,7 @@ describe('Error classification in onError handler', () => {
 })
 
 describe('Timeout classification: Node dual-stack and cause-chain edges', () => {
-  useCreateChatCompletionsSnapshot()
+  useMessagesTestHarness()
 
   test.each([
     { name: 'dual-stack connect with a timed-out leg returns 504', makeError: () => dualStackError(['ETIMEDOUT', 'ECONNREFUSED']), status: 504, body: TIMEOUT_BODY },
@@ -124,7 +121,7 @@ describe('Timeout classification: Node dual-stack and cause-chain edges', () => 
     { name: 'ConnectTimeoutError on the cause returns 504', makeError: () => nodeCauseError('Connect Timeout Error', 'ConnectTimeoutError', 'UND_ERR_CONNECT_TIMEOUT'), status: 504, body: undefined },
     { name: 'a cause that throws on read degrades to 500, not a crash', makeError: throwingCauseError, status: 500, body: { type: 'error', error: { message: 'fetch failed', type: 'error' } } },
   ])('$name', async ({ makeError, status, body }) => {
-    CopilotClient.prototype.createChatCompletions = () => Promise.reject(makeError())
+    stubCurrentTarget({ chatCompletions: () => Promise.reject(makeError()) })
     const response = await createApp('messages').handle(makeMessagesReq())
     expect(response.status).toBe(status)
     if (body)
@@ -196,17 +193,19 @@ describe('toErrorResponse maps every thrown value to a client response', () => {
 })
 
 describe('Streaming error handling', () => {
-  useCreateChatCompletionsSnapshot()
+  useMessagesTestHarness()
 
   test.each([
     { name: 'converts TimeoutError to Anthropic SSE error event', makeError: bunTimeoutError },
     { name: 'converts AbortError to the same timeout SSE error event', makeError: abortError },
     { name: 'converts Node BodyTimeoutError to the same timeout SSE error event', makeError: () => nodeCauseError('Body Timeout Error', 'BodyTimeoutError', 'UND_ERR_BODY_TIMEOUT', 'terminated') },
   ])('$name', async ({ makeError }) => {
-    CopilotClient.prototype.createChatCompletions = () => Promise.resolve((async function* (): AsyncGenerator<ServerSentEventMessage, void, unknown> {
-      await Promise.resolve()
-      throw makeError()
-    })())
+    stubCurrentTarget({
+      chatCompletions: () => Promise.resolve((async function* (): AsyncGenerator<ServerSentEventMessage, void, unknown> {
+        await Promise.resolve()
+        throw makeError()
+      })()),
+    })
 
     const response = await createApp('messages').handle(makeMessagesReq({ stream: true }))
     expect(response.status).toBe(200)
@@ -217,7 +216,7 @@ describe('Streaming error handling', () => {
 })
 
 describe('Access-log status code matches the client response', () => {
-  useCreateChatCompletionsSnapshot()
+  useMessagesTestHarness()
 
   test.each([
     { name: 'logs 504 for a timeout, not 500', makeError: bunTimeoutError, severity: 'error' as const, expectedStatus: '504' },
@@ -257,21 +256,9 @@ describe('Access-log status code matches the client response', () => {
 })
 
 describe('Access-log model mapping matches the request record', () => {
-  useCreateChatCompletionsSnapshot()
-  let state: ReturnType<typeof saveStateSnapshot>
-  let originalRewrites: unknown
-
+  useMessagesTestHarness()
   beforeEach(() => {
-    state = saveStateSnapshot()
-    const config = getCachedConfig() as Record<string, unknown>
-    originalRewrites = config.modelRewrites
-    config.modelRewrites = [{ from: 'claude-haiku-4.5', to: 'claude-sonnet-4.5' }]
-    modelCache.cacheModels(buildModelsResponse(buildModel('claude-haiku-4.5'), buildModel('claude-sonnet-4.5')))
-  })
-
-  afterEach(() => {
-    ;(getCachedConfig() as Record<string, unknown>).modelRewrites = originalRewrites
-    restoreStateSnapshot(state)
+    getCachedConfig().modelRewrites = [{ from: 'claude-haiku-4.5', to: 'claude-sonnet-4.5' }]
   })
 
   test('a rewritten request that fails upstream logs the rewrite the Dashboard records', async () => {

@@ -2,9 +2,9 @@ import type { Model, ResponsesPayload } from '~/types'
 
 import { describe, expect, test } from 'bun:test'
 
-import { TranslationFailure } from '~/translator/anthropic/translation-issue'
-import { APPLY_PATCH_LARK_GRAMMAR } from '~/translator/responses/apply-patch-grammar'
-import { translateResponsesToChat } from '~/translator/responses/responses-to-chat'
+import { APPLY_PATCH_LARK_GRAMMAR } from '~/core/responses-upstream/apply-patch-grammar'
+import { TranslationFailure } from '~/core/translation/issue'
+import { translateResponsesToChat } from '~/slices/responses/translators/responses-to-chat'
 
 function model(overrides: Partial<Model> = {}): Model {
   return {

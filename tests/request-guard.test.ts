@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Elysia } from 'elysia'
 
 import { HTTPError } from '~/lib/error'
-import { requestGuardPlugin } from '~/routes/middleware/request-guard'
+import { requestGuardPlugin } from '~/pipeline/request-guard'
 import { toErrorResponse } from '~/server'
 import { authStore, rateLimiter } from '~/state'
 

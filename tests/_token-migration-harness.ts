@@ -111,14 +111,13 @@ export async function createTokenMigrationHarness() {
   const { auth } = await import('../src/auth')
   const { checkUsage } = await import('../src/check-usage')
   const { start } = await import('../src/start')
-  const { CopilotClient } = await import('../src/clients')
   const { prepareGitHubCredential, readGitHubCredential, writeGitHubCredential } = await import('../src/lib/credentials')
   const { finalizePendingGitHubCredentialMigration, setupAuthTokens, setupGitHubToken, setupRuntimeOverrideTokens } = await import('../src/lib/token')
   const { HTTPError } = await import('../src/lib/error')
-  const { authStore, getCurrentAccountName, getCurrentRoutedAccountName, modelCache, resetAccountRuntimes, resolveRequestAccountRuntime } = await import('../src/state')
+  const { authStore, getCurrentAccountName, getCurrentAccountRuntime, getCurrentRoutedAccountName, modelCache, rebindAccountTarget, resetAccountRuntimes, resolveRequestAccountRuntime } = await import('../src/state')
   const { getCachedConfig, readConfig } = await import('../src/lib/config')
 
-  const originalGetModels = CopilotClient.prototype.getModels
+  const originalFetch = globalThis.fetch
   const originalSetTimeout = globalThis.setTimeout
   const originalClearTimeout = globalThis.clearTimeout
 
@@ -201,7 +200,17 @@ export async function createTokenMigrationHarness() {
   async function runStartCommand(args: StartArgs = makeStartArgs()): Promise<void> {
     const sigintListeners = new Set(process.listeners('SIGINT'))
     const sigtermListeners = new Set(process.listeners('SIGTERM'))
-    CopilotClient.prototype.getModels = async () => ({ data: [], object: 'list' }) as Awaited<ReturnType<typeof originalGetModels>>
+    const runtime = getCurrentAccountRuntime()
+    const originalTarget = runtime.target
+    const fetchModels = async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.pathname !== '/models')
+        throw new Error(`Unexpected request in token migration test: ${url}`)
+      return Response.json({ data: [], object: 'list' })
+    }
+    // Startup creates new targets for named accounts, so their transports also need this fixture.
+    globalThis.fetch = fetchModels as typeof fetch
+    rebindAccountTarget(runtime, { fetch: globalThis.fetch })
     globalThis.setTimeout = ((..._args: Parameters<typeof setTimeout>) => 1 as unknown as ReturnType<typeof setTimeout>) as typeof setTimeout
     globalThis.clearTimeout = ((..._args: Parameters<typeof clearTimeout>) => {}) as typeof clearTimeout
     const banner = spyOn(console, 'log').mockImplementation(() => {})
@@ -212,7 +221,8 @@ export async function createTokenMigrationHarness() {
       banner.mockRestore()
       globalThis.setTimeout = originalSetTimeout
       globalThis.clearTimeout = originalClearTimeout
-      CopilotClient.prototype.getModels = originalGetModels
+      globalThis.fetch = originalFetch
+      rebindAccountTarget(runtime, originalTarget)
       for (const listener of process.listeners('SIGINT')) {
         if (!sigintListeners.has(listener))
           process.removeListener('SIGINT', listener as () => void)
@@ -262,7 +272,6 @@ export async function createTokenMigrationHarness() {
     Object.assign(PATHS, originalPaths)
     globalThis.setTimeout = originalSetTimeout
     globalThis.clearTimeout = originalClearTimeout
-    CopilotClient.prototype.getModels = originalGetModels
   })
 
   afterAll(async () => {

@@ -7,13 +7,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { M365_MODELS } from '~/clients/m365-upstream'
 import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
+import { rewriteModel } from '~/pipeline/model-rewrite'
 import {
   DashboardQuotaCache,
   getDashboardAccount,
   getDashboardBehavior,
   getDashboardModels,
-} from '~/routes/dashboard/handler'
-import { resolveMessagesStrategyName } from '~/routes/messages/strategy-registry'
+} from '~/slices/dashboard/handler'
+import { resolveMessagesStrategyName } from '~/slices/messages/strategy-registry'
 import {
   authStore,
   createAccountRuntime,
@@ -21,7 +22,6 @@ import {
   runtimeStore,
   runWithAccountRuntime,
 } from '~/state'
-import { rewriteModel } from '~/transform/model-rewrite'
 
 import {
   buildGptModel,

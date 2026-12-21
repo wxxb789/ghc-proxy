@@ -1,15 +1,15 @@
+import type { ResponsesResult, ResponseStreamEvent } from '~/types'
 import type {
   AnthropicContentBlockDeltaEvent,
   AnthropicContentBlockStartEvent,
   AnthropicContentBlockStopEvent,
   AnthropicErrorEvent,
   AnthropicMessageStartEvent,
-} from '~/translator/anthropic/types'
-import type { ResponsesResult, ResponseStreamEvent } from '~/types'
+} from '~/types/anthropic'
 
 import { describe, expect, test } from 'bun:test'
 
-import { buildErrorEvent, ResponsesStreamTranslator } from '~/translator/responses/responses-stream-translator'
+import { buildErrorEvent, ResponsesStreamTranslator } from '~/slices/messages/translators/responses-stream-translator'
 import { buildResponsesResult } from './helpers'
 
 function buildStreamResult(overrides?: Partial<ResponsesResult>): ResponsesResult {

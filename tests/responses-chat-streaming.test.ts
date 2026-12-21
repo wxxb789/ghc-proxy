@@ -5,7 +5,6 @@ import { Buffer } from 'node:buffer'
 import { createConnection } from 'node:net'
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { getCachedConfig } from '~/lib/config'
 import { listenRuntimeServer } from '~/lib/server-runtime'
 import { createServer } from '~/server'
@@ -21,19 +20,22 @@ import {
   textChatResponse,
   useResponsesBridgeHarness,
 } from './helpers/responses-chat-bridge'
+import { stubCurrentTarget } from './helpers/route-harness'
 
 useResponsesBridgeHarness()
 
 async function runAbortedSocketStream(requestBody: Record<string, unknown>, onUpstreamAbort: (signal?: AbortSignal) => AsyncGenerator<{ data: string }>) {
   const generatorFinished = Promise.withResolvers<void>()
-  CopilotClient.prototype.createChatCompletions = (async (_payload, options) => (async function* () {
-    try {
-      yield* onUpstreamAbort(options?.signal)
-    }
-    finally {
-      generatorFinished.resolve()
-    }
-  })()) as typeof CopilotClient.prototype.createChatCompletions
+  stubCurrentTarget({
+    chatCompletions: async (_payload, options) => (async function* () {
+      try {
+        yield* onUpstreamAbort(options?.signal)
+      }
+      finally {
+        generatorFinished.resolve()
+      }
+    })(),
+  })
 
   const listener = await listenRuntimeServer(createServer(), { hostname: '127.0.0.1', port: 0 })
   try {
@@ -73,12 +75,14 @@ describe('Responses Chat bridge streaming contract', () => {
     enableResponsesBridge()
     cacheChatOnlyModel()
     const calls: Array<CapturedChatCall> = []
-    CopilotClient.prototype.createChatCompletions = mockStreamingResponse([
-      chatStreamChunk('chat-only', { role: 'assistant', content: 'hello' }),
-      chatStreamChunk('chat-only', { content: ' world' }),
-      chatStreamChunk('chat-only', {}, 'stop', { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }),
-      '[DONE]',
-    ], calls)
+    stubCurrentTarget({
+      chatCompletions: mockStreamingResponse([
+        chatStreamChunk('chat-only', { role: 'assistant', content: 'hello' }),
+        chatStreamChunk('chat-only', { content: ' world' }),
+        chatStreamChunk('chat-only', {}, 'stop', { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 }),
+        '[DONE]',
+      ], calls),
+    })
 
     const response = await postBridge({ model: 'chat-only', stream: true, input: 'hello' })
     const events = decodeBridgeSse(await response.text())
@@ -106,17 +110,19 @@ describe('Responses Chat bridge streaming contract', () => {
       setResponseCount++
       return originalSetResponse.call(responsesEmulatorState, r)
     }) as typeof responsesEmulatorState.setResponse
-    CopilotClient.prototype.createChatCompletions = (async (payload, options) => {
-      calls.push({ payload, options })
-      if (turn++ > 0)
-        return textChatResponse('chat-only', 'continued', 'chat_stream_2')
-      return (async function* () {
-        yield { data: JSON.stringify(chatStreamChunk('chat-only', { role: 'assistant', content: 'streamed' })) }
-        yield { data: JSON.stringify(chatStreamChunk('chat-only', { content: ' response' })) }
-        yield { data: JSON.stringify(chatStreamChunk('chat-only', {}, 'stop', { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 })) }
-        yield { data: '[DONE]' }
-      })()
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async (payload, options) => {
+        calls.push({ payload, options })
+        if (turn++ > 0)
+          return textChatResponse('chat-only', 'continued', 'chat_stream_2')
+        return (async function* () {
+          yield { data: JSON.stringify(chatStreamChunk('chat-only', { role: 'assistant', content: 'streamed' })) }
+          yield { data: JSON.stringify(chatStreamChunk('chat-only', { content: ' response' })) }
+          yield { data: JSON.stringify(chatStreamChunk('chat-only', {}, 'stop', { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 })) }
+          yield { data: '[DONE]' }
+        })()
+      },
+    })
 
     try {
       const first = await postBridge({ model: 'chat-only', stream: true, input: 'start streamed response' })
@@ -148,33 +154,35 @@ describe('Responses Chat bridge streaming contract', () => {
   test('streams parallel function and custom calls with typed deltas and restored output items', async () => {
     enableResponsesBridge()
     cacheChatOnlyModel()
-    CopilotClient.prototype.createChatCompletions = (async (payload) => {
-      const fnAlias = payload.tools?.[0]?.function.name ?? ''
-      const customAlias = payload.tools?.[1]?.function.name ?? ''
-      const fnArgs = '{"city":"Paris"}'
-      const customArgs = JSON.stringify({ input: 'freeform' })
-      return (async function* () {
-        yield {
-          data: JSON.stringify(chatStreamChunk('chat-only', {
-            role: 'assistant',
-            tool_calls: [
-              { index: 0, id: 'up_fn', function: { name: fnAlias, arguments: fnArgs.slice(0, 9) } },
-              { index: 1, id: 'up_custom', function: { name: customAlias, arguments: customArgs.slice(0, 10) } },
-            ],
-          })),
-        }
-        yield {
-          data: JSON.stringify(chatStreamChunk('chat-only', {
-            tool_calls: [
-              { index: 0, function: { arguments: fnArgs.slice(9) } },
-              { index: 1, function: { arguments: customArgs.slice(10) } },
-            ],
-          })),
-        }
-        yield { data: JSON.stringify(chatStreamChunk('chat-only', {}, 'tool_calls', { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 })) }
-        yield { data: '[DONE]' }
-      })()
-    }) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async (payload) => {
+        const fnAlias = payload.tools?.[0]?.function.name ?? ''
+        const customAlias = payload.tools?.[1]?.function.name ?? ''
+        const fnArgs = '{"city":"Paris"}'
+        const customArgs = JSON.stringify({ input: 'freeform' })
+        return (async function* () {
+          yield {
+            data: JSON.stringify(chatStreamChunk('chat-only', {
+              role: 'assistant',
+              tool_calls: [
+                { index: 0, id: 'up_fn', function: { name: fnAlias, arguments: fnArgs.slice(0, 9) } },
+                { index: 1, id: 'up_custom', function: { name: customAlias, arguments: customArgs.slice(0, 10) } },
+              ],
+            })),
+          }
+          yield {
+            data: JSON.stringify(chatStreamChunk('chat-only', {
+              tool_calls: [
+                { index: 0, function: { arguments: fnArgs.slice(9) } },
+                { index: 1, function: { arguments: customArgs.slice(10) } },
+              ],
+            })),
+          }
+          yield { data: JSON.stringify(chatStreamChunk('chat-only', {}, 'tool_calls', { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 })) }
+          yield { data: '[DONE]' }
+        })()
+      },
+    })
 
     const response = await postBridge({
       model: 'chat-only',
@@ -203,11 +211,13 @@ describe('Responses Chat bridge streaming contract', () => {
   test('maps a length finish to response.incomplete without falsely completing', async () => {
     enableResponsesBridge()
     cacheChatOnlyModel()
-    CopilotClient.prototype.createChatCompletions = (async payload => (async function* () {
-      yield { data: JSON.stringify(chatStreamChunk('chat-only', { role: 'assistant', tool_calls: [{ index: 0, id: 'up_partial', function: { name: payload.tools?.[0]?.function.name ?? '', arguments: '{"city":' } }] })) }
-      yield { data: JSON.stringify(chatStreamChunk('chat-only', {}, 'length')) }
-      yield { data: '[DONE]' }
-    })()) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async payload => (async function* () {
+        yield { data: JSON.stringify(chatStreamChunk('chat-only', { role: 'assistant', tool_calls: [{ index: 0, id: 'up_partial', function: { name: payload.tools?.[0]?.function.name ?? '', arguments: '{"city":' } }] })) }
+        yield { data: JSON.stringify(chatStreamChunk('chat-only', {}, 'length')) }
+        yield { data: '[DONE]' }
+      })(),
+    })
 
     const response = await postBridge({ model: 'chat-only', stream: true, tools: [{ type: 'function', name: 'lookup', parameters: { type: 'object' } }], input: 'truncate this' })
     const terminals = bridgeTerminalEvents(decodeBridgeSse(await response.text()))
@@ -222,9 +232,11 @@ describe('Responses Chat bridge streaming contract', () => {
   ])('$name', async ({ chunks }) => {
     enableResponsesBridge()
     cacheChatOnlyModel()
-    CopilotClient.prototype.createChatCompletions = (async () => (async function* () {
-      for (const c of chunks) yield c
-    })()) as typeof CopilotClient.prototype.createChatCompletions
+    stubCurrentTarget({
+      chatCompletions: async () => (async function* () {
+        for (const c of chunks) yield c
+      })(),
+    })
 
     const response = await postBridge({ model: 'chat-only', stream: true, input: 'fail' })
     const events = decodeBridgeSse(await response.text())

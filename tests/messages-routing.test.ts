@@ -1,10 +1,9 @@
 import type { CapturedChatCall, CapturedResponsesCall } from './helpers'
-import type { AnthropicResponse } from '~/translator'
 import type { ResponseStreamEvent } from '~/types'
+import type { AnthropicResponse } from '~/types/anthropic'
 
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { LocalModelCooldownError } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
@@ -21,6 +20,7 @@ import {
   buildModelWithEndpoints,
   cacheModels,
   postJson,
+  stubCurrentTarget,
   useRouteTestHarness,
 } from './helpers/route-harness'
 
@@ -43,13 +43,15 @@ describe('messages routing', () => {
     getCachedConfig().overloadFallbacks = { source: 'target' }
 
     let calls = 0
-    CopilotClient.prototype.createMessages = (async () => {
-      calls++
-      if (calls === 1) {
-        throw new LocalModelCooldownError({ requestId: 'messages-local-cooldown', retryCount: 0, sourceModel: 'source' }, '3')
-      }
-      throw new HTTPError(400, { error: { message: 'target preflight failed', type: 'invalid_request_error' } })
-    }) as typeof CopilotClient.prototype.createMessages
+    stubCurrentTarget({
+      messages: async () => {
+        calls++
+        if (calls === 1) {
+          throw new LocalModelCooldownError({ requestId: 'messages-local-cooldown', retryCount: 0, sourceModel: 'source' }, '3')
+        }
+        throw new HTTPError(400, { error: { message: 'target preflight failed', type: 'invalid_request_error' } })
+      },
+    })
 
     const response = await postMessages({ model: 'source', max_tokens: 32 })
 
@@ -65,10 +67,12 @@ describe('messages routing', () => {
   test('/v1/messages uses responses translation path for responses-only models', async () => {
     const calls: Array<CapturedResponsesCall> = []
     cacheModels(buildModelWithEndpoints('gpt-5', ['/responses']))
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildCompletedResponse('gpt-5', 'translated', { usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }),
-      calls,
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildCompletedResponse('gpt-5', 'translated', { usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 } }),
+        calls,
+      ),
+    })
 
     const response = await postMessages({ model: 'gpt-5' })
     const json = await response.json() as AnthropicResponse
@@ -83,7 +87,7 @@ describe('messages routing', () => {
     {
       name: 'rejects server tools before Responses translation',
       model: buildModelWithEndpoints('gpt-5', ['/responses']),
-      patch: 'createResponses' as const,
+      patch: 'responses' as const,
       extra: {
         messages: [{ role: 'user', content: 'Search the web.' }],
         tools: [{ type: 'web_search_future', name: 'web_search', input_schema: { type: 'object', properties: {} }, max_uses: 3 }],
@@ -94,7 +98,7 @@ describe('messages routing', () => {
     {
       name: 'rejects server tools before Chat Completions translation',
       model: buildModel('chat-only'),
-      patch: 'createChatCompletions' as const,
+      patch: 'chatCompletions' as const,
       extra: {
         messages: [{ role: 'user', content: 'Search the web.' }],
         tools: [{ type: 'web_search_future', name: 'web_search', max_uses: 3 }],
@@ -105,7 +109,7 @@ describe('messages routing', () => {
     {
       name: 'rejects service_tier before Chat Completions translation',
       model: buildModel('chat-only'),
-      patch: 'createChatCompletions' as const,
+      patch: 'chatCompletions' as const,
       extra: { service_tier: 'auto' },
       code: 'unsupported_service_tier',
       messagePart: undefined,
@@ -113,10 +117,12 @@ describe('messages routing', () => {
   ])('/v1/messages $name', async ({ model, patch, extra, code, messagePart }) => {
     cacheModels(model)
     let upstreamCalls = 0
-    CopilotClient.prototype[patch] = (async () => {
-      upstreamCalls++
-      throw new Error(`upstream ${patch} must not be called`)
-    }) as never
+    stubCurrentTarget({
+      [patch]: async () => {
+        upstreamCalls++
+        throw new Error(`upstream ${patch} must not be called`)
+      },
+    })
 
     const response = await postMessages({ model: model.id, ...extra })
     const json = await response.json() as { type?: string, error?: { type?: string, code?: string, message?: string } }
@@ -133,10 +139,12 @@ describe('messages routing', () => {
   test('/v1/messages translates a typed custom client tool through Responses', async () => {
     const calls: Array<CapturedResponsesCall> = []
     cacheModels(buildModelWithEndpoints('gpt-5', ['/responses']))
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildResponsesResult({ id: 'resp_custom_tool', model: 'gpt-5', status: 'completed', output: [] }),
-      calls,
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildResponsesResult({ id: 'resp_custom_tool', model: 'gpt-5', status: 'completed', output: [] }),
+        calls,
+      ),
+    })
 
     const inputSchema = { type: 'object', properties: { value: { type: 'string' } } }
     const response = await postMessages({
@@ -152,7 +160,7 @@ describe('messages routing', () => {
   test('/v1/messages translates a typed custom client tool through Chat Completions', async () => {
     const calls: Array<CapturedChatCall> = []
     cacheModels(buildModel('chat-only'))
-    CopilotClient.prototype.createChatCompletions = mockChatCompletions(buildChatReply('chat-only', 'ok', { id: 'chat_custom_tool' }), calls)
+    stubCurrentTarget({ chatCompletions: mockChatCompletions(buildChatReply('chat-only', 'ok', { id: 'chat_custom_tool' }), calls) })
 
     const inputSchema = { type: 'object', properties: { value: { type: 'string' } } }
     const response = await postMessages({
@@ -173,10 +181,12 @@ describe('messages routing', () => {
   test('/v1/messages responses path strips phase from translated input items', async () => {
     const calls: Array<CapturedResponsesCall> = []
     cacheModels(buildModelWithEndpoints('gpt-5', ['/responses']))
-    CopilotClient.prototype.createResponses = mockResponses(
-      buildResponsesResult({ id: 'resp_phase', status: 'completed', output: [], output_text: '' }),
-      calls,
-    )
+    stubCurrentTarget({
+      responses: mockResponses(
+        buildResponsesResult({ id: 'resp_phase', status: 'completed', output: [], output_text: '' }),
+        calls,
+      ),
+    })
 
     const response = await postMessages({
       model: 'gpt-5',
@@ -205,7 +215,7 @@ describe('messages routing', () => {
     const calls: Array<CapturedResponsesCall> = []
     getCachedConfig().modelRewrites = [{ from: 'claude-opus-4-8', to: 'gpt-5' }]
     cacheModels(buildModelWithEndpoints('gpt-5', ['/responses']))
-    CopilotClient.prototype.createResponses = mockResponses(buildCompletedResponse('gpt-5', 'translated'), calls)
+    stubCurrentTarget({ responses: mockResponses(buildCompletedResponse('gpt-5', 'translated'), calls) })
 
     const response = await postMessages({
       model: 'claude-opus-4-8',
@@ -227,17 +237,19 @@ describe('messages routing', () => {
 
   test('/v1/messages responses streaming path emits anthropic error event on malformed upstream chunk', async () => {
     cacheModels(buildModelWithEndpoints('gpt-5', ['/responses']))
-    CopilotClient.prototype.createResponses = mockResponses((async function* () {
-      yield {
-        event: 'response.created',
-        data: JSON.stringify({
-          type: 'response.created',
-          sequence_number: 1,
-          response: buildResponsesResult({ model: 'gpt-5' }),
-        } satisfies ResponseStreamEvent),
-      }
-      yield { event: 'response.output_text.delta', data: '{not-json}' }
-    })(), [])
+    stubCurrentTarget({
+      responses: mockResponses((async function* () {
+        yield {
+          event: 'response.created',
+          data: JSON.stringify({
+            type: 'response.created',
+            sequence_number: 1,
+            response: buildResponsesResult({ model: 'gpt-5' }),
+          } satisfies ResponseStreamEvent),
+        }
+        yield { event: 'response.output_text.delta', data: '{not-json}' }
+      })(), []),
+    })
 
     const response = await postMessages({ model: 'gpt-5', stream: true })
     const body = await response.text()

@@ -1,12 +1,12 @@
-import type { ResponsesChatTool } from '~/translator/responses/chat-bridge-types'
+import type { ResponsesChatTool } from '~/slices/responses/translators/chat-bridge-types'
 import type { ResponsesPayload, ResponseStreamEvent } from '~/types'
 import { describe, expect, test } from 'bun:test'
 
-import { TranslationFailure } from '~/translator/anthropic/translation-issue'
+import { TranslationFailure } from '~/core/translation/issue'
 import {
   ChatToResponsesStreamTranslator,
   translateChatToResponses,
-} from '~/translator/responses/chat-to-responses'
+} from '~/slices/responses/translators/chat-to-responses'
 
 function payload(overrides: Partial<ResponsesPayload> = {}): ResponsesPayload {
   return {

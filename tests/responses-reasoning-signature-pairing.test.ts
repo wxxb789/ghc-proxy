@@ -1,14 +1,14 @@
+import type { ResponseStreamEvent } from '~/types'
 import type {
   AnthropicContentBlockDeltaEvent,
   AnthropicContentBlockStartEvent,
   AnthropicContentBlockStopEvent,
   AnthropicStreamEventData,
-} from '~/translator/anthropic/types'
-import type { ResponseStreamEvent } from '~/types'
+} from '~/types/anthropic'
 import { describe, expect, test } from 'bun:test'
 
-import { ResponsesStreamTranslator } from '~/translator/responses/responses-stream-translator'
-import { SignatureCodec } from '~/translator/responses/signature-codec'
+import { SignatureCodec } from '~/core/responses-upstream/signature-codec'
+import { ResponsesStreamTranslator } from '~/slices/messages/translators/responses-stream-translator'
 
 import { buildResponsesResult } from './helpers'
 

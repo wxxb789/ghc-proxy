@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
+import { getCachedConfig } from '~/lib/config'
+import { HTTPError } from '~/lib/error'
 import {
   parseAnthropicCountTokensPayload,
   parseAnthropicMessagesPayload,
-} from '~/ingest/validation'
-import { getCachedConfig } from '~/lib/config'
-import { HTTPError } from '~/lib/error'
+} from '~/slices/messages/schema'
 
 function baseAnthropic(overrides: Record<string, unknown> = {}) {
   return {

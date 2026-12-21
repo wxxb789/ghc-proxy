@@ -9,7 +9,7 @@ import { compileAccountRouting } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
 import { setProviderConfigForTests } from '~/lib/provider-config'
-import { getM365DashboardState } from '~/routes/dashboard/m365'
+import { getM365DashboardState } from '~/slices/dashboard/m365'
 import {
   configureAccountRuntimes,
   createAccountRuntime,

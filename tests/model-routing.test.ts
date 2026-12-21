@@ -1,5 +1,5 @@
 import type { ModelMappingInfo } from '~/lib/request-logger'
-import type { AnthropicMessagesPayload } from '~/translator'
+import type { AnthropicMessagesPayload } from '~/types/anthropic'
 
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
@@ -8,9 +8,9 @@ import consola from 'consola'
 import { getCachedConfig } from '~/lib/config'
 import { DEFAULT_FALLBACKS, getModelFallbackConfig, resolveModel } from '~/lib/model-resolver'
 import { appendModelStepInPlace, getEffectiveModel, logRequest } from '~/lib/request-logger'
+import { rewriteModel } from '~/pipeline/model-rewrite'
+import { applyMessagesModelPolicy, isCompactRequest } from '~/slices/messages/compact-policy'
 import { modelCache } from '~/state'
-import { rewriteModel } from '~/transform/model-rewrite'
-import { applyMessagesModelPolicy, isCompactRequest } from '~/transform/request-model-policy'
 
 import { buildModel, buildModelsResponse, clearConfig } from './helpers'
 

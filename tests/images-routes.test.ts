@@ -2,14 +2,14 @@ import type { RuntimeListener } from '~/lib/server-runtime'
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
 import { createRuntimeApp, listenRuntimeServer } from '~/lib/server-runtime'
-import { createImageRoutes } from '~/routes/images/route'
+import { createImageRoutes } from '~/slices/images/route'
 import { modelCache } from '~/state'
 
 import { buildModel, buildModelsResponse, clearConfig, parseSse, restoreStateSnapshot, saveStateSnapshot, setupDefaultTestState } from './helpers'
+import { createTestGitHubTarget } from './helpers/upstream-transport'
 
 const originalConfig = structuredClone(getCachedConfig())
 const originalState = saveStateSnapshot()
@@ -42,13 +42,9 @@ async function withImageServer(
   let proxy: RuntimeListener | undefined
   try {
     const queue = new UpstreamRequestQueue({ concurrency: 1 })
-    const client = new CopilotClient(
-      { copilotToken: 'test-token' },
-      { accountType: 'individual', copilotApiBase: upstream.url.origin },
-      { requestQueue: queue },
-    )
+    const { target } = createTestGitHubTarget(fetch, { queue, auth: { copilotApiBase: upstream.url.origin } })
     proxy = await listenRuntimeServer(
-      createRuntimeApp().use(createImageRoutes(client)),
+      createRuntimeApp().use(createImageRoutes(target)),
       { hostname: '127.0.0.1', port: 0 },
     )
     await check(proxy.url.origin, queue)

@@ -1,8 +1,8 @@
 import type { Mock } from 'bun:test'
-import type { EmbeddedUi } from '~/routes/dashboard/embedded-ui'
-import type { DashboardMetadataRefreshService } from '~/routes/dashboard/metadata-refresh'
+import type { EmbeddedUi } from '~/slices/dashboard/embedded-ui'
+import type { DashboardMetadataRefreshService } from '~/slices/dashboard/metadata-refresh'
 
-import type { DashboardAccountManagement } from '~/routes/dashboard/route'
+import type { DashboardAccountManagement } from '~/slices/dashboard/route'
 import type { CopilotUsageResponse } from '~/types'
 
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
@@ -13,17 +13,17 @@ import { setMsalBrokerLoader } from '~/clients/msc-auth'
 import { compileAccountRouting } from '~/lib/account-routing'
 import { isLoopbackAddress } from '~/lib/peer'
 import { setProviderConfigForTests } from '~/lib/provider-config'
-import { DashboardQuotaCache, dashboardQuotaCache } from '~/routes/dashboard/handler'
-import { getM365DashboardState } from '~/routes/dashboard/m365'
+import { createServer } from '~/server'
+import { DashboardQuotaCache, dashboardQuotaCache } from '~/slices/dashboard/handler'
+import { getM365DashboardState } from '~/slices/dashboard/m365'
 import {
   DashboardMetadataRefresher,
 
-} from '~/routes/dashboard/metadata-refresh'
+} from '~/slices/dashboard/metadata-refresh'
 import {
   createDashboardRoutes,
   DASHBOARD_ACCOUNT_QUOTA_CONCURRENCY,
-} from '~/routes/dashboard/route'
-import { createServer } from '~/server'
+} from '~/slices/dashboard/route'
 import {
   authStore,
   configureAccountRuntimes,

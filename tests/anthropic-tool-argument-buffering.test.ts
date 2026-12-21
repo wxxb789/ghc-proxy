@@ -3,10 +3,10 @@ import type {
   AnthropicContentBlockDeltaEvent,
   AnthropicContentBlockStartEvent,
   AnthropicStreamEventData,
-} from '~/translator/anthropic/types'
+} from '~/types/anthropic'
 import { describe, expect, test } from 'bun:test'
 
-import { AnthropicStreamTranslator } from '~/translator/anthropic/anthropic-stream-transducer'
+import { AnthropicStreamTranslator } from '~/slices/messages/translators/anthropic-stream-transducer'
 
 function buildChunk(toolCall: {
   index: number

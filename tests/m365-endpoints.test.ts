@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { AccountManager, createAccountManagerPersistence } from '~/accounts/manager'
 import { createTargetRuntime } from '~/accounts/target-runtime'
-import { CopilotClient } from '~/clients'
 import { getClientConfig } from '~/clients/factory'
 import { setMsalBrokerLoader } from '~/clients/msc-auth'
 import { compileAccountRouting } from '~/lib/account-routing'
@@ -15,8 +14,9 @@ import { getCachedConfig } from '~/lib/config'
 import { writeGitHubCredential } from '~/lib/credentials'
 import { PATHS } from '~/lib/paths'
 import { setProviderConfigForTests } from '~/lib/provider-config'
-import { createDashboardRoutes } from '~/routes/dashboard/route'
+import { createDashboardRoutes } from '~/slices/dashboard/route'
 import { createAccountRuntime, resetAccountRuntimes, resolveRequestAccountRuntime, runWithAccountRuntime } from '~/state'
+import { createM365LokiTarget, requireOp } from '~/targets'
 
 import { clearConfig } from './helpers'
 import { createTestBroker, LOKI } from './helpers/m365'
@@ -185,20 +185,17 @@ describe('M365 endpoint transport', () => {
     setMsalBrokerLoader(async () => createTestBroker())
     const runtime = createTargetRuntime('m365', 'm365', { m365Endpoint: endpoint })
     const requests: Array<{ url: string, method: string, authorization: string | null }> = []
-    await runWithAccountRuntime(runtime, async () => {
-      const client = new CopilotClient(runtime.auth, getClientConfig(), {
-        runtime,
-        fetch: Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-          requests.push({ url: String(input), method: init?.method ?? 'GET', authorization: new Headers(init?.headers).get('authorization') })
-          return Response.json(String(input).endsWith('/models')
-            ? { data: [{ id: 'claude-opus-5.5', supported_endpoints: ['/v1/messages'] }] }
-            : { id: 'message', type: 'message', role: 'assistant', model: 'claude-opus-5.5', content: [{ type: 'text', text: 'hello' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } })
-        }, { preconnect: fetch.preconnect }),
-      })
-      expect((await client.getModels()).data.map(model => model.id)).toEqual(['claude-opus-5.5'])
-      const result = await client.createMessages({ model: 'claude-opus-5.5', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }], stream: false })
-      expect(result).toMatchObject({ content: [{ type: 'text', text: 'hello' }] })
+    const target = createM365LokiTarget(runtime, {
+      fetch: Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        requests.push({ url: String(input), method: init?.method ?? 'GET', authorization: new Headers(init?.headers).get('authorization') })
+        return Response.json(String(input).endsWith('/models')
+          ? { data: [{ id: 'claude-opus-5.5', supported_endpoints: ['/v1/messages'] }] }
+          : { id: 'message', type: 'message', role: 'assistant', model: 'claude-opus-5.5', content: [{ type: 'text', text: 'hello' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } })
+      }, { preconnect: fetch.preconnect }),
     })
+    expect((await target.getModels()).data.map(model => model.id)).toEqual(['claude-opus-5.5'])
+    const result = await requireOp(target, 'messages')({ model: 'claude-opus-5.5', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }], stream: false })
+    expect(result).toMatchObject({ content: [{ type: 'text', text: 'hello' }] })
     expect(requests).toEqual([
       { url: `${expected}/models`, method: 'GET', authorization: 'Bearer test-token' },
       { url: `${expected}/v1/messages`, method: 'POST', authorization: 'Bearer test-token' },

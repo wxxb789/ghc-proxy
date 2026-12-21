@@ -1,9 +1,10 @@
 import type { CompiledAccountRouting } from '~/lib/account-routing'
+import type { RouteTarget, RouteTargetFactoryDeps } from '~/targets'
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-import { syncAccountQueueOptions } from '~/clients/account-queue'
 import { resolveAccountName } from '~/lib/account-routing'
+import { createRouteTarget } from '~/targets/factory'
 
 import { AuthStore, authStore as legacyAuthStore } from './auth'
 import { modelCache as legacyModelCache, ModelCache } from './model-cache'
@@ -27,15 +28,32 @@ export interface AccountRuntime {
   responsesEmulator: ReturnType<typeof createResponsesEmulatorState>
   /** Whether this target can serve; owned by the runtime so a replaced target cannot leak state. */
   availability?: TargetAvailability
+  /** Stable route-target adapter owning this account's queue, admission policy, and upstream ops. */
+  target: RouteTarget
 }
 
-const legacyRuntime: AccountRuntime = {
+function attachLazyTarget(runtime: AccountRuntime, deps?: RouteTargetFactoryDeps): AccountRuntime {
+  let bound: RouteTarget | undefined
+  Object.defineProperty(runtime, 'target', {
+    configurable: true,
+    enumerable: true,
+    get(): RouteTarget {
+      return bound ??= createRouteTarget(runtime, deps)
+    },
+    set(next: RouteTarget) {
+      bound = next
+    },
+  })
+  return runtime
+}
+
+const legacyRuntime = attachLazyTarget({
   name: 'default',
   auth: legacyAuthStore,
   models: legacyModelCache,
   rateLimiter: legacyRateLimiter,
   responsesEmulator: legacyResponsesEmulatorState,
-}
+} as AccountRuntime)
 
 const accountContext = new AsyncLocalStorage<AccountRuntime>()
 const requestAccounts = new WeakMap<Request, string>()
@@ -72,25 +90,46 @@ export const responsesEmulatorState = contextualProxy(
 export function createAccountRuntime(
   name: string,
   authValues: Partial<AuthStore> = {},
+  targetDeps?: RouteTargetFactoryDeps,
 ): AccountRuntime {
   const auth = Object.assign(new AuthStore(), authValues)
-  return {
+  return attachLazyTarget({
     name,
     auth,
     models: new ModelCache(),
     rateLimiter: new RateLimiter(),
     responsesEmulator: createResponsesEmulatorState(),
-  }
+  } as AccountRuntime, targetDeps)
+}
+
+export function rebindAccountTarget(
+  runtime: AccountRuntime,
+  targetOrDeps?: RouteTarget | RouteTargetFactoryDeps,
+): RouteTarget {
+  const next = targetOrDeps && 'ops' in targetOrDeps
+    ? targetOrDeps
+    : createRouteTarget(runtime, targetOrDeps)
+  runtime.target = next
+  return next
 }
 
 export function aliasLegacyAccountRuntime(name: string): AccountRuntime {
-  return {
+  const aliased = {
     name,
     auth: legacyRuntime.auth,
     models: legacyRuntime.models,
     rateLimiter: legacyRuntime.rateLimiter,
     responsesEmulator: legacyRuntime.responsesEmulator,
-  }
+  } as AccountRuntime
+  Object.defineProperty(aliased, 'target', {
+    configurable: true,
+    enumerable: true,
+    get: () => legacyRuntime.target,
+    set: (next: RouteTarget) => {
+      legacyRuntime.target = next
+    },
+  })
+  return aliased
 }
 
 export function configureAccountRuntimes(
@@ -120,7 +159,7 @@ export function configureAccountRuntimes(
   defaultRuntime = nextDefault
   routing = nextRouting
   for (const runtime of nextRuntimes.values())
-    syncAccountQueueOptions(runtime)
+    runtime.target.syncQueueOptions()
 }
 
 export function setTargetAvailability(
@@ -149,6 +188,7 @@ export function resetAccountRuntimes(): void {
       runtime.rateLimiter.reset()
     }
   }
+  attachLazyTarget(legacyRuntime)
   disableAccountRouting()
   accountContext.disable()
 }
@@ -157,7 +197,7 @@ export function disableAccountRouting(): void {
   accountRuntimes = new Map([[legacyRuntime.name, legacyRuntime]])
   defaultRuntime = legacyRuntime
   routing = undefined
-  syncAccountQueueOptions(legacyRuntime)
+  legacyRuntime.target.syncQueueOptions()
 }
 
 export function getConfiguredAccountRuntimes(): Iterable<AccountRuntime> {
@@ -191,6 +231,10 @@ export function getRoutingTargets(): RoutingTargetView[] {
 
 export function getCurrentAccountRuntime(): AccountRuntime {
   return accountContext.getStore() ?? defaultRuntime
+}
+
+export function getCurrentRouteTarget(): RouteTarget {
+  return getCurrentAccountRuntime().target
 }
 
 export function getCurrentAccountName(): string {

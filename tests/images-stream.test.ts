@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { getCachedConfig } from '~/lib/config'
-import { createImageRoutes } from '~/routes/images/route'
+import { createImageRoutes } from '~/slices/images/route'
 import { authStore, modelCache } from '~/state'
 
 import { buildModel, buildModelsResponse, clearConfig, parseSse, restoreStateSnapshot, saveStateSnapshot, setupDefaultTestState } from './helpers'
+import { createTestGitHubTarget } from './helpers/upstream-transport'
 
 const originalConfig = structuredClone(getCachedConfig())
 const originalState = saveStateSnapshot()
@@ -43,8 +43,8 @@ describe('image stream failures', () => {
         },
       }), { headers: { 'content-type': 'text/event-stream' } })
     }, { preconnect: fetch.preconnect })
-    const client = new CopilotClient({ copilotToken: 'test-token' }, { accountType: 'individual' }, { fetch: fetchImpl, requestQueue: queue })
-    const response = await createImageRoutes(client).handle(new Request(`http://localhost/images/${operation}`, {
+    const { target } = createTestGitHubTarget(fetchImpl, { queue })
+    const response = await createImageRoutes(target).handle(new Request(`http://localhost/images/${operation}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -78,8 +78,8 @@ describe('image stream failures', () => {
         },
       }), { headers: { 'content-type': 'text/event-stream' } })
     }, { preconnect: fetch.preconnect })
-    const client = new CopilotClient({ copilotToken: 'test-token' }, { accountType: 'individual' }, { fetch: fetchImpl, requestQueue: queue })
-    const response = await createImageRoutes(client).handle(new Request('http://localhost/images/generations', {
+    const { target } = createTestGitHubTarget(fetchImpl, { queue })
+    const response = await createImageRoutes(target).handle(new Request('http://localhost/images/generations', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ model: 'image-model', prompt: 'Draw', stream: true }),

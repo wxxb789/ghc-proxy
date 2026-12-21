@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
 import {
   COPILOT_REFRESH_RETRY_DELAY_MS,
   copilotRefreshDelayMs,
@@ -9,6 +8,8 @@ import {
   refreshCopilotTokenOnDemand,
 } from '~/clients/copilot-token'
 import { UpstreamRequestQueue } from '~/clients/upstream-queue'
+import { requireOp } from '~/targets'
+import { createTestGitHubTarget } from './helpers/upstream-transport'
 
 const TOKEN_RESPONSE = {
   token: 'fresh-token',
@@ -30,17 +31,6 @@ function stubGitHubTokenFetch(onToken?: () => void, tokenResponse: object = TOKE
     }
     throw new Error(`Unexpected fetch: ${String(input)}`)
   }) as typeof fetch
-}
-
-function buildClient(
-  auth: { githubToken?: string, copilotToken?: string, copilotTokenExpiresAt?: number },
-  fetchImpl: typeof fetch,
-) {
-  return new CopilotClient(
-    auth,
-    { accountType: 'individual', vsCodeVersion: '1.99.0' },
-    { fetch: fetchImpl },
-  )
 }
 
 const payload = {
@@ -84,16 +74,16 @@ describe('on-demand copilot token refresh', () => {
       copilotToken: 'expired-token',
       copilotTokenExpiresAt: Date.now() - 1,
     }
-    const client = buildClient(auth, (async (_input, init) => {
+    const { target, runtime } = createTestGitHubTarget(async (_input, init) => {
       authorizations.push(new Headers(init?.headers).get('authorization'))
       return Response.json(completion)
-    }) as typeof fetch)
+    }, { auth })
 
-    await client.createChatCompletions(payload)
+    await requireOp(target, 'chatCompletions')(payload)
 
     expect(tokenFetches).toBe(1)
     expect(authorizations).toEqual(['Bearer fresh-token'])
-    expect(auth.copilotTokenExpiresAt).toBeGreaterThan(Date.now())
+    expect(runtime.auth.copilotTokenExpiresAt).toBeGreaterThan(Date.now())
   })
 
   test('shares one refresh across concurrent 401s and retries each request once', async () => {
@@ -105,17 +95,18 @@ describe('on-demand copilot token refresh', () => {
       copilotToken: 'stale-token',
       copilotTokenExpiresAt: Date.now() + 60_000,
     }
-    const client = buildClient(auth, (async (_input, init) => {
+    const { target } = createTestGitHubTarget(async (_input, init) => {
       const authorization = new Headers(init?.headers).get('authorization')
       authorizations.push(authorization)
       return authorization === 'Bearer stale-token'
         ? new Response('unauthorized', { status: 401 })
         : Response.json(completion)
-    }) as typeof fetch)
+    }, { auth, queue: new UpstreamRequestQueue({ concurrency: 2 }) })
 
+    const chatCompletions = requireOp(target, 'chatCompletions')
     const [first, second] = await Promise.all([
-      client.createChatCompletions(payload),
-      client.createChatCompletions(payload),
+      chatCompletions(payload),
+      chatCompletions(payload),
     ])
 
     expect(first).toMatchObject({ id: 'chatcmpl-1' })
@@ -136,24 +127,14 @@ describe('on-demand copilot token refresh', () => {
       copilotToken: 'stale-token',
       copilotTokenExpiresAt: Date.now() + 60_000,
     }
-    const client = new CopilotClient(
-      auth,
-      {
-        accountType: 'individual',
-        vsCodeVersion: '1.99.0',
-        copilotApiBase: 'https://original.example.test',
-      },
-      {
-        fetch: (async (input: string | URL | Request, init?: RequestInit) => {
-          urls.push(String(input))
-          return new Headers(init?.headers).get('authorization') === 'Bearer stale-token'
-            ? new Response('unauthorized', { status: 401 })
-            : Response.json(completion)
-        }) as typeof fetch,
-      },
-    )
+    const { target } = createTestGitHubTarget(async (input, init) => {
+      urls.push(String(input))
+      return new Headers(init?.headers).get('authorization') === 'Bearer stale-token'
+        ? new Response('unauthorized', { status: 401 })
+        : Response.json(completion)
+    }, { auth: { ...auth, copilotApiBase: 'https://original.example.test' } })
 
-    await client.createChatCompletions(payload)
+    await requireOp(target, 'chatCompletions')(payload)
 
     expect(urls).toEqual([
       'https://original.example.test/chat/completions',
@@ -229,20 +210,16 @@ describe('abortable on-demand refresh', () => {
     const refresh = stubSlowTokenFetch()
     const requestQueue = new UpstreamRequestQueue({ concurrency: 1, maxRetries: 0 })
     const controller = new AbortController()
-    const client = new CopilotClient(
-      {
+    const { target } = createTestGitHubTarget(async () => new Response('unauthorized', { status: 401 }), {
+      auth: {
         githubToken: 'github-token',
         copilotToken: 'stale-token',
         copilotTokenExpiresAt: Date.now() + 60_000,
       },
-      { accountType: 'individual', vsCodeVersion: '1.99.0' },
-      {
-        requestQueue,
-        fetch: (async () => new Response('unauthorized', { status: 401 })) as unknown as typeof fetch,
-      },
-    )
+      queue: requestQueue,
+    })
 
-    const pending = client.createChatCompletions(payload, { signal: controller.signal })
+    const pending = requireOp(target, 'chatCompletions')(payload, { signal: controller.signal })
     await refresh.started
     expect(requestQueue.snapshot().active).toBe(0)
 
@@ -255,22 +232,18 @@ describe('abortable on-demand refresh', () => {
     const refresh = stubSlowTokenFetch()
     let upstreamCalls = 0
     const controller = new AbortController()
-    const client = new CopilotClient(
-      {
+    const { target } = createTestGitHubTarget(async () => {
+      upstreamCalls++
+      return Response.json(completion)
+    }, {
+      auth: {
         githubToken: 'github-token',
         copilotToken: 'expired-token',
         copilotTokenExpiresAt: Date.now() - 1,
       },
-      { accountType: 'individual', vsCodeVersion: '1.99.0' },
-      {
-        fetch: (async () => {
-          upstreamCalls++
-          return Response.json(completion)
-        }) as unknown as typeof fetch,
-      },
-    )
+    })
 
-    const pending = client.createChatCompletions(payload, { signal: controller.signal })
+    const pending = requireOp(target, 'chatCompletions')(payload, { signal: controller.signal })
     await refresh.started
     controller.abort()
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })

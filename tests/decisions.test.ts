@@ -1,32 +1,21 @@
-import type { CopilotClient } from '~/clients'
+import type { SystemOneCallOptions, UpstreamOps } from '~/targets'
 import type { Model } from '~/types'
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 import { Elysia } from 'elysia'
 
-import { CopilotClient as Client } from '~/clients'
 import { getCachedConfig } from '~/lib/config'
 import { HTTPError } from '~/lib/error'
 import { isClientAbortError } from '~/lib/upstream-signal'
-import { handleDecisionsCore } from '~/routes/decisions/handler'
-import { createDecisionRoutes } from '~/routes/decisions/route'
 import { createServer, toErrorResponse } from '~/server'
+import { handleDecisionsCore } from '~/slices/decisions/handler'
+import { createDecisionRoutes } from '~/slices/decisions/route'
 import { modelCache, runtimeStore } from '~/state'
-import {
-  buildModel,
-  buildModelsResponse,
-  clearConfig,
-  setupDefaultTestState,
-} from './helpers'
+import { buildModel, buildModelsResponse } from './helpers'
+import { createFakeRouteTarget, stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
-type SystemOnePayload = Parameters<CopilotClient['createSystemOne']>[0]
-type SystemOneOptions = Parameters<CopilotClient['createSystemOne']>[1]
-type GetModelsOptions = Parameters<CopilotClient['getModels']>[0]
-type NativePayload = Parameters<CopilotClient['createDecisions']>[0]
-
-const originalCreateSystemOne = Client.prototype.createSystemOne
-const originalGetModels = Client.prototype.getModels
-const originalCreateDecisions = Client.prototype.createDecisions
+type SystemOnePayload = Parameters<UpstreamOps['systemOne']>[0]
+type NativePayload = Parameters<UpstreamOps['decisions']>[0]
 
 const validBody = {
   model: 'microsoft-decision-1',
@@ -85,44 +74,35 @@ function decisionModel(overrides: Partial<Model> = {}) {
 }
 
 describe('decisions route', () => {
-  let createCalls: Array<{ payload: SystemOnePayload, options?: SystemOneOptions }>
+  useRouteTestHarness({ resetRequests: true })
+
+  let createCalls: Array<{ payload: SystemOnePayload, options?: SystemOneCallOptions }>
   let getModelsCalls: number
   let createImpl: (payload: SystemOnePayload) => Promise<unknown>
   let nativeCalls: Array<NativePayload>
   let nativeImpl: (payload: NativePayload) => Promise<unknown>
 
   beforeEach(() => {
-    setupDefaultTestState()
     modelCache.cacheModels(buildModelsResponse(decisionModel()))
     createCalls = []
     getModelsCalls = 0
     createImpl = async () => validResponse
     nativeCalls = []
     nativeImpl = async () => ({})
-    Client.prototype.createDecisions = (async (payload: NativePayload) => {
-      nativeCalls.push(payload)
-      return nativeImpl(payload)
-    }) as typeof Client.prototype.createDecisions
-
-    Client.prototype.createSystemOne = (async (
-      payload: SystemOnePayload,
-      options?: SystemOneOptions,
-    ) => {
-      createCalls.push({ payload, options })
-      return createImpl(payload)
-    }) as typeof Client.prototype.createSystemOne
-
-    Client.prototype.getModels = (async (_options?: GetModelsOptions) => {
-      getModelsCalls++
-      return buildModelsResponse(decisionModel())
-    }) as typeof Client.prototype.getModels
-  })
-
-  afterEach(() => {
-    Client.prototype.createSystemOne = originalCreateSystemOne
-    Client.prototype.getModels = originalGetModels
-    Client.prototype.createDecisions = originalCreateDecisions
-    clearConfig()
+    stubCurrentTarget({
+      decisions: (payload) => {
+        nativeCalls.push(payload)
+        return nativeImpl(payload)
+      },
+      systemOne: (payload, options) => {
+        createCalls.push({ payload, options })
+        return createImpl(payload)
+      },
+      getModels: async () => {
+        getModelsCalls++
+        return buildModelsResponse(decisionModel())
+      },
+    })
   })
 
   test('serves decisions at both the root and /v1 paths', async () => {
@@ -239,11 +219,13 @@ describe('decisions route', () => {
 
   test('preserves a catalog failure status before inference', async () => {
     modelCache.clearModels()
-    Client.prototype.getModels = (async () => {
-      throw new HTTPError(502, {
-        error: { message: 'catalog down', type: 'server_error' },
-      })
-    }) as typeof Client.prototype.getModels
+    stubCurrentTarget({
+      getModels: async () => {
+        throw new HTTPError(502, {
+          error: { message: 'catalog down', type: 'server_error' },
+        })
+      },
+    })
 
     const response = await post('/v1/decisions', validBody)
 
@@ -349,12 +331,12 @@ describe('decisions route', () => {
       endpoint: '/v1/decisions',
     })
     let called = false
-    const client = {
-      createSystemOne: async () => {
+    const target = createFakeRouteTarget({
+      systemOne: async () => {
         called = true
         return validResponse
       },
-    } as unknown as CopilotClient
+    })
 
     let error: unknown
     try {
@@ -364,7 +346,7 @@ describe('decisions route', () => {
         headers: new Headers({ 'content-type': 'application/json' }),
         request,
         requestId: 'aborted-decision',
-        client,
+        target,
       })
     }
     catch (caught) {

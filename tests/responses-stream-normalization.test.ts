@@ -3,10 +3,9 @@ import type { ResponseOutputItem, ResponseStreamEvent } from '~/types'
 
 import { describe, expect, test } from 'bun:test'
 
-import { CopilotClient } from '~/clients'
-import { normalizeFunctionParametersSchemaForCopilot } from '~/translator/responses/function-schema'
+import { normalizeFunctionParametersSchemaForCopilot } from '~/core/responses-upstream/function-schema'
 import { buildResponsesResult, createApp, mockResponses, parseSse } from './helpers'
-import { buildModelWithEndpoints, cacheModels, postJson, useRouteTestHarness } from './helpers/route-harness'
+import { buildModelWithEndpoints, cacheModels, postJson, stubCurrentTarget, useRouteTestHarness } from './helpers/route-harness'
 
 describe('normalizeFunctionParametersSchemaForCopilot', () => {
   test('strips upstream-incompatible metadata at every nesting depth', () => {
@@ -108,9 +107,11 @@ function outputItemChunk(
 
 async function streamResponses(chunks: Array<ServerSentEventMessage>): Promise<Response> {
   cacheModels(buildModelWithEndpoints('gpt-5.4', ['/responses']))
-  CopilotClient.prototype.createResponses = mockResponses((async function* () {
-    for (const chunk of chunks) yield chunk
-  })(), [])
+  stubCurrentTarget({
+    responses: mockResponses((async function* () {
+      for (const chunk of chunks) yield chunk
+    })(), []),
+  })
   const response = await postJson(createApp('responses'), '/v1/responses', {
     model: 'gpt-5.4',
     stream: true,

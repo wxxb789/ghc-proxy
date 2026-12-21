@@ -280,13 +280,17 @@ async function createRuntime(root: string, layer: Layer): Promise<Runtime> {
     }
   }
 
-  const [handlerModule, clientsModule, state, consolaModule, handlerSource]
+  // The benchmark also runs against checkouts predating vertical slices.
+  const slicePath = 'src/slices/chat-completions/handler.ts'
+  const handlerPath = await Bun.file(join(root, slicePath)).exists()
+    ? slicePath
+    : 'src/routes/chat-completions/handler.ts'
+  const [handlerModule, state, consolaModule, handlerSource]
     = await Promise.all([
-      importFromRoot<typeof import('~/routes/chat-completions/handler')>(root, 'src/routes/chat-completions/handler.ts'),
-      importFromRoot<typeof import('~/clients')>(root, 'src/clients/index.ts'),
+      importFromRoot<typeof import('~/slices/chat-completions/handler')>(root, handlerPath),
       importFromRoot<typeof import('~/state')>(root, 'src/state/index.ts'),
       import('consola'),
-      Bun.file(join(root, 'src/routes/chat-completions/handler.ts')).text(),
+      Bun.file(join(root, handlerPath)).text(),
     ])
   consolaModule.default.level = -999
 
@@ -305,12 +309,12 @@ async function createRuntime(root: string, layer: Layer): Promise<Runtime> {
   state.modelCache.setVSCodeVersion('1.99.0')
   state.modelCache.cacheModels({ object: 'list', data: [model] })
 
-  const original = clientsModule.CopilotClient.prototype.createChatCompletions
-  clientsModule.CopilotClient.prototype.createChatCompletions = (async payload => ({
+  const originalFetch = globalThis.fetch
+  const reply = JSON.stringify({
     id: 'chatcmpl_tokenizer_benchmark',
     object: 'chat.completion',
     created: 1,
-    model: payload.model,
+    model: model.id,
     choices: [{
       index: 0,
       finish_reason: 'stop',
@@ -318,7 +322,13 @@ async function createRuntime(root: string, layer: Layer): Promise<Runtime> {
       message: { role: 'assistant', content: 'ok' },
     }],
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-  })) as typeof original
+  })
+  globalThis.fetch = Object.assign(async (input: Parameters<typeof fetch>[0]) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.pathname !== '/chat/completions')
+      throw new Error(`Unexpected tokenizer benchmark request path: ${url.pathname}`)
+    return new Response(reply, { headers: { 'content-type': 'application/json' } })
+  }, { preconnect: originalFetch.preconnect })
 
   return {
     async clearMergeCache() {
@@ -331,7 +341,7 @@ async function createRuntime(root: string, layer: Layer): Promise<Runtime> {
       encodingModule.clearMergeCache()
     },
     cleanup() {
-      clientsModule.CopilotClient.prototype.createChatCompletions = original
+      globalThis.fetch = originalFetch
       state.runtimeStore.requests.reset()
     },
     async invoke(payload, requestId) {

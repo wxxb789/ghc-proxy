@@ -1,4 +1,4 @@
-import type { DecisionsQuestionMapping } from '~/translator/decisions/mapping'
+import type { DecisionsQuestionMapping } from '~/slices/decisions/translators/mapping'
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import consola from 'consola'
@@ -7,8 +7,9 @@ import { UpstreamRequestQueue } from '~/clients/upstream-queue'
 import { HTTPError } from '~/lib/error'
 import { isTimeoutLikeError } from '~/lib/timeout-error'
 import { ClientAbortError, isClientAbortError } from '~/lib/upstream-signal'
-import { normalizeDecisionsUpstreamError } from '~/translator/decisions/errors'
-import { createAbortableErrorStream, createDeterministicQueue, createTestCopilotClient } from './helpers/upstream-transport'
+import { normalizeDecisionsUpstreamError } from '~/slices/decisions/translators/errors'
+import { requireOp } from '~/targets'
+import { createAbortableErrorStream, createDeterministicQueue, createTestGitHubTarget } from './helpers/upstream-transport'
 
 const choiceQuestions: Array<DecisionsQuestionMapping> = [{
   key: 'q0',
@@ -33,13 +34,13 @@ describe('systemone transport', () => {
     consola.error = ((..._args: unknown[]) => {
       logged++
     }) as typeof consola.error
-    const client = createTestCopilotClient(async () => Response.json({
+    const { target } = createTestGitHubTarget(async () => Response.json({
       detail: [{ loc: ['body', 'questions', 'q0', 'criteria', 'c1'], msg: 'bad choice evidence', type: 'value_error', input: 'SENSITIVE EVIDENCE' }],
     }, { status: 422 }))
 
     let error: unknown
     try {
-      await client.createSystemOne(emptySystemOnePayload, {
+      await requireOp(target, 'systemOne')(emptySystemOnePayload, {
         errorMapper: (message, response) => normalizeDecisionsUpstreamError(message, response, choiceQuestions),
       })
     }
@@ -63,7 +64,7 @@ describe('systemone transport', () => {
   test('posts the translated payload to /v1/systemone with the caller signal', async () => {
     let capturedUrl = ''
     let capturedInit: RequestInit | undefined
-    const client = createTestCopilotClient(async (input, init) => {
+    const { target } = createTestGitHubTarget(async (input, init) => {
       capturedUrl = String(input)
       capturedInit = init
       return Response.json({ model: 'microsoft-decision-1', answers: {}, usage: { input_tokens: 1, output_tokens: 1 } })
@@ -71,7 +72,7 @@ describe('systemone transport', () => {
     const controller = new AbortController()
     const payload = { model: 'microsoft-decision-1', state: 'evidence', questions: { q0: { type: 'noul' as const, instructions: 'Is it?' } } }
 
-    await client.createSystemOne(payload, { signal: controller.signal })
+    await requireOp(target, 'systemOne')(payload, { signal: controller.signal })
 
     expect(capturedUrl.endsWith('/v1/systemone')).toBe(true)
     expect(capturedInit?.method).toBe('POST')
@@ -91,19 +92,19 @@ describe('systemone transport', () => {
     }
     const buildClient = (status: number, calls: { n: number }) => {
       const { queue: requestQueue } = createDeterministicQueue()
-      return createTestCopilotClient(async () => {
+      return createTestGitHubTarget(async () => {
         calls.n++
         return calls.n === 1 ? new Response('busy', { status }) : Response.json(valid)
-      }, { requestQueue })
+      }, { queue: requestQueue }).target
     }
 
     for (const status of [429, 529]) {
       const calls = { n: 0 }
-      await buildClient(status, calls).createSystemOne(emptySystemOnePayload)
+      await requireOp(buildClient(status, calls), 'systemOne')(emptySystemOnePayload)
       expect(calls.n).toBe(2)
     }
     const calls = { n: 0 }
-    await expect(buildClient(500, calls).createSystemOne(emptySystemOnePayload)).rejects.toMatchObject({ status: 500 })
+    await expect(requireOp(buildClient(500, calls), 'systemOne')(emptySystemOnePayload)).rejects.toMatchObject({ status: 500 })
     expect(calls.n).toBe(1)
   })
 
@@ -118,12 +119,12 @@ describe('systemone transport', () => {
     await firstStarted.promise
 
     let fetchCalls = 0
-    const client = createTestCopilotClient(async () => {
+    const { target } = createTestGitHubTarget(async () => {
       fetchCalls++
       return Response.json({})
-    }, { requestQueue })
+    }, { queue: requestQueue })
     const controller = new AbortController()
-    const pending = client.createSystemOne(emptySystemOnePayload, { signal: controller.signal })
+    const pending = requireOp(target, 'systemOne')(emptySystemOnePayload, { signal: controller.signal })
 
     for (let i = 0; i < 20 && requestQueue.snapshot().pending === 0; i++)
       await Promise.resolve()
@@ -139,12 +140,12 @@ describe('systemone transport', () => {
   test('releases the lease when the caller aborts during the body read', async () => {
     const requestQueue = new UpstreamRequestQueue({ concurrency: 1 }, { logger: { warn: () => {} } })
     const fetchStarted = Promise.withResolvers<void>()
-    const client = createTestCopilotClient(
+    const { target } = createTestGitHubTarget(
       async (_input, init) => new Response(createAbortableErrorStream(init?.signal, () => fetchStarted.resolve()), { status: 200 }),
-      { requestQueue },
+      { queue: requestQueue },
     )
     const controller = new AbortController()
-    const pending = client.createSystemOne(emptySystemOnePayload, { signal: controller.signal })
+    const pending = requireOp(target, 'systemOne')(emptySystemOnePayload, { signal: controller.signal })
 
     await fetchStarted.promise
     controller.abort()
@@ -166,12 +167,12 @@ describe('decisions error-body transport', () => {
     consola.error = ((..._args: unknown[]) => {}) as typeof consola.error
     const requestQueue = new UpstreamRequestQueue({ concurrency: 1 }, { logger: { warn: () => {} } })
     const bodyStarted = Promise.withResolvers<void>()
-    const client = createTestCopilotClient(
+    const { target } = createTestGitHubTarget(
       async (_input, init) => new Response(createAbortableErrorStream(init?.signal, () => bodyStarted.resolve()), { status: 422 }),
-      { requestQueue },
+      { queue: requestQueue },
     )
     const controller = new AbortController()
-    const pending = client.createSystemOne(emptySystemOnePayload, {
+    const pending = requireOp(target, 'systemOne')(emptySystemOnePayload, {
       signal: controller.signal,
       errorMapper: (message, response) => normalizeDecisionsUpstreamError(message, response, choiceQuestions),
     })
@@ -222,18 +223,18 @@ describe('native decisions transport', () => {
 
   function buildClient(responses: Array<() => Response>, captured: Array<{ url: string, init?: RequestInit }>) {
     const { queue: requestQueue } = createDeterministicQueue()
-    return createTestCopilotClient(async (input, init) => {
+    return createTestGitHubTarget(async (input, init) => {
       captured.push({ url: String(input), init })
       return responses[captured.length - 1]!()
-    }, { requestQueue })
+    }, { queue: requestQueue }).target
   }
 
   test('posts the public payload to /v1/decisions and replays capacity failures', async () => {
     const captured: Array<{ url: string, init?: RequestInit }> = []
     const result = { model: 'gpt-6-luna', answers: [], usage: {} }
-    const client = buildClient([() => new Response('busy', { status: 429 }), () => Response.json(result)], captured)
+    const target = buildClient([() => new Response('busy', { status: 429 }), () => Response.json(result)], captured)
 
-    expect(await client.createDecisions(payload)).toEqual(result)
+    expect(await requireOp(target, 'decisions')(payload)).toEqual(result)
     expect(captured).toHaveLength(2)
     expect(captured[1]?.url.endsWith('/v1/decisions')).toBe(true)
     expect(JSON.parse(String(captured[1]?.init?.body))).toEqual(payload)
@@ -245,13 +246,13 @@ describe('native decisions transport', () => {
       error: { message: 'Choice values must be unique within the question.', type: 'invalid_request_error', param: 'questions[0].choices[1].value', code: null },
     }
     const captured: Array<{ url: string, init?: RequestInit }> = []
-    const client = buildClient([
+    const target = buildClient([
       () => Response.json(envelope, { status: 400 }),
       () => new Response('Bad Request', { status: 400, headers: { 'content-type': 'text/plain' } }),
     ], captured)
 
-    await expect(client.createDecisions(payload)).rejects.toMatchObject({ status: 400, body: envelope })
-    await expect(client.createDecisions(payload)).rejects.toMatchObject({ status: 400, body: { error: { message: 'Bad Request' } } })
+    await expect(requireOp(target, 'decisions')(payload)).rejects.toMatchObject({ status: 400, body: envelope })
+    await expect(requireOp(target, 'decisions')(payload)).rejects.toMatchObject({ status: 400, body: { error: { message: 'Bad Request' } } })
     expect(captured).toHaveLength(2)
   })
 })

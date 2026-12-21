@@ -3,7 +3,7 @@ import type {
   CapiExecutionPlan,
   CapiMessage,
   CapiRequestContext,
-  CapiTool,
+  CapiToolWithStrict,
   CopilotCacheControl,
 } from './types'
 import type {
@@ -17,8 +17,10 @@ import type {
 import type {
   ContentPart,
   Message,
+  Model,
 } from '~/types'
 
+import { applyChatCompletionsTokenParam } from '~/core/responses-upstream/parameter-filter'
 import { assertNever } from '~/util/assert-never'
 import { selectCapiProfile } from './profile'
 import { buildCapiRequestContext, inferInitiator, resolveInitiator } from './request-context'
@@ -200,13 +202,14 @@ function serializeTurns(turns: Array<ConversationTurn>): Array<CapiMessage> {
 
 function serializeTools(
   tools: ConversationRequest['tools'],
-): Array<CapiTool> | undefined {
-  return tools?.map((tool): CapiTool => ({
+): Array<CapiToolWithStrict> | undefined {
+  return tools?.map((tool): CapiToolWithStrict => ({
     type: 'function',
     function: {
       name: tool.name,
       description: tool.description,
       parameters: tool.inputSchema,
+      ...(tool.strict !== undefined ? { strict: tool.strict } : {}),
     },
   }))
 }
@@ -247,6 +250,7 @@ function serializeCompletionOptions(
     ...(opts.logitBias != null ? { logit_bias: opts.logitBias } : {}),
     ...(opts.logprobs != null ? { logprobs: opts.logprobs } : {}),
     ...(opts.responseFormat != null ? { response_format: opts.responseFormat } : {}),
+    ...(opts.parallelToolCalls != null ? { parallel_tool_calls: opts.parallelToolCalls } : {}),
     ...(opts.seed != null ? { seed: opts.seed } : {}),
     ...(opts.reasoningEffort != null ? { reasoning_effort: opts.reasoningEffort } : {}),
   }
@@ -298,6 +302,10 @@ function stripTransportFields(
 export interface BuildCapiExecutionPlanOptions {
   resolveModel?: (model: string) => string
   requestContext?: Partial<CapiRequestContext>
+  /** When supplied, applies per-model token parameter renaming (`max_tokens` → `max_completion_tokens`). */
+  targetModel?: Model
+  /** Override whether the resolved model accepts `thinking_budget` (defaults to the CAPI profile). */
+  supportsThinkingBudget?: (resolvedModel: string) => boolean
 }
 
 export function buildCapiExecutionPlan(
@@ -329,6 +337,21 @@ export function buildCapiExecutionPlan(
       ? { stream_options: { include_usage: true } }
       : {}),
   }
+
+  if (request.thinking && request.thinking.type !== 'disabled' && options.supportsThinkingBudget) {
+    const supportsBudget = options.supportsThinkingBudget(resolvedModel)
+    if (supportsBudget && payload.thinking_budget == null) {
+      payload.thinking_budget = request.thinking.type === 'adaptive'
+        ? 24000
+        : request.thinking.budgetTokens
+    }
+    else if (!supportsBudget) {
+      delete payload.thinking_budget
+    }
+  }
+
+  if (options.targetModel)
+    applyChatCompletionsTokenParam(payload, options.targetModel)
 
   if (profile.enableCacheControl) {
     applyCacheCheckpoints(payload)

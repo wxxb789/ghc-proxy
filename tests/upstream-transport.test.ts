@@ -11,12 +11,13 @@ import {
 import { runStrategy } from '~/lib/execution-strategy'
 import { disableIdleTimeout } from '~/lib/request-timeout'
 import { createUpstreamSignal, isClientAbortError } from '~/lib/upstream-signal'
-import { createCompletionRoutes } from '~/routes/chat-completions/route'
-import { createDecisionRoutes } from '~/routes/decisions/route'
-import { createMessageRoutes } from '~/routes/messages/route'
-import { createSystemOneRoutes } from '~/routes/systemone/route'
+import { createCompletionRoutes } from '~/slices/chat-completions/route'
+import { createDecisionRoutes } from '~/slices/decisions/route'
+import { createMessageRoutes } from '~/slices/messages/route'
+import { createSystemOneRoutes } from '~/slices/systemone/route'
 import { authStore } from '~/state'
-import { createDeterministicQueue, createTestCopilotClient } from './helpers/upstream-transport'
+import { requireOp } from '~/targets'
+import { createDeterministicQueue, createTestGitHubTarget } from './helpers/upstream-transport'
 
 describe('createUpstreamSignal', () => {
   test('returns a non-aborted signal initially', () => {
@@ -192,15 +193,15 @@ describe('stream ownership before the first chunk', () => {
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
 
-  test('CopilotClient releases its queue slot when a stream is never iterated', async () => {
+  test('the target releases its queue slot when a stream is never iterated', async () => {
     const requestQueue = new UpstreamRequestQueue({ concurrency: 1, maxRetries: 0 })
     const clientController = new AbortController()
-    const client = createTestCopilotClient(
+    const { target } = createTestGitHubTarget(
       async () => new Response('data: {"id":"chunk"}\n\n', { headers: { 'content-type': 'text/event-stream' } }),
-      { requestQueue },
+      { queue: requestQueue },
     )
 
-    await client.createChatCompletions(
+    await requireOp(target, 'chatCompletions')(
       { model: 'gpt-5.6-sol', messages: [{ role: 'user', content: 'hi' }], stream: true },
       { signal: clientController.signal },
     )
@@ -248,9 +249,9 @@ describe('upstream error diagnostics', () => {
       errorLogs.push(args)
     }) as typeof consola.error
 
-    const client = createTestCopilotClient(async () => new Response(rawBody, { status, statusText, headers: { 'content-type': 'text/plain' } }))
+    const { target } = createTestGitHubTarget(async () => new Response(rawBody, { status, statusText, headers: { 'content-type': 'text/plain' } }))
 
-    await expect(client.createEmbeddings({ model: 'text-embedding-3-small', input: ['hello'] })).rejects.toMatchObject({ status, body: expectedBody })
+    await expect(requireOp(target, 'embeddings')({ model: 'text-embedding-3-small', input: ['hello'] })).rejects.toMatchObject({ status, body: expectedBody })
     if (expectedLog) {
       expect(errorLogs).toHaveLength(1)
       expect(errorLogs[0]?.[0]).toBe('Upstream error:')
@@ -261,14 +262,14 @@ describe('upstream error diagnostics', () => {
   test('retries queued upstream rate limit responses before surfacing success', async () => {
     const { queue: requestQueue } = createDeterministicQueue({ maxRetries: 1, baseDelayMs: 25, maxDelayMs: 25 })
     let calls = 0
-    const client = createTestCopilotClient(async () => {
+    const { target } = createTestGitHubTarget(async () => {
       calls++
       return calls === 1
         ? new Response('too many requests\n', { status: 429, statusText: 'Too Many Requests' })
         : Response.json({ object: 'list', data: [{ object: 'embedding', embedding: [0.1, 0.2], index: 0 }], model: 'text-embedding-3-small', usage: { prompt_tokens: 1, total_tokens: 1 } })
-    }, { requestQueue })
+    }, { queue: requestQueue })
 
-    const response = await client.createEmbeddings({ model: 'text-embedding-3-small', input: ['hello'] })
+    const response = await requireOp(target, 'embeddings')({ model: 'text-embedding-3-small', input: ['hello'] })
     expect(response.data).toHaveLength(1)
     expect(calls).toBe(2)
   })
@@ -281,14 +282,17 @@ describe('upstream error diagnostics', () => {
       { concurrency: 1, maxRetries: 0, recoveryBudgetMs: 1_000 },
       { logger: { warn: () => {}, info: (_m, fields) => events.push(fields as unknown as Record<string, unknown>) } },
     )
-    const client = createTestCopilotClient(async (_input, init) => {
+    const { target } = createTestGitHubTarget(async (_input, init) => {
       serializedModel = JSON.parse(String(init?.body)).model
       return new Response('overloaded', { status: 529, headers: { 'retry-after': '3' } })
-    }, { requestQueue, recovery: { requestId: 'pipeline-request', callerRequestId: 'caller-request', retryCount: 0 } })
+    }, { queue: requestQueue })
 
     let error: unknown
     try {
-      await client.createMessages({ model: 'claude-opus-5', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] })
+      await requireOp(target, 'messages')(
+        { model: 'claude-opus-5', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+        { recovery: { requestId: 'pipeline-request', callerRequestId: 'caller-request', retryCount: 0 } },
+      )
     }
     catch (caught) {
       error = caught
@@ -310,7 +314,7 @@ describe('upstream error diagnostics', () => {
     }))
   })
 
-  test('offers an existing model cooldown through CopilotClient without a second fetch', async () => {
+  test('offers an existing model cooldown through the target without a second fetch', async () => {
     consola.error = ((..._args: unknown[]) => {}) as typeof consola.error
     const requestQueue = new UpstreamRequestQueue({ concurrency: 1, maxRetries: 0, recoveryBudgetMs: 1_000 }, { logger: { warn: () => {} } })
     let fetchCalls = 0
@@ -320,12 +324,13 @@ describe('upstream error diagnostics', () => {
     }
     const payload = { model: 'claude-opus-5', max_tokens: 16, messages: [{ role: 'user' as const, content: 'hi' }] }
 
-    await expect(createTestCopilotClient(fetchImpl, { requestQueue }).createMessages(payload)).rejects.toBeInstanceOf(TerminalUpstreamRecoveryError)
-    await expect(createTestCopilotClient(fetchImpl, {
-      requestQueue,
+    const { target } = createTestGitHubTarget(fetchImpl, { queue: requestQueue })
+    const messages = requireOp(target, 'messages')
+    await expect(messages(payload)).rejects.toBeInstanceOf(TerminalUpstreamRecoveryError)
+    await expect(messages(payload, {
       recovery: { requestId: 'second-request', retryCount: 0 },
       offerLocalModelCooldown: true,
-    }).createMessages(payload)).rejects.toBeInstanceOf(LocalModelCooldownError)
+    })).rejects.toBeInstanceOf(LocalModelCooldownError)
     expect(fetchCalls).toBe(1)
   })
 
@@ -368,35 +373,35 @@ describe('upstream error diagnostics', () => {
 describe('completion POSTs are not replayed on ambiguous upstream failures', () => {
   function buildReplayClient(status: number, calls: { n: number }) {
     const { queue: requestQueue } = createDeterministicQueue()
-    return createTestCopilotClient(async () => {
+    return createTestGitHubTarget(async () => {
       calls.n++
       return calls.n === 1 ? new Response('upstream failed', { status }) : Response.json({ id: 'msg_1', content: [] })
-    }, { requestQueue })
+    }, { queue: requestQueue }).target
   }
 
   const messagesPayload = { model: 'claude-opus-5', max_tokens: 16, messages: [{ role: 'user' as const, content: 'hi' }] }
 
   test.each([408, 500, 502, 503, 504])('createMessages does not replay upstream %d', async (status) => {
     const calls = { n: 0 }
-    await expect(buildReplayClient(status, calls).createMessages(messagesPayload)).rejects.toMatchObject({ status })
+    await expect(requireOp(buildReplayClient(status, calls), 'messages')(messagesPayload)).rejects.toMatchObject({ status })
     expect(calls.n).toBe(1)
   })
 
   test.each([429, 529])('createMessages still replays upstream %d', async (status) => {
     const calls = { n: 0 }
-    await buildReplayClient(status, calls).createMessages(messagesPayload)
+    await requireOp(buildReplayClient(status, calls), 'messages')(messagesPayload)
     expect(calls.n).toBe(2)
   })
 
   test('createResponses does not replay upstream 500', async () => {
     const calls = { n: 0 }
-    await expect(buildReplayClient(500, calls).createResponses({ model: 'gpt-5.6-sol', input: [] })).rejects.toMatchObject({ status: 500 })
+    await expect(requireOp(buildReplayClient(500, calls), 'responses')({ model: 'gpt-5.6-sol', input: [] })).rejects.toMatchObject({ status: 500 })
     expect(calls.n).toBe(1)
   })
 
   test('createChatCompletions does not replay upstream 502', async () => {
     const calls = { n: 0 }
-    await expect(buildReplayClient(502, calls).createChatCompletions({ model: 'gpt-5.6-sol', messages: [{ role: 'user', content: 'hi' }] })).rejects.toMatchObject({ status: 502 })
+    await expect(requireOp(buildReplayClient(502, calls), 'chatCompletions')({ model: 'gpt-5.6-sol', messages: [{ role: 'user', content: 'hi' }] })).rejects.toMatchObject({ status: 502 })
     expect(calls.n).toBe(1)
   })
 
@@ -404,13 +409,13 @@ describe('completion POSTs are not replayed on ambiguous upstream failures', () 
     const calls = { n: 0 }
     const versions: (string | null)[] = []
     const { queue: requestQueue } = createDeterministicQueue()
-    const client = createTestCopilotClient(async (_url, init) => {
+    const { target } = createTestGitHubTarget(async (_url, init) => {
       versions.push(new Headers(init?.headers).get('x-github-api-version'))
       calls.n++
       return calls.n === 1 ? new Response('boom', { status: 500 }) : Response.json({ object: 'list', data: [] })
-    }, { requestQueue })
+    }, { queue: requestQueue })
 
-    await client.getModels()
+    await target.getModels()
     expect(calls.n).toBe(2)
     expect(versions).toEqual(['2026-08-01', '2026-08-01'])
   })

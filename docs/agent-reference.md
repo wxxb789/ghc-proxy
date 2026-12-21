@@ -5,13 +5,12 @@ adding routes, CI job topology, and release automation.
 
 ## Adding a New Route
 
-1. Copy the nearest endpoint shape under `src/routes/`. Simple endpoints use
-   `route.ts` + `handler.ts`; add a strategy layer only when the endpoint needs
-   model-dependent dispatch.
-2. For strategy-backed endpoints, implement `ExecutionStrategy` and register it
-   in that endpoint's `StrategyRegistry`. (`src/routes/messages/` keeps its
-   strategies under `strategies/`; `src/routes/responses/` also has
-   resource/emulator modules.)
+1. Copy the nearest endpoint shape under `src/slices/`. Keep its route,
+   handler, schema, and private translation in the slice. Direct upstream
+   handlers can use `runDirectUpstream` without a strategy registry.
+2. For pipeline-driven endpoints, supply the slice's typed parser and either
+   one strategy or a `StrategyRegistry` for genuinely model-dependent dispatch.
+   Downstream calls use `RouteTarget` operations rather than provider names.
 3. Register the route plugin in `src/server.ts` at the contractually correct
    surface:
    - Chat Completions, Models, Embeddings, and Responses create/input-token/resource

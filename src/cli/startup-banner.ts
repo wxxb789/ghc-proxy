@@ -1,9 +1,7 @@
 import { colorize } from 'consola/utils'
 
-import { copilotBaseUrl } from '~/clients/api-config'
-import { getClientConfig } from '~/clients/factory'
 import { getEffectiveModelFallbackConfig } from '~/lib/model-resolver'
-import { authStore, getCurrentAccountName } from '~/state'
+import { getCurrentAccountName, getCurrentRouteTarget } from '~/state'
 import { VERSION } from '~/util/version'
 
 export function printStartupBanner(serverUrl: string): void {
@@ -12,18 +10,11 @@ export function printStartupBanner(serverUrl: string): void {
   const info = (label: string, value: string) =>
     `  ${colorize('dim', label.padEnd(12))}${value}`
 
-  const account = authStore.upstream === 'm365'
-    ? authStore.mscAuthUsername ?? authStore.mscAuthAccount
-    : authStore.githubLogin
+  const summary = getCurrentRouteTarget().metadata.summary()
+  const account = summary.identity
   const dashboardUrl = new URL('/dashboard', serverUrl)
   dashboardUrl.hostname = '127.0.0.1'
-  let endpoint: string
-  try {
-    endpoint = copilotBaseUrl(getClientConfig())
-  }
-  catch {
-    endpoint = 'Unavailable (see M365 target status)'
-  }
+  const endpoint = summary.endpointUrl ?? 'Unavailable (see M365 target status)'
   lines.push(
     info('Account', account ?? getCurrentAccountName()),
     info('Endpoint', endpoint),
