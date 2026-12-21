@@ -28,6 +28,7 @@ mock.module('../src/lib/paths', () => ({
   PATHS: {
     APP_DIR: tempDir,
     CONFIG_PATH: tempConfigPath,
+    PROVIDER_CONFIG_PATH: path.join(tempDir, 'provider-config.json'),
   },
 }))
 

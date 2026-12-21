@@ -11,6 +11,7 @@ const paths = {
   CONFIG_PATH: path.join(tempDir, 'config.json'),
   CREDENTIALS_PATH: path.join(tempDir, 'credentials.json'),
   CONFIG_MIGRATION_BACKUP_PATH: path.join(tempDir, 'config.json.github-token-migration.bak'),
+  PROVIDER_CONFIG_PATH: path.join(tempDir, 'provider-config.json'),
 }
 
 mock.module('../src/lib/paths', () => ({

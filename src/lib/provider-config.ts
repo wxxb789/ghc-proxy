@@ -51,7 +51,12 @@ export type ProviderConfig = z.infer<typeof providerConfigSchema>
 export type M365ProviderEndpointConfig = z.infer<typeof endpointSchema>
 
 export function resolveProviderConfigPath(cliPath?: string): string {
-  return resolve(cliPath?.trim() || process.env.GHC_PROVIDER_CONFIG?.trim() || PATHS.PROVIDER_CONFIG_PATH)
+  return resolve(
+    cliPath?.trim()
+    || process.env.GHC_PROVIDER_CONFIG?.trim()
+    || PATHS.PROVIDER_CONFIG_PATH
+    || resolve(PATHS.APP_DIR, 'provider-config.json'),
+  )
 }
 
 type ProviderConfigState

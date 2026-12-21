@@ -6,6 +6,7 @@ import { prepareSubstrateMessages } from '~/clients/m365-substrate'
 import { fetchM365Models } from '~/clients/m365-upstream'
 import { setMsalBrokerLoader } from '~/clients/msc-auth'
 import { setProviderConfigForTests } from '~/lib/provider-config'
+import { checkMessagesFallbackTarget } from '~/routes/messages/fallback-eligibility'
 import { handleMessagesCore } from '~/routes/messages/handler'
 import { getTargetAvailability, runWithAccountRuntime } from '~/state/account-runtime'
 import { BROKER_ACCOUNT, brokerResult, createTestBroker, SUBSTRATE } from './helpers/m365'
@@ -140,4 +141,21 @@ test('preserves the requested reasoning effort through the native Messages route
   finally {
     globalThis.fetch = previousFetch
   }
+})
+
+test('allows overload fallback for Substrate structured-output requests', async () => {
+  setProviderConfigForTests({ m365: { endpoints: [SUBSTRATE] } })
+  setMsalBrokerLoader(async () => createTestBroker())
+  const runtime = createTargetRuntime('m365', 'm365')
+  await initializeM365Target(runtime)
+  const fallbackModel = runtime.models.findById('claude-sonnet-5.5')!
+
+  const eligibility = runWithAccountRuntime(runtime, () => checkMessagesFallbackTarget({
+    model: 'claude-opus-5.5',
+    max_tokens: 4096,
+    messages: [{ role: 'user', content: 'hello' }],
+    output_config: { format: { type: 'json_schema', schema: { type: 'object' } } },
+  }, fallbackModel))
+
+  expect(eligibility).toEqual({ ok: true })
 })

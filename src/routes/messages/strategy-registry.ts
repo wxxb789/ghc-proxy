@@ -11,8 +11,9 @@ import { StrategyRegistry } from '~/dispatch'
 import { debugJson } from '~/lib/debug-log'
 import { throwInvalidRequestError, withTranslationErrors } from '~/lib/error'
 import { runStrategy } from '~/lib/execution-strategy'
+import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 import { appendModelStepInPlace } from '~/lib/request-logger'
-import { configStore, MESSAGES_ENDPOINT, modelCache, RESPONSES_ENDPOINT, runtimeStore } from '~/state'
+import { authStore, configStore, MESSAGES_ENDPOINT, modelCache, RESPONSES_ENDPOINT, runtimeStore } from '~/state'
 import { getResponsesRequestOptions } from '~/transform/context-management'
 import { clampMessagesOutputTokens } from '~/transform/parameter-filter'
 import { createResponsesTerminalObservers, shapeResponsesUpstreamPayload } from '~/transform/responses-upstream'
@@ -50,10 +51,23 @@ export interface StrategyContext {
 // the model advertises `structured_outputs`. Keep this predicate and the
 // sanitizer in agreement; the Dashboard projects both through
 // `canServeMessagesOutputFormat`.
+function isActiveSubstrateTarget(): boolean {
+  if (authStore.upstream !== 'm365')
+    return false
+  try {
+    return resolveM365ProviderEndpoint(authStore.m365Endpoint).protocol === 'substrate'
+  }
+  catch {
+    return false
+  }
+}
+
 function canUseNativeMessages(
   model: Model | undefined,
   payload?: AnthropicMessagesPayload,
 ): boolean {
+  if (isActiveSubstrateTarget())
+    return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
   return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
     && (!hasOutputConfigFormat(payload)
       || (modelCache.supportsOutputConfig(model)
@@ -95,11 +109,7 @@ export function canServeMessagesOutputFormat(model: Model | undefined): boolean 
 
 const nativeMessagesEntry: StrategyEntry<StrategyContext> = {
   name: 'native-messages',
-  canHandle: (model, ctx) => {
-    if (ctx?.copilotClient.usesSubstrateMessages())
-      return modelCache.supportsEndpoint(model, MESSAGES_ENDPOINT)
-    return resolveMessagesStrategyName(model, ctx?.anthropicPayload) === 'native-messages'
-  },
+  canHandle: (model, ctx) => resolveMessagesStrategyName(model, ctx?.anthropicPayload) === 'native-messages',
   async execute(ctx) {
     // Substrate normalizes thinking from its own model catalog, not the
     // GitHub/Loki native Messages capability rules.
