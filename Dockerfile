@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.0-alpine@sha256:07235578f79ef8c6f97d94aee7938e76f5cdba5f21ae5dbfdd3d3d38058437eb AS builder
+FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS builder
 WORKDIR /app
 
 COPY package.json bun.lock ./
@@ -13,7 +13,7 @@ RUN bun run build
 # Source maps are ~2x the shipped code and are never read from the image.
 RUN find dist -name '*.map' -delete
 
-FROM oven/bun:1.4.0-alpine@sha256:07235578f79ef8c6f97d94aee7938e76f5cdba5f21ae5dbfdd3d3d38058437eb AS runner
+FROM oven/bun:1.5.0-alpine@sha256:7e147893b5d516a55e86dddb9e2613c9ff255533f43d88ae870f5fc86e897645 AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     HOME=/home/bun

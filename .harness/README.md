@@ -44,15 +44,15 @@ checks (including all-`SKIP`/`BOUNDARY`) is `FAIL`. Exit codes: `0` pass,
 ## CI wiring
 
 `.github/workflows/ci.yml` runs `bun run check --group <job>` once per
-non-Docker job with pinned `bun-version: 1.4.5` (`windows-bun-floor` pins
-`1.4.0`). `ci-parity` parses `ci.yml` and every `release*.yml` with
+non-Docker job with pinned `bun-version: 1.5.0` (`windows-bun-floor` pins
+`1.5.0`). `ci-parity` parses `ci.yml` and every `release*.yml` with
 `Bun.YAML.parse` and fails on restated commands, missing groups, disabled
 jobs/steps, or `continue-on-error`.
 
 ## Runtime and platform limits
 
 Harness code runs on Bun's native TypeScript runtime using only Bun/Node
-built-ins (no extra dependency or lockfile) and is typechecked by `tsc --noEmit`
+built-ins (no extra dependency or lockfile) and is typechecked by `bun check`
 via root `tsconfig.json`. `lib/process.ts` uses `Bun.which` + `Bun.spawn`,
 refuses batch metacharacters for `.cmd`/`.bat` shims, captures stdio via temp
 files (`Bun.file().slice()`), and kills timed-out trees with `taskkill /T /F`
