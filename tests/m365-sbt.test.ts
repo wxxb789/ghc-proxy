@@ -35,7 +35,7 @@ test('uses a static Messages-only catalog and honors configured catalog replacem
     'claude-sonnet-4.5',
     'claude-haiku-4.5',
   ])
-  expect(defaults.data[0]).toMatchObject({ supported_endpoints: ['/v1/messages'], capabilities: { limits: { max_context_window_tokens: 800_000, max_output_tokens: 16_384 }, supports: { reasoning_effort: ['low', 'medium', 'high', 'max'] } } })
+  expect(defaults.data[0]).toMatchObject({ supported_endpoints: ['/v1/messages'], capabilities: { limits: { max_context_window_tokens: 1_000_000, max_output_tokens: 128_000 }, supports: { reasoning_effort: ['low', 'medium', 'high', 'max'] } } })
   const endpoint = { ...SBT, models: [{ id: 'custom-model', upstreamModel: 'upstream-custom', displayName: 'Custom model', maxOutputTokens: 100, contextWindow: 1000 }] }
   setProviderConfigForTests({ m365: { endpoints: [endpoint] } })
   setMsalBrokerLoader(async () => createTestBroker())

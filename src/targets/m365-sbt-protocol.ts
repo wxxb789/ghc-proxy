@@ -9,19 +9,21 @@ import { MESSAGES_ENDPOINT, normalizeModelId } from '~/state/model-cache'
 
 type SbtModel = NonNullable<M365ProviderEndpointConfig['models']>[number]
 
+// Official Anthropic Messages API context windows and max output token limits
+// (https://platform.claude.com/docs/en/models/overview).
 const DEFAULT_MODELS: readonly SbtModel[] = [
-  model('Opus 5.5', 'prod', 'adaptive', 16_384, 800_000),
-  model('Sonnet 5.5', 'prod', 'adaptive', 16_384, 200_000),
-  model('Haiku 5.5', 'prod', 'adaptive', 8_192, 200_000),
-  model('Fable 5', 'dev', 'adaptive', 16_384, 200_000),
-  model('Opus 5', 'prod', 'adaptive', 16_384, 800_000),
-  model('Sonnet 5', 'prod', 'adaptive', 16_384, 200_000),
-  model('Opus 4.8', 'prod', 'adaptive', 16_384, 800_000),
-  model('Opus 4.7', 'prod', 'adaptive', 16_384, 800_000),
-  model('Opus 4.6', 'dev', 'budget', 16_384, 800_000),
-  model('Sonnet 4.6', 'dev', 'budget', 16_384, 200_000),
-  model('Sonnet 4.5', 'dev', 'budget', 8_192, 200_000),
-  model('Haiku 4.5', 'dev', 'budget', 8_192, 200_000),
+  model('Opus 5.5', 'prod', 'adaptive', 128_000, 1_000_000),
+  model('Sonnet 5.5', 'prod', 'adaptive', 128_000, 1_000_000),
+  model('Haiku 5.5', 'prod', 'adaptive', 128_000, 1_000_000),
+  model('Fable 5', 'dev', 'adaptive', 128_000, 1_000_000),
+  model('Opus 5', 'prod', 'adaptive', 128_000, 1_000_000),
+  model('Sonnet 5', 'prod', 'adaptive', 128_000, 1_000_000),
+  model('Opus 4.8', 'prod', 'adaptive', 128_000, 1_000_000),
+  model('Opus 4.7', 'prod', 'adaptive', 128_000, 1_000_000),
+  model('Opus 4.6', 'dev', 'budget', 128_000, 1_000_000),
+  model('Sonnet 4.6', 'dev', 'budget', 128_000, 1_000_000),
+  model('Sonnet 4.5', 'dev', 'budget', 64_000, 200_000),
+  model('Haiku 4.5', 'dev', 'budget', 64_000, 200_000),
 ]
 
 function model(name: string, stage: 'prod' | 'dev', thinkingMode: 'adaptive' | 'budget', maxOutputTokens: number, contextWindow: number): SbtModel {
