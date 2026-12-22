@@ -198,6 +198,11 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
+  @media (orientation: landscape) and (min-width: 780px) and (max-width: 900px) {
+    .behavior-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   /* Two-line cards: label and count, then muted `Category · id` (no per-cell labels). */
   @media (max-width: 560px) {
     .effects tbody tr::after {

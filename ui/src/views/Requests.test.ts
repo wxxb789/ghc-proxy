@@ -383,6 +383,12 @@ describe('requests view', () => {
     vi.stubGlobal('innerHeight', 1200)
     window.dispatchEvent(new Event('resize'))
     expect(scroller.style.maxHeight).toBe(`${1200 - 700 - 24 - 1}px`)
+
+    // Short landscape viewport uses a lower height floor so the list fits inside rotated phones.
+    vi.stubGlobal('innerWidth', 844)
+    vi.stubGlobal('innerHeight', 390)
+    window.dispatchEvent(new Event('orientationchange'))
+    expect(scroller.style.maxHeight).toBe('200px')
     main.remove()
   })
 
@@ -399,5 +405,43 @@ describe('requests view', () => {
     expect(insights.querySelector('summary')).toHaveTextContent(/^Insights · last 2 finished · spanning \S/)
     expect(insights).toHaveTextContent('needs 5 completed requests')
     expect(insights).toHaveTextContent('2xx 1 · 4xx 1 · 5xx 0 · aborted 0 · error rate 50.0 %')
+  })
+
+  it('filters by quick diagnostic chips, clickable detail metadata, and copies a single-line summary', async () => {
+    const writeText = vi.fn(async () => {})
+    open()
+    render(Requests)
+    load({
+      recent: [
+        request('r1', {
+          accountName: 'work',
+          selectedStrategy: 'native-messages',
+          requestedModel: 'claude-opus',
+          effectiveModel: 'claude-opus-5.5',
+          modelTransforms: [{ from: 'claude-opus', to: 'claude-opus-5.5', tag: 'rewrite' }],
+          effects: [{ id: 'recovery.retry', count: 2 }],
+        }),
+        request('r2', { accountName: 'personal', selectedStrategy: 'chat-completions', effectiveModel: 'gpt-5.4' }),
+      ],
+    })
+    const user = userEvent.setup()
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+
+    const rewrittenChip = screen.getByRole('button', { name: /Model rewritten/ })
+    await user.click(rewrittenChip)
+    expect(rowIds()).toEqual(['r1'])
+    expect(location.hash).toContain('flag=transformed')
+    await user.click(rewrittenChip)
+    expect(rowIds()).toEqual(['r1', 'r2'])
+
+    const detail = screen.getByRole('complementary', { name: 'Request detail' })
+    await user.click(within(detail).getByRole('button', { name: 'native-messages' }))
+    expect(rowIds()).toEqual(['r1'])
+    expect(location.hash).toContain('q=native-messages')
+
+    await user.click(within(detail).getByRole('button', { name: 'Copy summary' }))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('POST /v1/messages | state=completed | status=200'))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('effects=recovery.retry×2'))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('id=r1'))
   })
 })

@@ -1,12 +1,13 @@
 import { svelteTesting } from '@testing-library/svelte/vite'
-import { mergeConfig } from 'vite'
-import { defineConfig } from 'vitest/config'
+import { defineConfig, mergeConfig } from 'vitest/config'
 import viteConfig from './vite.config.ts'
 
-export default mergeConfig(viteConfig, defineConfig({
+export default defineConfig(env => mergeConfig(viteConfig(env), {
   plugins: [svelteTesting()],
   test: {
     environment: 'jsdom',
+    // vmThreads avoids re-creating jsdom per file while keeping per-file module isolation.
+    pool: 'vmThreads',
     // Node 25+ ships its own localStorage, which shadows jsdom's.
     execArgv: ['--no-experimental-webstorage'],
     environmentOptions: { jsdom: { url: 'http://localhost:4141/dashboard' } },

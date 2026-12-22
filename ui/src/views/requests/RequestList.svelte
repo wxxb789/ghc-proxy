@@ -130,7 +130,7 @@
 </div>
 
 <style>
-  .req-list { position: relative; }
+  .req-list { position: relative; container-type: inline-size; }
   /* max-height comes from fitViewport. */
   .req-scroll { overflow-anchor: auto; overscroll-behavior-y: contain; container-type: inline-size; }
   .req-new { position: absolute; top: 40px; left: 50%; z-index: 2; transform: translateX(-50%); box-shadow: var(--shadow-pop); }
@@ -138,14 +138,15 @@
   /* Model ids wrap only after a hyphen while the list is a table. */
   tr[data-row] > .c-model { white-space: normal; }
 
-  /* ≤1100 the list narrows: Strategy and Account stay in the detail only. */
-  @container (max-width: 759px) {
+  /* When the list container is narrower than 840 px, Strategy and Account stay in the detail only so Duration never clips. */
+  @container (max-width: 839px) {
     .c-hide { display: none; }
   }
 
   /* A list too narrow for its six visible columns (≤560, and beside the detail below ~1250): two-line rows
      (tag, model, duration) / (time, endpoint, status), same markup. */
-  @container (max-width: 619px) {
+  @container (max-width: 639px) {
+    .req-new { top: 8px; }
     thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     tr[data-row] {
       display: grid; grid-template-columns: minmax(84px, auto) minmax(0, 1fr) auto; gap: 2px var(--s-2); padding: var(--s-2) var(--s-3);

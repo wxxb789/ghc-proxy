@@ -20,9 +20,9 @@ const HASH_PREFIX_RE = /^#\/?/
 /** Accepted params per view; anything else (including default values) is dropped from the URL. */
 const PARAM_RULES: Record<View, Record<string, (value: string) => boolean>> = {
   overview: { section: value => value === 'quota' },
-  requests: { id: nonEmpty, state: value => REQUEST_STATE_RE.test(value), q: nonEmpty },
+  requests: { id: nonEmpty, state: value => REQUEST_STATE_RE.test(value), q: nonEmpty, flag: value => value === 'transformed' || value === 'effects' },
   accounts: { section: value => value === 'add' || value === 'm365' },
-  models: { q: nonEmpty, group: value => value === '0', sort: value => value === 'desc', target: nonEmpty },
+  models: { q: nonEmpty, group: value => value === '0', sort: value => value === 'desc', target: nonEmpty, cap: value => value === 'vision' || value === 'structured' || value === 'responses' || value === 'native' },
   behavior: {},
 }
 
