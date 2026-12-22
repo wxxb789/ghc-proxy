@@ -9,7 +9,7 @@ A proxy that turns your GitHub Copilot subscription into an OpenAI and Anthropic
 > [!WARNING]
 > Not affiliated with GitHub. The upstream API is undocumented and may break at any time. Heavy use may be flagged by GitHub's usage systems. **Use at your own risk.**
 
-**TL;DR** — Choose either supported runtime:
+**TL;DR** — Choose a runtime, or install the standalone Windows executable:
 
 ```bash
 # Bun >= 1.5
@@ -19,18 +19,25 @@ bunx --bun ghc-proxy@latest start
 npx ghc-proxy@latest start
 ```
 
+```powershell
+# Windows (x64) standalone AOT binary — no Bun or Node.js required
+irm https://raw.githubusercontent.com/wxxb789/ghc-proxy/main/scripts/install.ps1 | iex
+ghc-proxy start
+```
+
 ## Prerequisites
 
 Before you start, make sure you have:
 
-1. **One supported JavaScript runtime:**
+1. **One supported running mode:**
    - **Bun >= 1.5:** `winget install --id Oven-sh.Bun` on Windows, or see the [official installation guide](https://bun.com/docs/installation)
    - **Node.js >= 26:** install the latest LTS release from the [official Node.js download page](https://nodejs.org/en/download)
+   - **Windows x64 standalone AOT executable (no runtime required):** install with the one-line PowerShell command above, or download `ghc-proxy-windows-x64.exe` directly from [GitHub Releases](https://github.com/wxxb789/ghc-proxy/releases/latest)
 2. **A GitHub Copilot subscription** -- individual, business, or enterprise (or, on Windows only, a Microsoft work account with Microsoft 365 Copilot access for the optional [`--upstream m365`](#microsoft-365-copilot---upstream-m365) target, which needs no GitHub credentials)
 
 ## Quick Start
 
-1. Start the proxy with your chosen runtime:
+1. Start the proxy with your chosen running mode:
 
    ```bash
    # Bun
@@ -38,6 +45,9 @@ Before you start, make sure you have:
 
    # Node.js
    npx ghc-proxy@latest start
+
+   # Windows standalone AOT binary (after running the PowerShell installer)
+   ghc-proxy start
    ```
 
 2. On the first run, you will be guided through GitHub's device-code authentication flow. Follow the prompts to authorize the proxy.
@@ -47,6 +57,33 @@ Before you start, make sure you have:
 That's it. Any tool that supports the OpenAI or Anthropic API can now point to `http://localhost:4141`.
 
 The examples below use `bunx --bun`. If you chose Node.js, replace `bunx --bun` with `npx`; the published CLI and commands are the same.
+If you installed the Windows standalone AOT binary, run `ghc-proxy <command>` directly.
+
+### Windows Standalone Installer (AOT Binary)
+
+On Windows (x64), `ghc-proxy` is also published as a standalone executable compiled with Bun 1.5 AOT (`bun compile`) on every GitHub Release. It embeds the Dashboard UI, tokenizers, and Windows WAM native broker runtime in a single `.exe` — no Bun, Node.js, or `npm` installation is required.
+
+Install or update to the latest release in one PowerShell command (works in Windows PowerShell 5.1 and PowerShell 7+):
+
+```powershell
+irm https://raw.githubusercontent.com/wxxb789/ghc-proxy/main/scripts/install.ps1 | iex
+```
+
+What the installer does:
+
+- Downloads `ghc-proxy-windows-x64.exe` and `ghc-proxy-windows-x64.exe.sha256` from GitHub Releases.
+- Verifies the SHA-256 checksum before replacing the binary.
+- Installs `ghc-proxy.exe` into `%LOCALAPPDATA%\Programs\ghc-proxy\bin` and adds that directory to your user `PATH`.
+
+Pin a specific release version or override the install directory:
+
+```powershell
+# Install a specific release tag
+$env:GHC_PROXY_VERSION = 'v0.13.4'; irm https://raw.githubusercontent.com/wxxb789/ghc-proxy/main/scripts/install.ps1 | iex
+
+# Or pass parameters directly
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/wxxb789/ghc-proxy/main/scripts/install.ps1))) -Version v0.13.4 -InstallDir "$env:USERPROFILE\bin"
+```
 
 > **Tip:** If you set `--rate-limit`, add `--wait` to queue requests instead of rejecting them with 429 when the cooldown has not elapsed yet. See [Rate Limiting](#rate-limiting) for details.
 
@@ -862,6 +899,7 @@ bun install              # Install dependencies, including build-time tokenizer 
 bun run dev              # Start with --watch
 bun run start            # Start without --watch
 bun run build            # Build the Dashboard UI and bundle the CLI with tsdown
+bun run build:aot        # Build the standalone Windows AOT executable (Windows only; writes dist/aot/)
 bun run check            # Full local gate: lint, typecheck, tests + coverage, UI, build, packaged smoke
 bun run build:ui         # Build and embed only the Dashboard UI (Svelte + Vite)
 bun run dev:ui           # Vite dev server for the Dashboard; proxies /dashboard/api to 127.0.0.1:4141
@@ -871,6 +909,7 @@ bun run typecheck        # bun check plus svelte-check for ui/
 bun run test:coverage    # Run isolated parallel tests, then enforce the src/ coverage gate
 bun run test:ui          # Dashboard UI tests (Vitest + jsdom)
 bun run smoke:packaged   # Selfcheck the packaged CLI under Bun and Node (after bun run build; needs node and npm on PATH; no upstream quota)
+bun run smoke:aot        # Selfcheck the standalone Windows AOT executable without Bun or Node on PATH (Windows only)
 bun run matrix:live      # Real Copilot upstream compatibility matrix
 bun run matrix:live --vision-only --all-responses-models --json
 bun run matrix:live --stateful-only --json --model=gpt-5.2-codex

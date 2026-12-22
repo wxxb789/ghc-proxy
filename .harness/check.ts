@@ -3,7 +3,7 @@ import type { CheckResult, CheckSpec, ExecutedCheck } from './lib/types'
 import process from 'node:process'
 import { packageContentsCheck } from './checks/build'
 import { ciParityCheck, enginesNodeCheck, eolCheck, locCheck, lockfileCheck, secretsCheck } from './checks/lint'
-import { buildCheck, eslintCheck, harnessTestsCheck, packagedSmokeCheck, typecheckCheck, uiTestsCheck, unitTestsCheck, wamTestsCheck } from './checks/tests'
+import { aotSmokeCheck, buildAotCheck, buildCheck, eslintCheck, harnessTestsCheck, packagedSmokeCheck, typecheckCheck, uiTestsCheck, unitTestsCheck, wamTestsCheck } from './checks/tests'
 import { errorMessage } from './lib/process'
 import { finalize, isDirectRun, renderHuman, renderJson, renderList, resolveRepoRootFrom, selectChecks, validateRegistry } from './lib/runner'
 import { CI_GROUPS, isCiGroup } from './lib/types'
@@ -24,8 +24,10 @@ export const CHECKS: readonly CheckSpec[] = [
   harnessTestsCheck,
   wamTestsCheck,
   buildCheck,
+  buildAotCheck,
   packageContentsCheck,
   packagedSmokeCheck,
+  aotSmokeCheck,
 ]
 
 const USAGE = `Usage: bun .harness/check.ts [options]

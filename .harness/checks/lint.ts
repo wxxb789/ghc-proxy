@@ -43,6 +43,7 @@ const LOC_EXTENSIONS: Record<string, true> = {
   '.jsx': true,
   '.mjs': true,
   '.mts': true,
+  '.ps1': true,
   '.sh': true,
   '.svelte': true,
   '.ts': true,
