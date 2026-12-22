@@ -40,14 +40,14 @@ with `Bun.YAML.parse`, rejecting restated commands, disabled jobs/steps, and
 `continue-on-error`; release workflows must invoke the same alias. See
 [.harness/README.md](../.harness/README.md).
 
-- `test` runs `bun run test:coverage` (the main suite, then
-  `tests/token-file-removal.test.ts` and `tests/token-refresh-retry.test.ts`
-  in a separate Bun process because their `mock.module()` stubs leak, then
-  `scripts/check-coverage.ts`), the Dashboard UI tests, and harness self-tests.
+- `test` runs `bun run test:coverage` (`bun test --coverage --isolate=modules --parallel`
+  followed by `scripts/check-coverage.ts`), the Dashboard UI tests, and harness
+  self-tests.
   The job uploads `coverage/lcov.info` and enforces 85% lines / 90% functions
   across `src/`.
 - The runtime jobs (`build`, `node-current`, `windows-bun-floor`) build and run
-  `bun run smoke:packaged`.
+  `package-contents` plus `bun run smoke:packaged`; `windows-bun-floor` also
+  runs `wam-tests`, `build:aot`, and `smoke:aot`.
 - The `docker` job builds the image and exercises its non-root CLI entrypoint.
 
 ## Release Automation
