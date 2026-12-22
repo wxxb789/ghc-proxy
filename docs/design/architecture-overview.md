@@ -10,7 +10,7 @@ ghc-proxy exposes GitHub Copilot and supported Microsoft 365 gateway operations 
 
 | Component       | Technology                      |
 |-----------------|---------------------------------|
-| Runtime         | Bun >= 1.5 (first-class), Node.js >= 26 via `@elysiajs/node`; CI tracks latest LTS and Current |
+| Runtime         | Bun >= 1.5 (first-class), Node.js >= 26 via `@elysiajs/node`, and standalone Windows x64 AOT binary via `bun compile`; CI tracks latest LTS and Current |
 | Language        | TypeScript (ESNext, strict)     |
 | HTTP Framework  | Elysia (`Bun.serve` on Bun; lazily loaded `@elysiajs/node` adapter on Node.js) |
 | CLI Framework   | citty                           |
@@ -20,7 +20,7 @@ ghc-proxy exposes GitHub Copilot and supported Microsoft 365 gateway operations 
 | Build Tool      | tsdown                          |
 | Dashboard UI    | Svelte 5 + Vite, build-time only (embedded into `dist/`) |
 | Linting         | ESLint (@antfu/eslint-config)   |
-| Published As    | `ghc-proxy` npm package          |
+| Published As    | `ghc-proxy` npm package, Docker image (`ghcr.io`), and Windows x64 standalone AOT binary on GitHub Releases |
 
 ### Runtime Isolation
 
@@ -58,6 +58,17 @@ executable cannot be spawned, and verifies Bun and Node package launchers.
 Package-manager config files remain readable at their original paths to preserve
 registry/auth/CA settings. This is executable isolation, not an OS sandbox or
 proof of every upstream/route behavior.
+
+On Windows, `bun run build:aot` produces an additional standalone running mode
+(`dist/aot/ghc-proxy-windows-x64.exe`) using Bun 1.5's AOT compiler (`bun compile`).
+The AOT executable embeds the Bun runtime, compiled application code, Dashboard
+UI, tokenizer encodings, and Windows WAM native broker runtime (`msalruntime.dll`
+and `msal-node-runtime.node`), and sets `runtime.mode: "aot"` in `debug --json`.
+Because `package.json` `files` stays restricted to `dist/**/*.mjs`, the AOT
+binary never ships in the npm tarball; it is published as a GitHub Release asset
+with a `.sha256` checksum manifest and installed via `scripts/install.ps1`.
+`bun run smoke:aot` verifies the copied executable in an isolated temporary
+directory with neither Bun nor Node on `PATH`.
 
 ## High-Level Model Request Flow
 

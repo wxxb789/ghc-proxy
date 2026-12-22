@@ -24,7 +24,7 @@ const ALLOWED_SETUP_COMMANDS = [
 ]
 const WHITESPACE = /\s+/g
 const CHECK_RESTATEMENTS = [
-  /^(?:bun run )?(?:lint|lint:all|typecheck|test:coverage|test:ui|build|smoke:packaged|coverage:check)$/,
+  /^(?:bun run )?(?:lint|lint:all|typecheck|test:coverage|test:ui|build|build:aot|smoke:packaged|smoke:aot|coverage:check)$/,
   /^bun test(?:\s|$)/,
   /^(?:bun run )?(?:check|\.harness\/check\.ts)(?:\s|$)/,
   /^node -e .*engines\.node/,

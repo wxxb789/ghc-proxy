@@ -28,6 +28,7 @@
   },
   "scripts": {
     "build": "bun run build:ui && tsdown",
+    "build:aot": "bun run build:ui && bun scripts/build-aot.ts",
     "build:ui": "bun scripts/build-ui.ts",
     "check": "bun run .harness/check.ts",
     "coverage:check": "bun scripts/check-coverage.ts",
@@ -39,6 +40,7 @@
     "prepack": "bun run build",
     "prepare": "simple-git-hooks",
     "matrix:live": "bun run scripts/matrix/live-compat-matrix.ts",
+    "smoke:aot": "bun run scripts/smoke/aot-binary.ts",
     "smoke:cache": "bun run scripts/smoke/cache-control.ts",
     "smoke:packaged": "bun run scripts/smoke/packaged-cli.ts",
     "smoke:translation": "bun run scripts/smoke/translation.ts",

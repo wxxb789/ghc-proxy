@@ -71,6 +71,14 @@ with `Bun.YAML.parse`, rejecting restated commands, disabled jobs/steps, and
   or with `gh workflow run release-npm.yml --ref vX.Y.Z`. A re-run reuses the
   tag commit, so a deterministic failure needs a fix on `main` and the next
   release, leaving the failed tag unpublished.
+- **Windows AOT GitHub Release binary:** after `publish` creates the GitHub
+  Release and publishes to npm, `release-npm.yml`'s `windows-aot` job runs on
+  `windows-latest`, runs `bun run check --group windows-bun-floor` (which builds
+  and smoke-tests `dist/aot/ghc-proxy-windows-x64.exe` via `build:aot` and
+  `smoke:aot`), and uploads `ghc-proxy-windows-x64.exe` plus
+  `ghc-proxy-windows-x64.exe.sha256` to that GitHub Release (`gh release upload --clobber`).
+  The one-line PowerShell installer (`scripts/install.ps1`) downloads and
+  SHA-256-verifies those release assets.
 - **Docker images:** the same `release.yml` run builds and pushes the image in
   its `docker` job, which checks out `vX.Y.Z` and reuses `gate`'s validation
   instead of re-running the harness. There is no standalone tag dispatch for
