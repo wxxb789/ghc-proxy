@@ -8,7 +8,7 @@ Instructions for coding agents working in `ghc-proxy`.
 affiliated with GitHub; may break at any time) into OpenAI- and
 Anthropic-compatible endpoints for Claude Code, Cursor, and other clients.
 
-- **Runtime:** Bun >= 1.4 or Node.js >= 26 (CI tracks latest Node LTS + Current)
+- **Runtime:** Bun >= 1.5 or Node.js >= 26 (CI tracks latest Node LTS + Current)
 - **Stack:** TypeScript (ESNext, strict), Elysia, citty, Zod; Dashboard UI in
   `ui/` is Svelte 5 (runes) + Vite, build-time only (embedded into `dist/`)
 - **Package:** `ghc-proxy` on npm (`dist/main.mjs` + dynamic `.mjs` chunks)
@@ -47,7 +47,7 @@ bun run check                          # Full local gate (see .harness/README.md
 bun run dev                            # Hot-reload server (bun run dev:ui for Vite UI)
 bun run build                          # build:ui -> tsdown
 bun run lint                           # ESLint with cache (--fix auto-fixes); lint:all in CI
-bun run typecheck                      # tsc --noEmit + svelte-check (--fail-on-warnings)
+bun run typecheck                      # bun check + svelte-check (--fail-on-warnings)
 bun test                               # Bun test suite (single file: bun test tests/<name>.test.ts)
 bun test tests/contract-smoke.test.ts  # Public schema compatibility publish gate
 bun run test:ui                        # Dashboard UI Vitest + jsdom suite

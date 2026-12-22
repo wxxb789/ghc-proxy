@@ -12,7 +12,7 @@ A proxy that turns your GitHub Copilot subscription into an OpenAI and Anthropic
 **TL;DR** — Choose either supported runtime:
 
 ```bash
-# Bun >= 1.4
+# Bun >= 1.5
 bunx --bun ghc-proxy@latest start
 
 # Node.js >= 26
@@ -24,7 +24,7 @@ npx ghc-proxy@latest start
 Before you start, make sure you have:
 
 1. **One supported JavaScript runtime:**
-   - **Bun >= 1.4:** `winget install --id Oven-sh.Bun` on Windows, or see the [official installation guide](https://bun.com/docs/installation)
+   - **Bun >= 1.5:** `winget install --id Oven-sh.Bun` on Windows, or see the [official installation guide](https://bun.com/docs/installation)
    - **Node.js >= 26:** install the latest LTS release from the [official Node.js download page](https://nodejs.org/en/download)
 2. **A GitHub Copilot subscription** -- individual, business, or enterprise (or, on Windows only, a Microsoft work account with Microsoft 365 Copilot access for the optional [`--upstream m365`](#microsoft-365-copilot---upstream-m365) target, which needs no GitHub credentials)
 
@@ -837,7 +837,7 @@ volumes:
 
 ## Running from Source
 
-Repository development uses Bun >= 1.4 even if you run the published package with Node.js.
+Repository development uses Bun >= 1.5 even if you run the published package with Node.js.
 Install dev dependencies when building from source: `gpt-tokenizer` is a
 build-time dependency whose five encodings are still bundled into the published
 runtime for the local count endpoints and packaged `selfcheck`.
@@ -867,8 +867,8 @@ bun run build:ui         # Build and embed only the Dashboard UI (Svelte + Vite)
 bun run dev:ui           # Vite dev server for the Dashboard; proxies /dashboard/api to 127.0.0.1:4141
 bun run lint             # ESLint (cached)
 bun run lint:all         # Full ESLint scan (what CI runs)
-bun run typecheck        # tsc --noEmit plus svelte-check for ui/
-bun run test:coverage    # Run tests, split as in CI, then enforce the src/ coverage gate
+bun run typecheck        # bun check plus svelte-check for ui/
+bun run test:coverage    # Run isolated parallel tests, then enforce the src/ coverage gate
 bun run test:ui          # Dashboard UI tests (Vitest + jsdom)
 bun run smoke:packaged   # Selfcheck the packaged CLI under Bun and Node (after bun run build; needs node and npm on PATH; no upstream quota)
 bun run matrix:live      # Real Copilot upstream compatibility matrix

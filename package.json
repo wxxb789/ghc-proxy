@@ -23,7 +23,7 @@
     "dist/**/*.mjs"
   ],
   "engines": {
-    "bun": ">=1.4.0",
+    "bun": ">=1.5.0",
     "node": ">=26"
   },
   "scripts": {
@@ -44,19 +44,18 @@
     "smoke:translation": "bun run scripts/smoke/translation.ts",
     "serve": "NODE_ENV=production bun run ./src/main.ts start --wait --idle-timeout=255 --upstream-timeout=1800",
     "start": "NODE_ENV=production bun run ./src/main.ts start",
-    "test:coverage": "bun test --coverage --path-ignore-patterns='**/token-file-removal.test.ts' --path-ignore-patterns='**/token-refresh-retry.test.ts' && bun test tests/token-file-removal.test.ts tests/token-refresh-retry.test.ts && bun run coverage:check",
+    "test:coverage": "bun test --coverage --isolate=modules --parallel && bun run coverage:check",
     "test:ui": "vitest run --root ui",
-    "typecheck": "tsc --project tsconfig.json && svelte-check --workspace ui --tsconfig ./tsconfig.json --fail-on-warnings"
+    "typecheck": "bun check --no-script --project tsconfig.json && svelte-check --workspace ui --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
-    "@elysiajs/cors": "^1.4.2",
     "@elysiajs/node": "^1.4.5",
     "citty": "^0.2.2",
     "consola": "^3.4.2",
-    "elysia": "^1.4.29",
+    "elysia": "^1.4.32",
     "fetch-event-stream": "^0.1.6",
     "proxy-from-env": "^2.0.0",
-    "undici": "^7.30.1",
+    "undici": "^8.14.1",
     "zod": "^4.6.7"
   },
   "optionalDependencies": {
@@ -68,28 +67,28 @@
   ],
   "devDependencies": {
     "@antfu/eslint-config": "^7.7.3",
-    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@testing-library/dom": "10.4.2",
-    "@testing-library/jest-dom": "7.0.1",
+    "@testing-library/jest-dom": "8.0.0",
     "@testing-library/svelte": "5.4.2",
-    "@testing-library/user-event": "14.6.8",
-    "@types/bun": "^1.4.0",
+    "@testing-library/user-event": "14.6.15",
+    "@types/bun": "^1.4.5",
     "@types/proxy-from-env": "^1.0.4",
-    "bumpp": "^11.1.0",
-    "eslint": "^10.9.1",
-    "eslint-plugin-svelte": "3.23.1",
-    "gpt-tokenizer": "^3.4.0",
-    "jsdom": "30.1.3",
-    "knip": "^5.88.1",
-    "lint-staged": "^17.3.0",
-    "simple-git-hooks": "^2.13.1",
-    "svelte": "5.57.3",
-    "svelte-check": "4.7.7",
-    "svelte-eslint-parser": "1.10.0",
-    "tsdown": "^0.22.14",
+    "bumpp": "^12.3.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-svelte": "3.24.1",
+    "gpt-tokenizer": "^4.1.2",
+    "jsdom": "31.3.0",
+    "knip": "^6.56.0",
+    "lint-staged": "^17.7.0",
+    "simple-git-hooks": "^2.14.0",
+    "svelte": "5.61.0",
+    "svelte-check": "4.8.0",
+    "svelte-eslint-parser": "1.13.0",
+    "tsdown": "^0.23.10",
     "typescript": "^5.9.3",
-    "vite": "8.3.5",
-    "vitest": "5.0.5"
+    "vite": "8.4.3",
+    "vitest": "5.1.2"
   },
   "simple-git-hooks": {
     "pre-commit": "bunx lint-staged"
