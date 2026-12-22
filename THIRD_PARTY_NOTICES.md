@@ -30,7 +30,7 @@ SOFTWARE.
 
 ## OpenAI Codex apply_patch grammar
 
-The embedded grammar in `src/translator/responses/apply-patch-grammar.ts` is
+The embedded grammar in `src/core/responses-upstream/apply-patch-grammar.ts` is
 derived from OpenAI Codex commit `6478a751fde8884b2fdc76486fe23175a8e795d4`,
 `codex-rs/core/assets/tools/apply_patch.lark`. The grammar definition is
 unchanged; ghc-proxy embeds it in a TypeScript constant for exact matching.

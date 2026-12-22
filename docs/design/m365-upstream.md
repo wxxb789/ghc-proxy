@@ -47,9 +47,13 @@ set the selection directly in `config.json`.
 
 ## Windows account selection
 
-Install the optional MSAL packages and allow the `keytar` install script when
-using Bun. The native WAM broker must be available in the Windows desktop
-session. Non-Windows hosts can run GitHub targets without these dependencies.
+For npm or source installs, install the optional MSAL packages and allow the
+`keytar` install script when using Bun. On Windows (x64), the standalone AOT
+release binary (`ghc-proxy-windows-x64.exe`, installed via `scripts/install.ps1`)
+bundles the Windows WAM native broker runtime directly, so no separate MSAL or
+runtime install is required. In both cases, the native WAM broker must be
+available in the Windows desktop session. Non-Windows hosts can run GitHub
+targets without these dependencies.
 The proxy uses silent acquisition for requests and opens the Windows dialog
 only for explicit dashboard sign-in. The Dashboard never returns access tokens.
 

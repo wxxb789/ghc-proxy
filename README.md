@@ -79,10 +79,10 @@ Pin a specific release version or override the install directory:
 
 ```powershell
 # Install a specific release tag
-$env:GHC_PROXY_VERSION = 'v0.13.4'; irm https://raw.githubusercontent.com/wxxb789/ghc-proxy/main/scripts/install.ps1 | iex
+$env:GHC_PROXY_VERSION = 'v0.14.0'; irm https://raw.githubusercontent.com/wxxb789/ghc-proxy/main/scripts/install.ps1 | iex
 
 # Or pass parameters directly
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/wxxb789/ghc-proxy/main/scripts/install.ps1))) -Version v0.13.4 -InstallDir "$env:USERPROFILE\bin"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/wxxb789/ghc-proxy/main/scripts/install.ps1))) -Version v0.14.0 -InstallDir "$env:USERPROFILE\bin"
 ```
 
 > **Tip:** If you set `--rate-limit`, add `--wait` to queue requests instead of rejecting them with 429 when the cooldown has not elapsed yet. See [Rate Limiting](#rate-limiting) for details.

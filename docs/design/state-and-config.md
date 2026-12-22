@@ -189,6 +189,10 @@ interface ConfigFile {
   responsesApiParameterFiltersReplaceDefault?: boolean // Replace, rather than extend, built-in filters
   responsesOfficialEmulator?: boolean // Opt-in local stateful /responses emulator
   responsesOfficialEmulatorTtlSeconds?: number // In-memory TTL for emulator state
+  responsesChatCompletionsFallback?: boolean // Bridge /responses via Chat Completions when a model lacks native /responses
+
+  // Messages API
+  acceptToolReference?: boolean // Accept Anthropic tool_reference blocks on Messages routes
 
   // Chat Completions
   chatCompletionsUseMaxCompletionTokens?: string[] // Extra model globs that need max_completion_tokens instead of max_tokens
@@ -206,6 +210,13 @@ interface ConfigFile {
 
   // GitHub Enterprise
   gheDomain?: string // GitHub Enterprise domain
+
+  // Optional M365 gateway defaults
+  m365?: {
+    account?: string // Preferred WAM broker home account ID or exact email
+    upn?: string // Fallback UPN selector
+    endpoint?: string // Selected endpoint key from provider-config.json
+  }
 
   // Optional multi-account routing
   accountRouting?: {
@@ -369,6 +380,9 @@ usage), and an M365-only process cannot leave loopback.
 | `--claude-code`        | (interactive setup)       | `false`        |
 | `--github-token` / `-g` | `authStore.githubToken`  | credential store/device flow |
 | `--ghe-domain` / `--ghe` | `authStore.gheDomain`   | persisted config |
+| `--upstream`           | `authStore.upstream`      | `github` (`github` or `m365`) |
+| `--provider-config`    | (M365 provider config path) | `GHC_PROVIDER_CONFIG`, else `~/.local/share/ghc-proxy/provider-config.json` |
+| `--msc-auth-account`   | `authStore.mscAuthAccount` | `config.json#m365.account`, then `m365.upn`, else unambiguous broker account |
 
 ## Environment Variables
 
@@ -377,12 +391,14 @@ Override configuration values (read directly from `process.env` by the proxy):
 | Variable                          | Overrides                           |
 |-----------------------------------|-------------------------------------|
 | `DUMP_FAILED_PAYLOADS`           | `runtimeStore.dumpFailedPayloads`  |
+| `GHC_PROVIDER_CONFIG`            | Default `provider-config.json` path (overridden by `--provider-config`) |
 | `MODEL_FALLBACK_CLAUDE_OPUS`    | `config.modelFallback.claudeOpus`  |
 | `MODEL_FALLBACK_CLAUDE_SONNET`  | `config.modelFallback.claudeSonnet` |
 | `MODEL_FALLBACK_CLAUDE_HAIKU`   | `config.modelFallback.claudeHaiku` |
 
 These are the only environment variables the proxy binary reads at runtime for
 configuration (`MODEL_FALLBACK_*` in `src/lib/model-resolver.ts`,
+`GHC_PROVIDER_CONFIG` in `src/lib/provider-config.ts`,
 `DUMP_FAILED_PAYLOADS` in `src/start.ts`). There is **no** `GITHUB_TOKEN` /
 `GH_TOKEN` environment override in application code — supply a GitHub token via
 the `--github-token` (`-g`) flag or the persisted credential store.

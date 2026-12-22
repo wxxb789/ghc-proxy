@@ -10,10 +10,13 @@ See [docs/design/](design/README.md) for the full index. Key documents:
 - [Module Structure](design/module-structure.md) -- Source code organization
 - [Translation Pipeline](design/translation-pipeline.md) -- Protocol translation (Anthropic <-> OpenAI, Anthropic <-> Responses)
 - [Execution Strategy](design/execution-strategy.md) -- The `ExecutionStrategy` pattern
+- [Decisions API](design/decisions-api.md) -- Native Decisions passthrough, System One translation, and admission rules
 - [Model Routing](design/model-routing.md) -- Model resolution and execution path selection
 - [Streaming](design/streaming.md) -- SSE streaming architecture and error recovery
 - [Error Handling](design/error-handling.md) -- Error classification and translation policy
+- [Upstream Request Queue](design/upstream-request-queue.md) -- Global Copilot back-pressure, 429 retry, and stream-aware queue ownership
 - [State and Configuration](design/state-and-config.md) -- Global state, config file, CLI flags
+- [M365 Upstream](design/m365-upstream.md) -- Optional `--upstream m365` provider, WAM auth, Loki/SBT adapters, and loopback boundary
 - [Dashboard Observability](design/dashboard-observability.md) -- Read-only runtime projection, lifecycle storage, local-access guard, and Dashboard API routes
 
 ## Research
@@ -47,8 +50,7 @@ Investigation notes and findings from upstream API behavior analysis. Treat each
 
 - `bun test` is part of the publish gate and includes the public API smoke suite in `tests/contract-smoke.test.ts`.
 - Use route-specific tests such as `tests/embeddings.test.ts` for proxy-side normalization that should not regress.
-- CI runs the main suite first, then re-runs `tests/token-file-removal.test.ts` and `tests/token-refresh-retry.test.ts` in a separate Bun process. Those two files `mock.module()` the GitHub client, and Bun's process-wide module-mock registry leaks the stub into `tests/clients-auth.test.ts`'s real-client routing tests.
-- This split should be removed once Bun isolates `mock.module()` per file.
+- `bun run test:coverage` runs the full Bun suite with `--coverage --isolate=modules --parallel` (Bun 1.5 per-file module isolation keeps `mock.module()` suites such as `tests/token-file-removal.test.ts` and `tests/token-refresh-retry.test.ts` isolated in a single run) and enforces the `src/` coverage gate via `scripts/check-coverage.ts`.
 
 ## Project Planning
 
