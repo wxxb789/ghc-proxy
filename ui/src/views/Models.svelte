@@ -14,7 +14,7 @@
   import { rovingGrid } from '../lib/actions/rovingGrid.ts'
   import { selectValue } from '../lib/actions/selectValue.ts'
   import { copyInto } from '../lib/clipboard.ts'
-  import { formatClock, formatNumber, modelCapabilities, modelCompatibilityLines, modelPriceGroups, modelsTsv, plural } from '../lib/format.ts'
+  import { formatClock, formatNumber, modelCapabilities, modelCompatibilityLines, modelEnvSnippet, modelPriceGroups, modelsTsv, plural } from '../lib/format.ts'
   import { refreshMetadata, refreshSelectedView } from '../lib/poller.svelte.ts'
   import { focusHeading, replaceParams, router } from '../lib/router.svelte.ts'
   import { app, faults, metadataUnavailableReason } from '../lib/store.svelte.ts'
@@ -22,6 +22,13 @@
   // Models (spec §5.4). Never Live-polled; filter, grouping and sort live in the URL.
   const LIMITS = [['context', 'max_context_window_tokens'], ['prompt', 'max_prompt_tokens'], ['output', 'max_output_tokens']] as const
   const NEGATIVE_RE = /\b(?:unavailable|no|none|passthrough)$/
+  type CapFilter = 'vision' | 'structured' | 'responses' | 'native'
+  const CAP_FILTERS: Array<[CapFilter, string, (model: DashboardModel) => boolean]> = [
+    ['native', 'Native Messages', model => model.effective.defaultMessagesStrategy === 'native-messages'],
+    ['responses', 'Responses API', model => model.effective.responsesAvailable],
+    ['vision', 'Vision', model => model.effective.vision],
+    ['structured', 'Structured', model => model.effective.messagesStructuredOutput],
+  ]
 
   const selection = app.selection.models
   const catalog = $derived(app.data.models)
@@ -36,11 +43,16 @@
     ? clientBaseUrl(catalog.target.hostname)
     : location.origin)
   const query = $derived(router.params.q ?? '')
+  const capFilter = $derived((router.params.cap ?? '') as CapFilter | '')
   const grouped = $derived(router.params.group !== '0')
   const descending = $derived(router.params.sort === 'desc')
   const needle = $derived(query.trim().toLowerCase())
-  const shown = $derived((all ?? []).filter(model => !needle
-    || [model.id, model.name, model.vendor, model.effective.defaultMessagesStrategy].some(value => value?.toLowerCase().includes(needle))))
+  const activeCap = $derived(CAP_FILTERS.find(([id]) => id === capFilter))
+  const shown = $derived((all ?? []).filter((model) => {
+    if (activeCap && !activeCap[2](model))
+      return false
+    return !needle || [model.id, model.name, model.vendor, model.effective.defaultMessagesStrategy].some(value => value?.toLowerCase().includes(needle))
+  }))
   const vendorOf = (model: DashboardModel) => model.vendor || 'Unknown'
   // Vendor groups are always A-Z; the direction applies to `name || id` within a group (or the whole table).
   const groups = $derived.by(() => {
@@ -132,11 +144,13 @@
 
   const copy = (text: string, done: string) => copyInto(status, text, done)
   const copySelected = () => copy(modelsTsv(selected, catalogOrigin), `Copied ${selected.length} model${selected.length === 1 ? '' : 's'}`)
+  const copyEnv = () => selected[0] && copy(modelEnvSnippet(selected[0], catalogOrigin), 'Copied env snippet')
 
   const setQuery = (value: string) => replaceParams({ q: value || undefined })
+  const toggleCap = (cap: CapFilter) => replaceParams({ cap: capFilter === cap ? undefined : cap })
 
   function clearFilter() {
-    setQuery('')
+    replaceParams({ q: undefined, cap: undefined })
     filterInput?.focus()
   }
 
@@ -157,7 +171,7 @@
 <div class={['models', selected.length > 0 && 'has-selection']}>
   <ViewHeader title='Models'>
     {#snippet meta()}
-      <span id='model-count'>{#if all}{needle ? `${shown.length} of ${all.length}` : plural(all.length, 'model')}{/if}</span>
+      <span id='model-count'>{#if all}{needle || capFilter ? `${shown.length} of ${all.length}` : plural(all.length, 'model')}{/if}</span>
       {#if app.loadedAt.models}<span class='muted'>· loaded {formatClock(app.loadedAt.models)}</span>{/if}
       {#if all && faults.models}<Tag value='stale' tone='warn' />{/if}
     {/snippet}
@@ -198,11 +212,19 @@
       {/if}
       {#if selected.length === 1}
         <button type='button' class='btn secondary' onclick={() => copy(selected[0]!.id, 'Copied model ID')}>Copy ID</button>
+        <button type='button' class='btn secondary' onclick={copyEnv}>Copy env</button>
       {/if}
       <button id='copy-models' type='button' class='btn secondary' disabled={!selected.length} onclick={copySelected}>
         <Icon name='copy' />Copy selected ({selected.length})
       </button>
     </div>
+    {#if all?.length}
+      <div class='chip-row model-caps' role='group' aria-label='Capability filters'>
+        {#each CAP_FILTERS as [id, label] (id)}
+          <button type='button' class={['chip', capFilter === id && 'is-on']} aria-pressed={capFilter === id} onclick={() => toggleCap(id)}>{label}</button>
+        {/each}
+      </div>
+    {/if}
   </div>
 
   <section class='panel panel-flush' aria-label='Model catalog'>
@@ -239,7 +261,7 @@
                 </td></tr>
               {:else if !shown.length}
                 <tr><td colspan='8' class='empty-cell'>
-                  <EmptyState title={`No models match "${query.trim()}".`}>
+                  <EmptyState title={query.trim() ? `No models match "${query.trim()}".` : 'No models match this filter.'}>
                     <button type='button' class='btn ghost' onclick={clearFilter}>Clear filter</button>
                   </EmptyState>
                 </td></tr>
@@ -311,12 +333,13 @@
 
 <style>
   /* Same section gap as views whose sections sit directly in <main>. */
-  .models { display: grid; gap: var(--s-6); }
+  .models { display: grid; gap: var(--s-5); }
   .models > * { min-width: 0; }
   /* The one-row toolbar sits closer to the catalog it controls. */
-  .toolbar { margin-bottom: calc(var(--s-4) - var(--s-6)); }
+  .toolbar { margin-bottom: calc(var(--s-4) - var(--s-5)); }
   .search { flex: 0 1 320px; }
   .selection-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-1) var(--s-2); margin-left: auto; }
+  .model-caps { flex-basis: 100%; }
   /* Fits the 1440 main column (1166 px inside the panel); narrower widths scroll sideways. */
   .catalog { min-width: 1160px; }
   .catalog td { white-space: nowrap; }
@@ -346,10 +369,19 @@
     .selection-bar { margin-left: 0; justify-content: flex-start; }
   }
 
+  @media (orientation: landscape) and (max-height: 520px) {
+    .models { gap: var(--s-4); }
+    .toolbar { margin-bottom: 0; }
+    .search { flex: 1 1 220px; }
+  }
+
   @media (max-width: 560px) {
-    .has-selection { padding-bottom: 56px; }
+    .models { gap: var(--s-4); }
+    .toolbar { margin-bottom: 0; }
+    .has-selection { padding-bottom: calc(104px + var(--safe-bottom)); }
     .selection-bar {
-      position: fixed; bottom: 0; inset-inline: 0; z-index: 30; min-height: 56px; padding: var(--s-2) var(--s-3);
+      position: fixed; bottom: 0; inset-inline: 0; z-index: 30; min-height: 56px;
+      padding: var(--s-2) calc(var(--s-3) + var(--safe-right)) calc(var(--s-2) + var(--safe-bottom)) calc(var(--s-3) + var(--safe-left));
       background: var(--bg-3); border-top: 1px solid var(--line-strong);
     }
     .models:not(.has-selection) .selection-bar { display: none; }

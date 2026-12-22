@@ -14,6 +14,7 @@ function rule(selector: string): string {
 }
 
 const requestList = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../views/requests/RequestList.svelte'), 'utf8')
+const requestsView = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../views/Requests.svelte'), 'utf8')
 
 describe('shared layout rules', () => {
   // Chromium stops vertical wheel chaining at a sideways-scrolling table whose `overscroll-behavior` contains
@@ -27,5 +28,11 @@ describe('shared layout rules', () => {
   it('lets empty-state text wrap inside nowrap table cells', () => {
     expect(rule('.empty')).toMatch(/white-space: normal;/)
     expect(rule('.empty')).toMatch(/overflow-wrap: anywhere;/)
+  })
+
+  it('adapts chrome and grids for short landscape and portrait tablet orientations', () => {
+    expect(css).toMatch(/@media \(orientation: landscape\) and \(max-height: 520px\) \{[\s\S]*\.context \{ position: static; \}/)
+    expect(css).toMatch(/@media \(orientation: portrait\) and \(min-width: 561px\) and \(max-width: 900px\) \{[\s\S]*\.cluster \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/)
+    expect(requestsView).toMatch(/@media \(orientation: landscape\) and \(min-width: 721px\) and \(max-width: 900px\) \{[\s\S]*\.req-layout \{ grid-template-columns: minmax\(0, 1\.25fr\) minmax\(0, 1fr\); \}/)
   })
 })

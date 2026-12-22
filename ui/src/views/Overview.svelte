@@ -86,7 +86,7 @@
     .runtime { grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: var(--s-6); }
     .runtime :global(.kv-row) { grid-template-columns: minmax(0, 1fr); gap: 0; border-bottom: 0; }
   }
-  @media (min-width: 901px) and (max-width: 1279px) {
+  @media (min-width: 901px) and (max-width: 1279px), (orientation: landscape) and (min-width: 721px) and (max-width: 900px) {
     .runtime { columns: 2; column-gap: var(--s-6); display: block; }
     .runtime :global(.kv-row) { break-inside: avoid; }
   }

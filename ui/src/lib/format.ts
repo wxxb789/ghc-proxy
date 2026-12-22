@@ -213,3 +213,10 @@ export function modelsTsv(models: DashboardModel[], origin: string): string {
     ].map(tsvCell).join('\t'))
   return [`Endpoint: ${origin}/v1`, TSV_HEADER.join('\t'), ...rows].join('\n')
 }
+
+/** Shell environment snippet pointing Anthropic/OpenAI clients at this target and model. */
+export function modelEnvSnippet(model: DashboardModel, origin: string): string {
+  if (model.effective.defaultMessagesStrategy === 'unavailable')
+    return `export OPENAI_BASE_URL=${origin}/v1\nexport OPENAI_MODEL=${model.id}`
+  return `export ANTHROPIC_BASE_URL=${origin}\nexport ANTHROPIC_MODEL=${model.id}\nexport OPENAI_BASE_URL=${origin}/v1\nexport OPENAI_MODEL=${model.id}`
+}

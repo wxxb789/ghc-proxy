@@ -312,7 +312,7 @@ describe('models view', () => {
   it('puts the header checkbox in the tab order between the toolbar and the grid', async () => {
     const user = setup()
     renderModels()
-    screen.getByRole('combobox', { name: 'Order models by name' }).focus()
+    screen.getByRole('button', { name: 'Structured' }).focus()
     await user.tab()
     expect(screen.getByRole('checkbox', { name: 'Select all shown models' })).toHaveFocus()
     await user.keyboard(' ')
@@ -451,5 +451,31 @@ describe('models view', () => {
     renderModels(null)
     expect(screen.getByText(/Couldn't load Models: Models exploded/)).toBeInTheDocument()
     expect(screen.queryByRole('grid')).not.toBeInTheDocument()
+  })
+
+  it('filters by capability chips and copies an env snippet for a single selected model', async () => {
+    const user = setup()
+    renderModels([
+      model({ id: 'claude-opus-5.5', name: 'Claude Opus 5.5' }),
+      model({
+        id: 'gpt-5.4',
+        name: 'GPT-5.4',
+        vendor: 'OpenAI',
+        effective: { ...model({ id: 'x' }).effective, defaultMessagesStrategy: 'chat-completions', vision: false, messagesStructuredOutput: false },
+      }),
+    ])
+
+    const nativeChip = screen.getByRole('button', { name: 'Native Messages' })
+    await user.click(nativeChip)
+    expect(rowIds()).toEqual(['claude-opus-5.5'])
+    expect(count()).toHaveTextContent('1 of 2')
+    expect(location.hash).toContain('cap=native')
+
+    await user.click(row('claude-opus-5.5'))
+    await user.click(screen.getByRole('button', { name: 'Copy env' }))
+    expect(writeText).toHaveBeenCalledWith(
+      `export ANTHROPIC_BASE_URL=${location.origin}\nexport ANTHROPIC_MODEL=claude-opus-5.5\nexport OPENAI_BASE_URL=${location.origin}/v1\nexport OPENAI_MODEL=claude-opus-5.5`,
+    )
+    expect(status()).toHaveTextContent('Copied env snippet')
   })
 })

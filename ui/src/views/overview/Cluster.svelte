@@ -82,7 +82,7 @@
   /* No overflow clipping: the sparkline's end dot overhangs the right edge. The one link tile on a
      panel corner (Active, top-right in the 2-column layout) rounds its own hover background. */
   @media (max-width: 560px) {
-    a.tile:nth-child(2) { border-top-right-radius: calc(var(--r-3) - 1px); }
+    a.tile:nth-child(2) { border-top-right-radius: calc(var(--r-4) - 1px); }
   }
   .derived p { font-variant-numeric: tabular-nums; }
   .derived .placard { margin-right: var(--s-1); }
