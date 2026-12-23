@@ -11,6 +11,8 @@ import type {
   M365SignInResponse,
   M365TargetBody,
   MetadataRefreshResponse,
+  ModelRewritesBody,
+  ModelRewritesResponse,
   ModelsResponse,
   OverviewResponse,
   RequestsResponse,
@@ -57,10 +59,12 @@ async function request<T>(fetchImpl: Fetch, path: string, method = 'GET', body?:
 export function createApi(fetchImpl: Fetch = (input, init) => fetch(input, init)) {
   const get = <T>(path: string) => request<T>(fetchImpl, path)
   const post = <T>(path: string, body?: object) => request<T>(fetchImpl, path, 'POST', body)
+  const put = <T>(path: string, body?: object) => request<T>(fetchImpl, path, 'PUT', body)
   return {
     overview: () => get<OverviewResponse>('/dashboard/api/overview'),
     models: (target?: string) => get<ModelsResponse>(`/dashboard/api/models${target ? `?target=${encodeURIComponent(target)}` : ''}`),
     behavior: () => get<BehaviorResponse>('/dashboard/api/behavior'),
+    saveModelRewrites: (body: ModelRewritesBody) => put<ModelRewritesResponse>('/dashboard/api/behavior/model-rewrites', body),
     requests: () => get<RequestsResponse>('/dashboard/api/requests'),
     accounts: () => get<AccountsResponse>('/dashboard/api/accounts'),
     m365: () => get<M365Response>('/dashboard/api/m365'),
@@ -74,7 +78,7 @@ export function createApi(fetchImpl: Fetch = (input, init) => fetch(input, init)
     m365SignIn: (body: M365SignInBody) => post<M365SignInResponse>('/dashboard/api/m365/sign-in', body),
     m365Register: (body: M365TargetBody) => post<M365Response>('/dashboard/api/m365/register', body),
     m365Account: (body: M365TargetBody) => post<M365Response>('/dashboard/api/m365/account', body),
-    m365Hostname: (body: { hostname: string }) => post<M365Response>('/dashboard/api/m365/hostname', body),
+    m365Hostname: (body: { target?: string, hostname: string }) => post<M365Response>('/dashboard/api/m365/hostname', body),
     m365Endpoint: (body: M365EndpointBody) => post<M365Response>('/dashboard/api/m365/endpoint', body),
   }
 }

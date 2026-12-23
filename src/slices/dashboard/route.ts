@@ -12,10 +12,13 @@ import { Elysia } from 'elysia'
 import { z } from 'zod'
 import { AccountManagementError } from '~/accounts/manager'
 import { signInMscAccount } from '~/clients/msc-auth'
+import { writeConfigField } from '~/lib/config'
 import { normalizeRequestPathname } from '~/lib/error-dialect'
 import { m365EndpointSchema } from '~/lib/m365-endpoints'
 import { isLoopbackAddress, isLoopbackHostname, resolveRequestPeer } from '~/lib/peer'
+import { activateBuiltInMicrosoftProviderDefaults, isMicrosoftTenantIdentity } from '~/lib/provider-config'
 import { RECENT_REQUEST_LIMIT } from '~/observability/request-store'
+import { configStore } from '~/state'
 import { DASHBOARD_UI_ASSET_PATHS, DASHBOARD_UI_INDEX_PATH, loadEmbeddedUi } from './embedded-ui'
 
 import {
@@ -67,6 +70,7 @@ const DASHBOARD_JSON_BODY_PATHS: Record<string, true> = {
   '/dashboard/api/accounts': true,
   '/dashboard/api/accounts/bootstrap': true,
   '/dashboard/api/accounts/default': true,
+  '/dashboard/api/behavior/model-rewrites': true,
   '/dashboard/api/m365/account': true,
   '/dashboard/api/m365/endpoint': true,
   '/dashboard/api/m365/hostname': true,
@@ -95,27 +99,39 @@ const setDefaultAccountSchema = z.object({
 }).strict()
 
 const configureM365TargetSchema = z.object({
+  target: z.string().min(1).optional(),
   account: z.string().nullable().optional(),
   hostname: z.string().min(1).optional(),
   endpoint: m365EndpointSchema.optional(),
 }).strict()
 
-const m365SignInSchema = z.object({ upn: z.string().trim().min(1).optional() }).strict()
+const m365SignInSchema = z.object({
+  upn: z.string().trim().min(1).optional(),
+  endpoint: m365EndpointSchema.optional(),
+}).strict()
 
 const configureM365EndpointSchema = z.object({
+  target: z.string().min(1).optional(),
   endpoint: m365EndpointSchema,
+}).strict()
+
+const modelRewritesSchema = z.object({
+  modelRewrites: z.array(z.object({
+    from: z.string().trim().min(1),
+    to: z.string().trim().min(1),
+  }).strict()),
 }).strict()
 
 export interface DashboardAccountManagement {
   beginAddAccount: (input: AddAccountInput) => Promise<AccountAuthenticationSession>
   bootstrapAccountRouting: (hostname: string) => Promise<void>
   configureM365Target: (
-    input: { account?: string | null, hostname?: string, endpoint?: string },
+    input: { target?: string, account?: string | null, hostname?: string, endpoint?: string },
   ) => Promise<void>
   getAuthenticationSession: (id: string) => AccountAuthenticationSession | undefined
   getAccountSnapshot: () => AccountManagementSnapshot
   registerM365Target: (
-    input: { account?: string | null, hostname?: string, endpoint?: string },
+    input: { target?: string, account?: string | null, hostname?: string, endpoint?: string },
   ) => Promise<void>
   removeAccount: (accountName: string) => Promise<void>
   setDefaultAccount: (accountName: string) => Promise<void>
@@ -162,6 +178,18 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
     })
     .get('/dashboard/api/behavior', () =>
       apiResponse(getDashboardBehavior()))
+    .put('/dashboard/api/behavior/model-rewrites', async ({ body }) => {
+      const parsed = modelRewritesSchema.safeParse(body)
+      if (!parsed.success)
+        return apiError('Invalid model rewrite rules. Each rule requires non-empty "from" and "to" fields.', 400)
+      try {
+        await writeConfigField('modelRewrites', parsed.data.modelRewrites, { failOnReadError: true })
+        return apiResponse({ modelRewrites: configStore.getModelRewrites() })
+      }
+      catch (error) {
+        return apiError((error as Error).message, 500)
+      }
+    })
     .get('/dashboard/api/requests', () =>
       apiResponse({ capacity: RECENT_REQUEST_LIMIT, ...getDashboardRequests() }))
     .get('/dashboard/api/accounts', async () => {
@@ -186,10 +214,19 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
       if (!parsed.success)
         return apiError('Invalid M365 sign-in request.', 400)
       try {
+        if (isMicrosoftTenantIdentity({ upn: parsed.data.upn }))
+          activateBuiltInMicrosoftProviderDefaults()
         const account = await signInMscAccount({
-          ...getM365DashboardEndpoint(accountManager),
+          ...getM365DashboardEndpoint(accountManager, parsed.data.endpoint),
           upn: parsed.data.upn,
         })
+        if (isMicrosoftTenantIdentity({
+          upn: account.upn,
+          account: account.homeAccountId,
+          tenantId: account.tenantId,
+        })) {
+          activateBuiltInMicrosoftProviderDefaults()
+        }
         return apiResponse({ account })
       }
       catch (error) {
@@ -220,7 +257,10 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
       if (!parsed.success)
         return apiError('Invalid account selection payload.', 400)
       try {
-        await accountManager.configureM365Target({ account: parsed.data.account })
+        await accountManager.configureM365Target({
+          target: parsed.data.target,
+          account: parsed.data.account,
+        })
         return apiResponse(getM365DashboardState({
           manager: accountManager,
           serverPort: options.serverPort,
@@ -237,7 +277,10 @@ export function createDashboardRoutes(options: DashboardRouteOptions = {}) {
       if (!parsed.success || parsed.data.hostname === undefined)
         return apiError('Invalid hostname payload.', 400)
       try {
-        await accountManager.configureM365Target({ hostname: parsed.data.hostname })
+        await accountManager.configureM365Target({
+          target: parsed.data.target,
+          hostname: parsed.data.hostname,
+        })
         return apiResponse(getM365DashboardState({
           manager: accountManager,
           serverPort: options.serverPort,

@@ -2,7 +2,7 @@
 // the shared `postM365` helper. Errors stay local to the panel's status lines.
 import type { M365Response, MscAccount } from '@contract'
 import { api } from './api.ts'
-import { applyM365State, probeM365 } from './m365-load.svelte.ts'
+import { applyM365State, m365ActiveTarget, probeM365 } from './m365-load.svelte.ts'
 import { loadAccounts } from './poller.svelte.ts'
 import { app, faultMessage } from './store.svelte.ts'
 
@@ -23,20 +23,21 @@ export function m365RegisterAccount(): string {
 
 /** `#m365-account` candidates: probe accounts, with the registered account prepended when the probe lacks it. */
 export function m365AccountCandidates(): MscAccount[] {
-  const view = app.m365.view
+  const active = m365ActiveTarget(app.m365.view)
   const candidates = [...app.m365.probe?.accounts ?? []]
-  const current = view?.account
+  const current = active?.account
   if (current && !candidates.some(account => account.homeAccountId === current || account.upn === current))
-    candidates.unshift({ homeAccountId: current, upn: view.username || (current.includes('@') ? current : ''), environment: 'broker', tenantId: view.tenant ?? '' })
+    candidates.unshift({ homeAccountId: current, upn: active?.username || (current.includes('@') ? current : ''), environment: 'broker', tenantId: active?.tenant ?? '' })
   return candidates
 }
 
 /** `#m365-account` value: the user's choice while it is a candidate, else the registered account. */
 export function m365SelectedAccount(candidates: MscAccount[]): string {
   const { drafts, view } = app.m365
+  const active = m365ActiveTarget(view)
   if (candidates.some(account => account.homeAccountId === drafts.account))
     return drafts.account
-  return candidates.find(account => account.homeAccountId === view?.account || account.upn === view?.account)?.homeAccountId ?? ''
+  return candidates.find(account => account.homeAccountId === active?.account || account.upn === active?.account)?.homeAccountId ?? ''
 }
 
 /**
@@ -70,11 +71,13 @@ export async function saveM365Endpoint(): Promise<void> {
   const endpoint = drafts.endpoint
   if (!app.m365.view?.endpoints.includes(endpoint))
     return
+  const active = m365ActiveTarget(app.m365.view)
+  const targetParam = active && active.name !== 'm365' ? { target: active.name } : {}
   app.busy.m365Target = true
   m365TargetAction.current = 'endpoint'
   Object.assign(m365EndpointStatus, { text: 'Saving upstream endpoint…', tone: '' })
   try {
-    const state = await postM365(() => api.m365Endpoint({ endpoint }), () => {
+    const state = await postM365(() => api.m365Endpoint({ ...targetParam, endpoint }), () => {
       dirty.endpoint = false
       app.m365.probe = null
       app.m365.readiness = []
@@ -82,8 +85,9 @@ export async function saveM365Endpoint(): Promise<void> {
     })
     if (state)
       await probeM365()
+    const updatedTarget = state ? m365ActiveTarget(state) : undefined
     Object.assign(m365EndpointStatus, state
-      ? { text: `Saved upstream endpoint: ${state.endpoint}`, tone: 'ok' }
+      ? { text: `Saved upstream endpoint: ${updatedTarget?.endpoint ?? state.endpoint}`, tone: 'ok' }
       : { text: app.m365.status, tone: 'bad' })
   }
   finally {
@@ -94,18 +98,27 @@ export async function saveM365Endpoint(): Promise<void> {
 
 /** Add M365 target. Shares the `m365Target` lock with the endpoint forms. */
 export async function registerM365(): Promise<void> {
-  const endpoint = app.m365.view?.endpoint
+  const { drafts, dirty } = app.m365
+  const endpoint = (app.m365.addingTarget && drafts.registerEndpoint) || app.m365.view?.endpoint || drafts.endpoint
   if (!m365OnboardingAvailable() || app.busy.m365Target || !endpoint)
     return
-  const { drafts, dirty } = app.m365
+  const targetName = drafts.registerTarget.trim()
   app.busy.m365Target = true
   m365TargetAction.current = 'register'
   try {
-    await postM365(() => api.m365Register({
+    const state = await postM365(() => api.m365Register({
+      ...(targetName ? { target: targetName } : {}),
       account: m365RegisterAccount() || null,
-      hostname: drafts.registerHostname || 'm365.localhost',
+      hostname: drafts.registerHostname || (targetName ? `${targetName}.localhost` : 'm365.localhost'),
       endpoint,
     }), () => dirty.endpoint = false)
+    if (state) {
+      if (targetName)
+        app.m365.selectedTarget = targetName
+      app.m365.addingTarget = false
+      drafts.registerTarget = ''
+      drafts.registerHostname = ''
+    }
   }
   finally {
     app.busy.m365Target = false
@@ -117,9 +130,14 @@ export async function registerM365(): Promise<void> {
 export async function selectM365Account(): Promise<void> {
   if (app.busy.m365Account)
     return
+  const active = m365ActiveTarget(app.m365.view)
+  const targetParam = active && active.name !== 'm365' ? { target: active.name } : {}
   app.busy.m365Account = true
   try {
-    await postM365(() => api.m365Account({ account: m365SelectedAccount(m365AccountCandidates()) || null }))
+    await postM365(() => api.m365Account({
+      ...targetParam,
+      account: m365SelectedAccount(m365AccountCandidates()) || null,
+    }))
   }
   finally {
     app.busy.m365Account = false
@@ -130,9 +148,14 @@ export async function selectM365Account(): Promise<void> {
 export async function saveM365Hostname(): Promise<void> {
   if (app.busy.m365Hostname)
     return
+  const active = m365ActiveTarget(app.m365.view)
+  const targetParam = active && active.name !== 'm365' ? { target: active.name } : {}
   app.busy.m365Hostname = true
   try {
-    await postM365(() => api.m365Hostname({ hostname: app.m365.drafts.hostname }), () => app.m365.dirty.hostname = false)
+    await postM365(() => api.m365Hostname({
+      ...targetParam,
+      hostname: app.m365.drafts.hostname,
+    }), () => app.m365.dirty.hostname = false)
   }
   finally {
     app.busy.m365Hostname = false

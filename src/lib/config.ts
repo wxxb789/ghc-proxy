@@ -65,6 +65,11 @@ const configFileSchema = z.object({
     upn: z.string().optional(),
     endpoint: m365EndpointSchema.optional(),
   }).optional(),
+  m365Targets: z.record(z.string(), z.object({
+    account: z.string().optional(),
+    upn: z.string().optional(),
+    endpoint: m365EndpointSchema.optional(),
+  }).strict()).optional(),
   accountRouting: accountRoutingSchema.optional(),
 }).passthrough()
 
@@ -285,13 +290,24 @@ export async function updateConfigField<K extends keyof ConfigFieldShape>(
     }
 
     const value = update(existing[field])
-    const fieldValue = field === 'm365' && value !== undefined
-      ? configFileSchema.shape.m365.parse({
-          ...configFileSchema.shape.m365.parse(existing.m365),
-          ...value as ConfigFile['m365'],
-        })
-      : value
-    const merged = { ...existing, [field]: fieldValue }
+    let fieldValue: unknown = value
+    if (field === 'm365' && value !== undefined) {
+      fieldValue = configFileSchema.shape.m365.parse({
+        ...configFileSchema.shape.m365.parse(existing.m365),
+        ...value as ConfigFile['m365'],
+      })
+    }
+    else if (field === 'm365Targets' && value !== undefined) {
+      fieldValue = configFileSchema.shape.m365Targets.parse(value)
+    }
+    else if (field === 'modelRewrites' && value !== undefined) {
+      fieldValue = configFileSchema.shape.modelRewrites.parse(value)
+    }
+    const merged = { ...existing }
+    if (fieldValue === undefined)
+      delete merged[field]
+    else
+      merged[field] = fieldValue
 
     await writePrivateFileAtomically(
       configPath,

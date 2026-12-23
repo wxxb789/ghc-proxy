@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { defineConfig } from 'tsdown'
 
 const { version } = JSON.parse(readFileSync('./package.json', 'utf8')) as { version: string }
+const providerDefaultsB64 = readFileSync('./src/lib/provider-defaults.bin', 'utf8').trim()
 
 export default defineConfig({
   entry: ['src/main.ts'],
@@ -37,6 +38,7 @@ export default defineConfig({
 
   define: {
     __GHC_PROXY_VERSION__: JSON.stringify(version),
+    __GHC_PROVIDER_DEFAULTS_B64__: JSON.stringify(providerDefaultsB64),
   },
 
   env: {

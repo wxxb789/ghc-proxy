@@ -46,12 +46,15 @@ interface PersistAccountInput extends AddAccountInput {
 }
 
 export interface M365TargetInput {
+  target?: string
   account?: string | null
   hostname?: string
   endpoint?: string
 }
 
 export interface PersistM365TargetInput {
+  target?: string
+  removeTarget?: boolean
   routing?: AccountRoutingUpdate
   account?: string | null
   endpoint?: string
@@ -82,6 +85,7 @@ export interface AccountManagerPaths
   extends AccountManagementTransactionPaths, CredentialPaths {}
 
 const m365TargetInputSchema = z.object({
+  target: z.string().min(1).optional(),
   account: z.string().nullable().optional(),
   hostname: z.string().optional(),
   endpoint: m365EndpointSchema.optional(),
@@ -118,16 +122,55 @@ export function createAccountManagerPersistence(
     },
     persistM365Target: async (input, applyRuntime) => {
       await runPersistedAccountMutation(paths, async () => {
-        if (input.routing !== undefined) {
-          await writeAccountRouting(paths, input.routing)
+        const targetName = input.target ?? 'm365'
+        const m365Names = new Set(Object.keys(getCachedConfig().m365Targets ?? {}))
+        if (targetName !== 'm365') {
+          if (input.removeTarget)
+            m365Names.delete(targetName)
+          else
+            m365Names.add(targetName)
         }
-        await writeConfigField('m365', {
-          ...(input.account !== undefined ? { account: input.account ?? undefined } : {}),
-          ...(input.endpoint !== undefined ? { endpoint: input.endpoint } : {}),
-        }, {
-          configPath: paths.CONFIG_PATH,
-          failOnReadError: true,
-        })
+        if (targetName === 'm365') {
+          if (input.account !== undefined || input.endpoint !== undefined) {
+            await writeConfigField('m365', {
+              ...(input.account !== undefined ? { account: input.account ?? undefined } : {}),
+              ...(input.endpoint !== undefined ? { endpoint: input.endpoint } : {}),
+            }, {
+              configPath: paths.CONFIG_PATH,
+              failOnReadError: true,
+            })
+          }
+        }
+        else {
+          await updateConfigField('m365Targets', (stored) => {
+            const current = (stored && typeof stored === 'object' && !Array.isArray(stored))
+              ? { ...(stored as Record<string, { account?: string, upn?: string, endpoint?: string }>) }
+              : {}
+            if (input.removeTarget) {
+              delete current[targetName]
+            }
+            else {
+              const prev = current[targetName] ?? {}
+              const nextEntry: { account?: string, upn?: string, endpoint?: string } = { ...prev }
+              if (input.account !== undefined) {
+                if (input.account === null)
+                  delete nextEntry.account
+                else
+                  nextEntry.account = input.account
+              }
+              if (input.endpoint !== undefined)
+                nextEntry.endpoint = input.endpoint
+              current[targetName] = nextEntry
+            }
+            return Object.keys(current).length > 0 ? current : undefined
+          }, {
+            configPath: paths.CONFIG_PATH,
+            failOnReadError: true,
+          })
+        }
+        if (input.routing !== undefined) {
+          await writeAccountRouting(paths, input.routing, m365Names)
+        }
         applyRuntime()
       })
     },
@@ -141,16 +184,18 @@ export function createAccountManagerPersistence(
 async function writeAccountRouting(
   paths: AccountManagerPaths,
   update: AccountRoutingUpdate,
+  extraM365TargetNames?: Iterable<string>,
 ): Promise<void> {
   const credentials = await readGitHubCredentials(paths)
   const accountNames = Object.keys(credentials?.accounts ?? {})
+  const m365Names = extraM365TargetNames ?? Object.keys(getCachedConfig().m365Targets ?? {})
   await updateConfigField('accountRouting', (stored) => {
     try {
       const routing = rebaseAccountRoutingUpdate(
         stored === undefined ? undefined : accountRoutingSchema.parse(stored),
         update,
       )
-      compileAccountRouting(routing, accountNames)
+      compileAccountRouting(routing, accountNames, m365Names)
       return routing
     }
     catch (error) {
@@ -229,6 +274,7 @@ export function parseM365TargetInput(input: M365TargetInput): M365TargetInput {
   }
   return {
     ...result.data,
+    ...(result.data.target !== undefined ? { target: parseAccountName(result.data.target) } : {}),
     ...(result.data.hostname !== undefined ? { hostname: parseHostname(result.data.hostname) } : {}),
   }
 }

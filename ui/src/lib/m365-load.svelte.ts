@@ -1,11 +1,43 @@
 // M365 data loading only: GET /m365 with snapshot de-duplication, the
 // once-per-lifecycle auto-probe and the shared probe flow. Mutations, sign-in
 // and form flows build on these hooks (spec §5.3.4, §8.1.4).
-import type { M365DashboardState, M365ProbeResponse } from '@contract'
+import type { M365DashboardState, M365ProbeResponse, M365TargetSummary } from '@contract'
 import type { ReadinessLine } from './store.svelte.ts'
 import { api } from './api.ts'
 import { router } from './router.svelte.ts'
 import { app, faultMessage } from './store.svelte.ts'
+
+export function m365TargetList(state: M365DashboardState | null): M365TargetSummary[] {
+  if (!state)
+    return []
+  if (state.targets && state.targets.length > 0)
+    return state.targets
+  if (!state.registered)
+    return []
+  return [{
+    name: 'm365',
+    hostname: state.hostname ?? 'm365.localhost',
+    isDefault: state.routing.some(row => row.target === 'm365' && row.isDefault),
+    endpoint: state.endpoint,
+    protocol: state.protocol,
+    account: state.account,
+    username: state.username,
+    tenant: state.tenant,
+    tokenExpiresAt: state.tokenExpiresAt,
+    modelCount: state.modelCount,
+    models: state.models,
+    availability: state.availability,
+    client: state.client,
+  }]
+}
+
+export function m365ActiveTarget(state: M365DashboardState | null): M365TargetSummary | undefined {
+  const list = m365TargetList(state)
+  if (!list.length)
+    return undefined
+  const selected = app.m365.selectedTarget
+  return list.find(target => target.name === selected) ?? list[0]
+}
 
 /** Snapshot of everything the panel renders; `availability.updatedAt` is excluded on purpose. */
 export function m365SnapshotKey(state: M365DashboardState): string {
@@ -25,6 +57,21 @@ export function m365SnapshotKey(state: M365DashboardState): string {
     state.routing,
     state.client,
     state.onboarding,
+    state.targets?.map(target => [
+      target.name,
+      target.hostname,
+      target.isDefault,
+      target.endpoint,
+      target.protocol,
+      target.account,
+      target.username,
+      target.tenant,
+      target.tokenExpiresAt,
+      target.modelCount,
+      target.models,
+      target.availability && { status: target.availability.status, cause: target.availability.cause },
+      target.client,
+    ]),
   ])
 }
 
@@ -41,11 +88,30 @@ export function m365StatusText(state: M365DashboardState): string {
 /** Reseeds form drafts from server state; dirty drafts are left alone. */
 export function reseedM365Drafts(state: M365DashboardState): void {
   const { drafts, dirty } = app.m365
+  const list = m365TargetList(state)
+  if (list.length > 0 && !list.some(item => item.name === app.m365.selectedTarget))
+    app.m365.selectedTarget = list[0]!.name
+  else if (list.length === 0)
+    app.m365.selectedTarget = ''
+  const active = m365ActiveTarget(state)
   if (!dirty.endpoint || !state.endpoints.includes(drafts.endpoint))
-    drafts.endpoint = state.endpoint ?? state.endpoints[0] ?? ''
+    drafts.endpoint = active?.endpoint ?? state.endpoint ?? state.endpoints[0] ?? ''
   if (!dirty.hostname)
-    drafts.hostname = state.hostname ?? ''
+    drafts.hostname = active?.hostname ?? state.hostname ?? ''
+  if (!drafts.registerEndpoint || !state.endpoints.includes(drafts.registerEndpoint))
+    drafts.registerEndpoint = state.endpoint ?? state.endpoints[0] ?? ''
   drafts.registerHostname ||= 'm365.localhost'
+}
+
+export function selectM365TargetTab(name: string): void {
+  app.m365.selectedTarget = name
+  app.m365.addingTarget = false
+  app.m365.dirty.endpoint = false
+  app.m365.dirty.hostname = false
+  app.m365.drafts.account = ''
+  const view = app.m365.view
+  if (view)
+    reseedM365Drafts(view)
 }
 
 /**

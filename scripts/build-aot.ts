@@ -62,6 +62,7 @@ export function buildCompileArgs(options: {
   entrypoint: string
   outfile: string
   metadata: AotBuildMetadata
+  providerDefaultsB64?: string
 }): string[] {
   return [
     process.execPath,
@@ -73,6 +74,9 @@ export function buildCompileArgs(options: {
     `__GHC_PROXY_VERSION__=${JSON.stringify(options.metadata.version)}`,
     '--define',
     '__GHC_PROXY_BUILD_MODE__="aot"',
+    ...(options.providerDefaultsB64 !== undefined
+      ? ['--define', `__GHC_PROVIDER_DEFAULTS_B64__=${JSON.stringify(options.providerDefaultsB64)}`]
+      : []),
     '--windows-title',
     'ghc-proxy',
     '--windows-publisher',
@@ -115,11 +119,13 @@ async function buildAotExecutable(repoRoot: string): Promise<void> {
   await fs.mkdir(outDir, { recursive: true })
   const outfile = path.join(outDir, metadata.assetName)
   const checksumFile = path.join(outDir, metadata.checksumName)
+  const providerDefaultsB64 = (await fs.readFile(path.join(repoRoot, 'src', 'lib', 'provider-defaults.bin'), 'utf8')).trim()
 
   const args = buildCompileArgs({
     entrypoint: path.join(repoRoot, 'src', 'main.ts'),
     outfile,
     metadata,
+    providerDefaultsB64,
   })
 
   // Strip BUN_OPTIONS so ambient developer preload hooks cannot interfere with

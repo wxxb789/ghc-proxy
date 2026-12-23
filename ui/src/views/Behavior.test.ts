@@ -71,6 +71,7 @@ describe('behavior view', () => {
     await load(configured())
     render(Behavior)
     expect(row('Rewrites')).toHaveTextContent('gpt-4o → gpt-5.4')
+    expect(screen.getByRole('region', { name: 'Model autocorrect rules' })).toBeInTheDocument()
     expect(row('Compact routing')).toHaveTextContent('enabled · gpt-5.4-mini')
     expect(row('Family fallbacks')).toHaveTextContent('opus → claude-opus-5.5sonnet → claude-sonnet-5haiku → claude-haiku-4.5')
     expect(row('Overload fallbacks')).toHaveTextContent('claude-opus-5.5 → claude-sonnet-5')
@@ -256,4 +257,32 @@ describe('behavior view styles', () => {
     // ≤560 rows are grids: the filler would become a stray grid item.
     expect(css).toMatch(/@media \(max-width: 560px\) \{[^@]*\.effects tbody tr::after \{\s*display: none;/)
   })
+})
+it('adds and saves model autocorrect rules through PUT /dashboard/api/behavior/model-rewrites', async () => {
+  const user = userEvent.setup()
+  const savedRules: Array<{ from: string, to: string }> = []
+  vi.stubGlobal('fetch', createFakeFetch({
+    '/dashboard/api/behavior': () => behavior({
+      modelRouting: {
+        ...behavior().modelRouting,
+        rewrites: savedRules,
+      },
+    }),
+    'PUT /dashboard/api/behavior/model-rewrites': ({ body }) => {
+      const parsed = body as { modelRewrites: Array<{ from: string, to: string }> }
+      savedRules.splice(0, savedRules.length, ...parsed.modelRewrites)
+      return { schemaVersion: 1, generatedAt: '', modelRewrites: savedRules }
+    },
+  }).fetch)
+
+  await refreshSelectedView('behavior')
+  render(Behavior)
+
+  await user.click(screen.getByRole('button', { name: '+ Add rule' }))
+  await user.type(screen.getByPlaceholderText('From (e.g. claude-opus-*)'), 'claude-opus-*')
+  await user.type(screen.getByPlaceholderText('To (e.g. dev-exp-claude-opus-5.5)'), 'dev-exp-claude-opus-5.5')
+  await user.click(screen.getByRole('button', { name: 'Save rules' }))
+
+  expect(await screen.findByText('Saved. Rewrite rules apply immediately to new requests.')).toBeInTheDocument()
+  expect(savedRules).toEqual([{ from: 'claude-opus-*', to: 'dev-exp-claude-opus-5.5' }])
 })
