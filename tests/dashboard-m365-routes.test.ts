@@ -82,14 +82,32 @@ function dashboardRequest(
 }
 
 describe('M365 Dashboard provider readiness', () => {
-  test('reports the provider config path before invoking WAM', async () => {
+  test('probes Microsoft tenant via WAM and reports provider-config.json when no Microsoft tenant account is present', async () => {
     setProviderConfigForTests({})
+    setMsalBrokerLoader(async () => createTestBroker({
+      getAllAccounts: async () => [{ ...BROKER_ACCOUNT, username: 'user@contoso.com', tenantId: '11111111-1111-1111-1111-111111111111' }],
+    }))
     const app = createDashboardRoutes()
     const probe = await app.handle(dashboardRequest('/dashboard/api/m365/probe'))
     expect(probe.status).toBe(200)
-    expect(await probe.json()).toMatchObject({ brokerAvailable: false, failedStep: 'configuration', error: expect.stringContaining('provider-config.json') })
+    expect(await probe.json()).toMatchObject({ brokerAvailable: true, failedStep: 'configuration', error: expect.stringContaining('provider-config.json') })
     const state = await app.handle(dashboardRequest('/dashboard/api/m365', { method: 'GET' }))
     expect(await state.json()).toMatchObject({ endpoints: [], availability: { status: 'unavailable' }, onboarding: { status: 'unavailable' } })
+  })
+
+  test('activates built-in Microsoft provider defaults when WAM probe finds a @microsoft.com account', async () => {
+    setProviderConfigForTests({})
+    setMsalBrokerLoader(async () => createTestBroker({
+      getAllAccounts: async () => [{ ...BROKER_ACCOUNT, username: 'alice@microsoft.com', tenantId: '72f988bf-86f1-41af-91ab-2d7cd011db47' }],
+    }))
+    const app = createDashboardRoutes({ accountManager: fakeManager() })
+    const probe = await app.handle(dashboardRequest('/dashboard/api/m365/probe'))
+    expect(probe.status).toBe(200)
+    expect(await probe.json()).toMatchObject({ platformSupported: true, brokerAvailable: true, accountCount: 1 })
+    const state = await app.handle(dashboardRequest('/dashboard/api/m365', { method: 'GET' }))
+    const body = await state.json() as { endpoints: string[], onboarding: { status: string } }
+    expect(body.endpoints.length).toBeGreaterThanOrEqual(2)
+    expect(body.onboarding.status).toBe('available')
   })
 
   test('lists broker accounts for the configured application', async () => {
