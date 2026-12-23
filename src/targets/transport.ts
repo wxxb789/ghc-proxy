@@ -72,41 +72,92 @@ export interface UpstreamTransportDeps {
   readonly queue?: UpstreamRequestQueue
 }
 
+function normalizeEndpointKey(path: string): string {
+  const pathname = path.split('?', 1)[0] ?? path
+  const segments = pathname.split('/').filter(Boolean)
+  if (segments.length === 0)
+    return '/'
+  if (segments[0] === 'v1' && segments.length >= 2)
+    return `/${segments[0]}/${segments[1]}`
+  return `/${segments[0]}`
+}
+
 /**
  * Shared upstream HTTP transport owned privately by one RouteTarget.
  *
- * Encapsulates per-account concurrency queueing, capacity-only retry for
- * billed generation calls, throttle floors, SSE stream slot-release safety,
- * and terminal 529 recovery errors so no target adapter duplicates them.
+ * Encapsulates per-account, per-endpoint concurrency queueing, capacity-only
+ * retry for billed generation calls, throttle floors, SSE stream slot-release
+ * safety, and terminal 529 recovery errors so no target adapter duplicates them.
  */
 export class UpstreamTransport {
   private readonly fetchImpl: typeof fetch | undefined
-  private readonly queue: UpstreamRequestQueue
-  private readonly syncState: QueueOptionsSyncState | undefined
+  private readonly injectedQueue: UpstreamRequestQueue | undefined
+  private readonly queues = new Map<string, { queue: UpstreamRequestQueue, syncState: QueueOptionsSyncState }>()
+  private fallbackTracked: { queue: UpstreamRequestQueue, syncState: QueueOptionsSyncState } | undefined
   private readonly protocol: TransportProtocolHooks
 
   constructor(protocol: TransportProtocolHooks, deps: UpstreamTransportDeps = {}) {
     this.protocol = protocol
     this.fetchImpl = deps.fetch
     if (deps.queue) {
-      this.queue = deps.queue
-      this.syncState = undefined
+      this.injectedQueue = deps.queue
+      this.fallbackTracked = undefined
     }
     else {
-      const tracked = createTrackedAccountQueue()
-      this.queue = tracked.queue
-      this.syncState = tracked.syncState
+      this.injectedQueue = undefined
+      this.fallbackTracked = createTrackedAccountQueue()
     }
+  }
+
+  private getQueueForPath(path: string): UpstreamRequestQueue {
+    if (this.injectedQueue)
+      return this.injectedQueue
+    const key = normalizeEndpointKey(path)
+    let entry = this.queues.get(key)
+    if (!entry) {
+      entry = this.fallbackTracked ?? createTrackedAccountQueue()
+      this.fallbackTracked = undefined
+      this.queues.set(key, entry)
+    }
+    syncTrackedQueue(entry.queue, entry.syncState)
+    return entry.queue
   }
 
   syncOptions(): void {
-    if (this.syncState)
-      syncTrackedQueue(this.queue, this.syncState)
+    if (this.fallbackTracked)
+      syncTrackedQueue(this.fallbackTracked.queue, this.fallbackTracked.syncState)
+    for (const entry of this.queues.values())
+      syncTrackedQueue(entry.queue, entry.syncState)
   }
 
   snapshot(): UpstreamRequestQueueSnapshot {
+    if (this.injectedQueue)
+      return this.injectedQueue.snapshot()
     this.syncOptions()
-    return this.queue.snapshot()
+    if (this.queues.size === 0)
+      return this.fallbackTracked!.queue.snapshot()
+    let firstSnap: UpstreamRequestQueueSnapshot | undefined
+    let active = 0
+    let pending = 0
+    let accountCooldown = false
+    let modelCooldowns = 0
+    for (const entry of this.queues.values()) {
+      const snap = entry.queue.snapshot()
+      firstSnap ??= snap
+      active += snap.active
+      pending += snap.pending
+      if (snap.accountCooldown)
+        accountCooldown = true
+      modelCooldowns += snap.modelCooldowns
+    }
+    return {
+      active,
+      concurrency: firstSnap!.concurrency,
+      pending,
+      maxPending: firstSnap!.maxPending,
+      accountCooldown,
+      modelCooldowns,
+    }
   }
 
   async sendJson<T>(spec: TransportRequestSpec): Promise<T> {
@@ -179,7 +230,8 @@ export class UpstreamTransport {
       redirect: prepared.redirect,
     }
 
-    const queuedResponse = await this.queue.dispatch(
+    const queue = this.getQueueForPath(spec.path)
+    const queuedResponse = await queue.dispatch(
       dispatchSignal => (this.fetchImpl ?? globalThis.fetch)(prepared.url, { ...init, signal: dispatchSignal ?? init.signal }),
       {
         method: init.method,

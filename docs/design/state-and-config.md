@@ -201,7 +201,7 @@ interface ConfigFile {
   modelReasoningEfforts?: Record<string, ReasoningEffort> // Per-model effort defaults
 
   // Copilot upstream queue
-  upstreamQueueConcurrency?: number // Concurrent upstream occupancy (default 10)
+  upstreamQueueConcurrency?: number // Concurrent upstream occupancy per endpoint (default 32)
   upstreamQueueMaxRetries?: number // Shared retry count, 0..2 (default 1)
   upstreamRecoveryBudgetSeconds?: number // Recovery deadline, 1..120 seconds (default 60)
   upstreamQueueBaseDelaySeconds?: number // Base backoff delay (default 2)
@@ -371,7 +371,7 @@ usage), and an M365-only process cannot leave loopback.
 | `--dump-failed-payloads` / `-D` | `runtimeStore.dumpFailedPayloads` | `false` |
 | `--idle-timeout`       | (server adapter option)   | `120`          |
 | `--upstream-timeout`   | `upstreamTimeoutSeconds`  | `1800`; `0` disables |
-| `--upstream-queue-concurrency` | `upstreamQueueConcurrency` | `10`     |
+| `--upstream-queue-concurrency` | `upstreamQueueConcurrency` | `32`     |
 | `--upstream-queue-retries` | `upstreamQueueMaxRetries` | `1` (`0..2`) |
 | `--upstream-recovery-budget` | `upstreamRecoveryBudgetSeconds` | `60` (`1..120`) |
 | `--upstream-queue-base-delay` | `upstreamQueueBaseDelaySeconds` | `2` |
@@ -410,7 +410,7 @@ Priority for queue settings is CLI argument > config file > queue default; there
 
 `--upstream-queue-concurrency` accepts only an integer greater than zero. An
 invalid CLI value logs a warning and is treated as absent, so a valid
-`config.json` value can still win before the queue default of 10. The config
+`config.json` value can still win before the queue default of 32. The config
 schema applies the same positive-integer rule and drops an invalid field while
 retaining other individually valid fields.
 
