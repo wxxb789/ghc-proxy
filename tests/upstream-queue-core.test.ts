@@ -29,12 +29,12 @@ describe('parseRetryAfterMs', () => {
 })
 
 describe('UpstreamRequestQueue', () => {
-  test('default queue allows 10 concurrent upstream responses', async () => {
+  test('default queue allows 32 concurrent upstream responses', async () => {
     const queue = createDefaultUpstreamRequestQueue()
     const responses = []
     let calls = 0
 
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 32; i++) {
       responses.push(await queue.dispatch(() => {
         calls++
         return okResponse()
@@ -47,13 +47,13 @@ describe('UpstreamRequestQueue', () => {
     }, { method: 'POST', url: MESSAGES_URL })
 
     await Promise.resolve()
-    expect(calls).toBe(10)
+    expect(calls).toBe(32)
 
     responses[0]!.release()
-    const eleventh = await blocked
-    expect(calls).toBe(11)
+    const thirtyThird = await blocked
+    expect(calls).toBe(33)
 
-    eleventh.release()
+    thirtyThird.release()
     for (const response of responses.slice(1))
       response.release()
   })
@@ -121,7 +121,7 @@ describe('UpstreamRequestQueue', () => {
   })
 
   test.each([
-    { name: 'falls back to default concurrency for NaN input', concurrency: Number.NaN, count: 10 },
+    { name: 'falls back to default concurrency for NaN input', concurrency: Number.NaN, count: 32 },
     { name: 'falls back to default concurrency for Infinity input', concurrency: Number.POSITIVE_INFINITY, count: 1 },
   ])('$name', async ({ concurrency, count }) => {
     const queue = new UpstreamRequestQueue({ concurrency })
