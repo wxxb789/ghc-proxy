@@ -106,7 +106,7 @@ describe('account queue ownership', () => {
       unchangedResponse.release('unchanged-model')
       snapshot.mockRestore()
       updateOptions.mockRestore()
-      configureUpstreamRequestQueue({ concurrency: 10, maxQueueDepth: 1_000 })
+      configureUpstreamRequestQueue({ concurrency: 32, maxQueueDepth: 1_000 })
       resetAccountRuntimes()
     }
   })
@@ -134,7 +134,7 @@ describe('account queue ownership', () => {
     finally {
       updateOptions.mockRestore()
       resetAccountRuntimes()
-      configureUpstreamRequestQueue({ concurrency: 10 })
+      configureUpstreamRequestQueue({ concurrency: 32 })
     }
   })
 
@@ -161,7 +161,60 @@ describe('account queue ownership', () => {
     }
     finally {
       resetAccountRuntimes()
-      configureUpstreamRequestQueue({ concurrency: 10, maxQueueDepth: 1_000 })
+      configureUpstreamRequestQueue({ concurrency: 32, maxQueueDepth: 1_000 })
+    }
+  })
+
+  test('isolates concurrency slots across distinct upstream endpoints within the same target', async () => {
+    const messagesHold = holdModelsResponse()
+    const responsesHold = holdModelsResponse()
+    const asFetch = (dispatch: (input: string | URL | Request) => Promise<Response>) =>
+      Object.assign(dispatch, { preconnect: fetch.preconnect })
+
+    const runtime = createAccountRuntime('default', { copilotToken: 'tok' }, {
+      fetch: asFetch((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+        if (url.includes('/v1/messages'))
+          return messagesHold.fetch()
+        return responsesHold.fetch()
+      }),
+    })
+
+    try {
+      configureUpstreamRequestQueue({ concurrency: 1 })
+      publishQueueRuntimes(runtime)
+
+      // Fill the 1-slot concurrency limit on /v1/messages.
+      const messagesReq = runtime.target.ops.messages!({
+        model: 'claude-opus-5.5',
+        max_tokens: 16,
+        messages: [{ role: 'user', content: 'hi' }],
+      })
+      await messagesHold.entered
+
+      // A request to /responses must proceed concurrently without waiting for /v1/messages.
+      const responsesReq = runtime.target.ops.responses!({
+        model: 'gpt-5.4',
+        input: 'hi',
+      })
+      await responsesHold.entered
+
+      expect(runtime.target.getQueueSnapshot()).toMatchObject({
+        active: 2,
+        concurrency: 1,
+        pending: 0,
+      })
+
+      messagesHold.release('claude-opus-5.5')
+      responsesHold.release('gpt-5.4')
+      await Promise.all([messagesReq, responsesReq])
+      expect(runtime.target.getQueueSnapshot().active).toBe(0)
+    }
+    finally {
+      messagesHold.release('claude-opus-5.5')
+      responsesHold.release('gpt-5.4')
+      resetAccountRuntimes()
+      configureUpstreamRequestQueue({ concurrency: 32 })
     }
   })
 })

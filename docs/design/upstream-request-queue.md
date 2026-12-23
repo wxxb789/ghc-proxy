@@ -93,7 +93,7 @@ target attempt settles.
 
 | CLI | `config.json` | Default | Bounds/meaning |
 |---|---|---|---|
-| `--upstream-queue-concurrency` | `upstreamQueueConcurrency` | `10` | positive integer active slots |
+| `--upstream-queue-concurrency` | `upstreamQueueConcurrency` | `32` | positive integer active slots per endpoint |
 | `--upstream-queue-retries` | `upstreamQueueMaxRetries` | `1` | `0..2` retries |
 | `--upstream-recovery-budget` | `upstreamRecoveryBudgetSeconds` | `60` | `1..120` seconds |
 | `--upstream-queue-base-delay` | `upstreamQueueBaseDelaySeconds` | `2` | computed backoff base |
@@ -104,7 +104,7 @@ CLI values override the corresponding config fields for that process. Migrating 
 The concurrency CLI parser accepts only an integer greater than zero. Zero,
 negative, fractional, blank, and non-numeric values log a warning and are
 treated as absent; resolution then continues to a valid config value or the
-default of 10. `config.json` applies the same positive-integer constraint and
+default of 32. `config.json` applies the same positive-integer constraint and
 omits an invalid field while preserving other individually valid fields. The
 queue's programmatic constructor/update boundary additionally normalizes direct
 numeric inputs to at least one active slot.

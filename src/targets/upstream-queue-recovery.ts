@@ -88,7 +88,7 @@ export interface QueuedUpstreamResponse {
 }
 
 export const DEFAULT_UPSTREAM_QUEUE_OPTIONS: UpstreamRequestQueueOptions = {
-  concurrency: 10,
+  concurrency: 32,
   maxRetries: DEFAULT_UPSTREAM_QUEUE_MAX_RETRIES,
   baseDelayMs: 2_000,
   maxDelayMs: 60_000,
