@@ -13,6 +13,7 @@ import type { AccountRuntime } from '~/state/account-runtime'
 import type { AuthStore } from '~/state/auth'
 
 import { acquireM365Credential, isM365CatalogAccessDenied, markM365Unavailable } from '~/clients/m365-credential'
+import { RESERVED_M365_TARGET } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
 import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
 import { createAccountRuntime, setTargetAvailability } from '~/state/account-runtime'
@@ -36,7 +37,10 @@ export function createTargetRuntime(
 ): AccountRuntime {
   if (kind === 'm365') {
     const { auth = {} } = options
-    const saved = getCachedConfig().m365
+    const config = getCachedConfig()
+    const saved = name === RESERVED_M365_TARGET
+      ? config.m365
+      : (config.m365Targets?.[name] ?? config.m365)
     return createAccountRuntime(name, {
       ...auth,
       upstream: 'm365',

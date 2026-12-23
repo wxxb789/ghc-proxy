@@ -1,5 +1,5 @@
 <script lang='ts'>
-  import type { M365DashboardState, MscAccount } from '@contract'
+  import type { M365TargetSummary, MscAccount } from '@contract'
   import CodeBlock from '../../components/CodeBlock.svelte'
   import Icon from '../../components/Icon.svelte'
   import Lamp from '../../components/Lamp.svelte'
@@ -22,13 +22,15 @@
     selectM365Account,
     signInM365,
   } from '../../lib/m365-actions.svelte.ts'
-  import { m365StatusText, probeM365 } from '../../lib/m365-load.svelte.ts'
+  import { m365ActiveTarget, m365StatusText, m365TargetList, probeM365, selectM365TargetTab } from '../../lib/m365-load.svelte.ts'
   import { buildHash } from '../../lib/router.svelte.ts'
   import { app } from '../../lib/store.svelte.ts'
 
   const m365 = app.m365
   const busy = app.busy
   const view = $derived(m365.view)
+  const targets = $derived(m365TargetList(view))
+  const active = $derived(m365ActiveTarget(view))
   const onboarding = $derived(m365OnboardingAvailable())
   const locked = $derived(!onboarding || busy.m365Target)
   const endpoints = $derived(view?.endpoints ?? [])
@@ -36,15 +38,21 @@
   const registerAccount = $derived(m365RegisterAccount())
   const candidates = $derived(m365AccountCandidates())
   const selectedAccount = $derived(m365SelectedAccount(candidates))
-  const signInBlocked = $derived(!view?.endpoint || (!!m365.probe && (!m365.probe.platformSupported || !m365.probe.brokerAvailable)))
-  const unavailable = $derived(view?.availability?.status === 'unavailable')
+  const signInBlocked = $derived(!(active?.endpoint ?? view?.endpoint) || (!!m365.probe && (!m365.probe.platformSupported || !m365.probe.brokerAvailable)))
+  const unavailable = $derived((active?.availability ?? view?.availability)?.status === 'unavailable')
   const routing = $derived(view?.routing ?? [])
-  const removeReason = $derived(routing.length <= 1
-    ? 'The M365 target is the only target and cannot be removed.'
-    : routing.some(row => row.kind === 'm365' && row.isDefault) ? 'Choose another default target before removing the M365 target.' : null)
+  const removeReason = $derived.by(() => {
+    if (!active)
+      return null
+    if (routing.length <= 1)
+      return 'The M365 target is the only target and cannot be removed.'
+    if (routing.some(row => row.target === active.name && row.isDefault))
+      return 'Choose another default target before removing the M365 target.'
+    return null
+  })
   const statusResting = $derived(!!view && !m365.statusIsError && (view.registered || onboarding) && m365.status === m365StatusText(view))
 
-  function summaryParts(state: M365DashboardState): string[] {
+  function summaryParts(state: M365TargetSummary): string[] {
     const parts: string[] = []
     if (state.username)
       parts.push(state.username)
@@ -73,8 +81,8 @@
 
 <Panel title='M365 Copilot target' id='m365-panel' headingId='m365-h'>
   {#snippet meta()}
-    {#if view?.registered}
-      <Tag value={view.availability?.status ?? 'unknown'} domain='availability' />
+    {#if active}
+      <Tag value={active.availability?.status ?? 'unknown'} domain='availability' />
     {:else if view}
       <Tag value={onboarding ? 'not added' : 'unavailable'} tone='hollow' />
     {/if}
@@ -85,13 +93,48 @@
        role='status' aria-live='polite'>{m365.status}</p>
 
     {#if view}
+      {#if view.registered && onboarding}
+        <div class='m365-target-bar' role='tablist' aria-label='M365 targets'>
+          {#each targets as item (item.name)}
+            <button
+              type='button'
+              role='tab'
+              class={['btn sm', !m365.addingTarget && active?.name === item.name ? 'primary' : 'secondary']}
+              aria-selected={!m365.addingTarget && active?.name === item.name}
+              onclick={() => selectM365TargetTab(item.name)}
+            >
+              <span class='mono'>{item.name}</span>
+              <span class='muted'>({item.hostname})</span>
+            </button>
+          {/each}
+          <button
+            id='m365-add-another'
+            type='button'
+            class={['btn sm', m365.addingTarget ? 'primary' : 'ghost']}
+            aria-pressed={m365.addingTarget}
+            onclick={() => {
+              m365.addingTarget = !m365.addingTarget
+              if (m365.addingTarget) {
+                m365.drafts.registerTarget ||= `m365-${targets.length + 1}`
+                m365.drafts.registerHostname = `${m365.drafts.registerTarget}.localhost`
+                m365.drafts.registerEndpoint ||= endpoints[0] ?? ''
+                if (!brokerAccounts.length && !busy.m365Probe)
+                  void probeM365()
+              }
+            }}
+          >
+            {m365.addingTarget ? 'Cancel new target' : '+ Add M365 target'}
+          </button>
+        </div>
+      {/if}
+
       <div class='m365-cols'>
         <div class='stack'>
-          {#if view.registered}
+          {#if view.registered && active && !m365.addingTarget}
             <div id='m365-active' class='stack'>
-              <p id='m365-summary' class='mono'>{summaryParts(view).join(' · ')}</p>
+              <p id='m365-summary' class='mono'>{summaryParts(active).join(' · ')}</p>
               {#if unavailable}
-                <div class='callout tone-bad'><Icon name='x' /><p class='callout-text'>{view.availability?.cause || 'The target is unavailable.'}</p></div>
+                <div class='callout tone-bad'><Icon name='x' /><p class='callout-text'>{active.availability?.cause || 'The target is unavailable.'}</p></div>
               {/if}
 
               <form id='m365-form' class='m365-form' onsubmit={submit(selectM365Account)}>
@@ -133,21 +176,58 @@
                 </div>
               {/if}
 
-              {#if view.models.length}
+              {#if active.models.length}
                 <div>
                   <h3 class='label'>Models</h3>
                   <!-- Index keys: the gateway catalog does not guarantee unique ids. -->
-                  <p id='m365-models' class='m365-models'>{#each view.models as id, index (index)}<Tag kind='mono' value={id} />{/each}</p>
-                  <a class='hint' href={buildHash('models', { target: 'm365' })}>View details in Models</a>
+                  <p id='m365-models' class='m365-models'>{#each active.models as id, index (index)}<Tag kind='mono' value={id} />{/each}</p>
+                  <a class='hint' href={buildHash('models', { target: active.name })}>View details in Models</a>
                 </div>
               {/if}
 
               <div>
                 <h3 class='label'>Client environment</h3>
                 <CodeBlock id='m365-client' label='Client environment'
-                           text={`ANTHROPIC_BASE_URL=${view.client?.baseUrl ?? ''}\nANTHROPIC_AUTH_TOKEN=dummy-token\nANTHROPIC_MODEL=${view.client?.model ?? ''}`} />
-                <p class='hint'>{view.protocol === 'sbt' ? 'SBT serves Anthropic Messages (/v1/messages).' : 'Loki serves Anthropic Messages (/v1/messages) and OpenAI Responses (/v1/responses).'}</p>
+                           text={`ANTHROPIC_BASE_URL=${active.client?.baseUrl ?? ''}\nANTHROPIC_AUTH_TOKEN=dummy-token\nANTHROPIC_MODEL=${active.client?.model ?? ''}`} />
+                <p class='hint'>{active.protocol === 'sbt' ? 'SBT serves Anthropic Messages (/v1/messages).' : 'Loki serves Anthropic Messages (/v1/messages) and OpenAI Responses (/v1/responses).'}</p>
               </div>
+            </div>
+          {:else if view.registered && m365.addingTarget}
+            <div id='m365-add-target-panel' class='stack'>
+              <p class='hint'>Add another M365 target with its own account, upstream endpoint, and dedicated hostname so multiple endpoints can be used simultaneously.</p>
+              <form id='m365-register-form' class='m365-form' onsubmit={submit(registerM365)}>
+                <label class='field'>Target name
+                  <input id='m365-register-target' type='text' maxlength='64' required autocomplete='off' class='mono' placeholder='m365-sbt'
+                         value={m365.drafts.registerTarget} oninput={(event) => {
+                           const name = event.currentTarget.value
+                           m365.drafts.registerTarget = name
+                           m365.drafts.registerHostname = name.trim() ? `${name.trim()}.localhost` : ''
+                         }}>
+                </label>
+                <label class='field'>Hostname
+                  <input id='m365-register-hostname' type='text' maxlength='253' required autocomplete='off' class='mono'
+                         value={m365.drafts.registerHostname} oninput={event => m365.drafts.registerHostname = event.currentTarget.value}>
+                </label>
+                <label class='field'>Upstream endpoint
+                  <span class='select'>
+                    <select id='m365-register-endpoint' class='mono' required
+                            {@attach selectValue(m365.drafts.registerEndpoint, endpoints)} onchange={event => m365.drafts.registerEndpoint = event.currentTarget.value}>
+                      {#each endpoints as endpoint (endpoint)}<option value={endpoint} title={endpoint}>{endpoint}</option>{/each}
+                    </select>
+                  </span>
+                </label>
+                <label class='field'>Broker account
+                  <span class='select'>
+                    <select id='m365-register-account' title={registerAccount}
+                            {@attach selectValue(registerAccount, brokerAccounts)} onchange={event => m365.drafts.registerAccount = event.currentTarget.value}>
+                      {#if !brokerAccounts.length}<option value=''>Default broker account</option>{/if}
+                      {@render accountOptions(brokerAccounts)}
+                    </select>
+                  </span>
+                </label>
+                <button id='m365-register' type='submit' class='btn primary' aria-busy={m365TargetAction.current === 'register' || undefined} disabled={locked || !m365.drafts.registerEndpoint}>Add M365 target</button>
+                <button type='button' class='btn secondary' aria-busy={busy.m365Probe || undefined} disabled={busy.m365Probe || busy.m365Target} onclick={probeM365}>Refresh broker accounts</button>
+              </form>
             </div>
           {:else}
             <ol id='m365-absent' class='steps stack'>
@@ -228,10 +308,10 @@
           </div>
         </div>
       </div>
-      {#if view.registered}
+      {#if view.registered && active && !m365.addingTarget}
         <div class='danger-zone'>
-          <ReasonButton class='danger' reason={removeReason} busy={app.accountBusy.m365 === 'remove'}
-                        onclick={() => void removeTarget({ name: 'm365', hostname: view.hostname ?? '' })}>Remove M365 target</ReasonButton>
+          <ReasonButton class='danger' reason={removeReason} busy={app.accountBusy[active.name] === 'remove'}
+                        onclick={() => void removeTarget({ name: active.name, hostname: active.hostname ?? '' })}>Remove M365 target</ReasonButton>
         </div>
       {/if}
     {/if}
@@ -240,6 +320,7 @@
 
 <style>
   .m365 { display: grid; gap: var(--s-4); container-type: inline-size; }
+  .m365-target-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding-bottom: var(--s-2); border-bottom: 1px solid var(--line); }
   .m365-cols { display: grid; gap: var(--s-6); }
   /* Panel ≥760 px = this container + border (2 × 1px) + panel-body padding (2 × --s-4); ≤900 always stacks (Target first). */
   @container (min-width: 726px) {

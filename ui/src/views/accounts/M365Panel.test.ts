@@ -52,7 +52,9 @@ beforeEach(() => {
     readiness: [],
     status: '',
     statusIsError: false,
-    drafts: { endpoint: '', hostname: '', registerHostname: '', registerAccount: '', account: '', signInUpn: '' },
+    selectedTarget: '',
+    addingTarget: false,
+    drafts: { endpoint: '', hostname: '', registerTarget: '', registerHostname: '', registerAccount: '', registerEndpoint: '', account: '', signInUpn: '' },
     dirty: { endpoint: false, hostname: false },
   })
   Object.assign(m365EndpointStatus, { text: '', tone: '' })

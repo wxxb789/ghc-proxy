@@ -6,7 +6,7 @@
  * dashboard is opened on a GitHub hostname. Broker listing is an explicit
  * probe action rather than part of the read path, so Live polling never calls WAM.
  */
-import type { M365DashboardState, M365ProbeResponse, M365RoutingRow } from './contract'
+import type { M365DashboardState, M365ProbeResponse, M365RoutingRow, M365TargetSummary } from './contract'
 import type { RoutedAccountDescriptor } from '~/accounts/descriptor'
 import type { AccountManagementSnapshot } from '~/accounts/manager'
 
@@ -15,7 +15,13 @@ import process from 'node:process'
 import { listMscAccounts, MscAuthError } from '~/clients/msc-auth'
 import { RESERVED_M365_TARGET } from '~/lib/account-routing'
 import { getCachedConfig } from '~/lib/config'
-import { getM365ProviderEndpoints, resolveM365ProviderEndpoint } from '~/lib/provider-config'
+import {
+  activateBuiltInMicrosoftProviderDefaults,
+  getBuiltInMicrosoftProbeConfig,
+  getM365ProviderEndpoints,
+  isMicrosoftTenantIdentity,
+  resolveM365ProviderEndpoint,
+} from '~/lib/provider-config'
 import { getRoutingTargets, getTargetAvailability } from '~/state/account-runtime'
 import { MESSAGES_ENDPOINT } from '~/state/model-cache'
 
@@ -47,9 +53,60 @@ function getTargets(manager?: M365AccountSnapshotSource) {
   return manager ? manager.getAccountSnapshot().accounts : getRoutingTargets()
 }
 
-export function getM365DashboardEndpoint(manager?: M365AccountSnapshotSource) {
-  const target = getTargets(manager).find(account => account.name === RESERVED_M365_TARGET)
+export function getM365DashboardEndpoint(
+  manager?: M365AccountSnapshotSource,
+  selectedEndpoint?: string,
+) {
+  if (selectedEndpoint)
+    return resolveM365ProviderEndpoint(selectedEndpoint)
+  const targets = getTargets(manager)
+  const target = targets.find(account => account.name === RESERVED_M365_TARGET)
+    ?? targets.find(account => account.runtime.auth.upstream === 'm365')
   return resolveM365ProviderEndpoint(target ? target.runtime.auth.m365Endpoint : getCachedConfig().m365?.endpoint)
+}
+
+function projectM365Target(
+  target: RoutedAccountDescriptor,
+  serverPort: number | undefined,
+): M365TargetSummary {
+  let endpoint: string | undefined
+  let protocol: M365TargetSummary['protocol']
+  let configFailure: M365TargetSummary['availability']
+  try {
+    const config = resolveM365ProviderEndpoint(target.runtime.auth.m365Endpoint)
+    endpoint = config.endpoint
+    protocol = config.protocol
+  }
+  catch (error) {
+    configFailure = { status: 'unavailable', cause: (error as Error).message }
+  }
+
+  const modelIds = target.runtime.models.getModelIds()
+  const clientModel = target.runtime.models.getModels()?.data.find(model => model.supported_endpoints?.includes(MESSAGES_ENDPOINT))?.id
+  const savedAccount = target.name === RESERVED_M365_TARGET
+    ? getCachedConfig().m365?.account
+    : getCachedConfig().m365Targets?.[target.name]?.account
+
+  return {
+    name: target.name,
+    hostname: target.hostname,
+    isDefault: target.isDefault,
+    endpoint,
+    protocol,
+    account: target.runtime.auth.mscAuthAccount ?? savedAccount,
+    username: target.runtime.auth.mscAuthUsername ?? target.runtime.auth.mscAuthUpn,
+    tenant: target.runtime.auth.mscAuthTenant,
+    tokenExpiresAt: target.runtime.auth.copilotTokenExpiresAt
+      ? new Date(target.runtime.auth.copilotTokenExpiresAt).toISOString()
+      : undefined,
+    modelCount: modelIds.length,
+    models: modelIds,
+    availability: configFailure ?? getTargetAvailability(target.runtime),
+    client: {
+      baseUrl: baseUrlFor(target.hostname, serverPort),
+      model: clientModel ?? modelIds[0] ?? 'claude-opus-5.5',
+    },
+  }
 }
 
 export function getM365DashboardState(
@@ -67,8 +124,10 @@ export function getM365DashboardState(
   // the process-wide routing table is.
   const targets = getTargets(manager)
   const routing = routingRows(targets)
-  const target = targets.find(account => account.name === RESERVED_M365_TARGET)
-  const selected = target ? target.runtime.auth.m365Endpoint : getCachedConfig().m365?.endpoint
+  const m365Descriptors = targets.filter(account => account.runtime.auth.upstream === 'm365')
+  const primaryTarget = m365Descriptors.find(account => account.name === RESERVED_M365_TARGET)
+    ?? m365Descriptors[0]
+  const selected = primaryTarget ? primaryTarget.runtime.auth.m365Endpoint : getCachedConfig().m365?.endpoint
   const endpoints = getM365ProviderEndpoints().map(config => config.endpoint)
   let endpoint: string | undefined
   let protocol: M365DashboardState['protocol']
@@ -81,11 +140,13 @@ export function getM365DashboardState(
   catch (error) {
     const cause = (error as Error).message
     configFailure = { status: 'unavailable', cause }
-    if (!endpoints.length)
+    if (!endpoints.length && !getBuiltInMicrosoftProbeConfig())
       onboarding = { status: 'unavailable', reason: cause }
   }
 
-  if (!target) {
+  const projectedTargets = m365Descriptors.map(descriptor => projectM365Target(descriptor, options.serverPort))
+
+  if (!primaryTarget) {
     return {
       registered: false,
       endpoint,
@@ -96,53 +157,69 @@ export function getM365DashboardState(
       availability: configFailure,
       routing,
       onboarding,
+      targets: [],
     }
   }
 
-  const modelIds = target.runtime.models.getModelIds()
-  // The snippet configures an Anthropic client, so it names a native Messages
-  // model even when the gateway lists a Responses model first.
-  const clientModel = target.runtime.models.getModels()?.data.find(model => model.supported_endpoints?.includes(MESSAGES_ENDPOINT))?.id
+  const primary = projectedTargets.find(item => item.name === primaryTarget.name) ?? projectedTargets[0]!
   return {
     registered: true,
-    endpoint,
-    protocol,
+    endpoint: primary.endpoint ?? endpoint,
+    protocol: primary.protocol ?? protocol,
     endpoints,
-    hostname: target.hostname,
-    account: target.runtime.auth.mscAuthAccount ?? getCachedConfig().m365?.account,
-    username: target.runtime.auth.mscAuthUsername ?? target.runtime.auth.mscAuthUpn,
-    tenant: target.runtime.auth.mscAuthTenant,
-    tokenExpiresAt: target.runtime.auth.copilotTokenExpiresAt
-      ? new Date(target.runtime.auth.copilotTokenExpiresAt).toISOString()
-      : undefined,
-    modelCount: modelIds.length,
-    models: modelIds,
-    availability: configFailure ?? getTargetAvailability(target.runtime),
+    hostname: primary.hostname,
+    account: primary.account,
+    username: primary.username,
+    tenant: primary.tenant,
+    tokenExpiresAt: primary.tokenExpiresAt,
+    modelCount: primary.modelCount,
+    models: primary.models,
+    availability: primary.availability ?? configFailure,
     routing,
-    client: {
-      baseUrl: baseUrlFor(target.hostname, options.serverPort),
-      model: clientModel ?? modelIds[0] ?? 'claude-opus-5.5',
-    },
+    client: primary.client,
     onboarding,
+    targets: projectedTargets,
   }
 }
 
 export async function probeM365Readiness(manager?: M365AccountSnapshotSource): Promise<M365Readiness> {
-  let endpoint
+  let brokerConfig: { clientId: string, tenantId: string } | undefined
+  let configError: string | undefined
   try {
-    endpoint = getM365DashboardEndpoint(manager)
+    brokerConfig = getM365DashboardEndpoint(manager)
   }
   catch (error) {
+    configError = (error as Error).message.slice(0, 400)
+    brokerConfig = getBuiltInMicrosoftProbeConfig()
+  }
+  if (!brokerConfig) {
     return {
       platformSupported: process.platform === 'win32',
       brokerAvailable: false,
       failedStep: 'configuration',
-      error: (error as Error).message.slice(0, 400),
+      error: configError ?? 'M365 provider is not configured.',
     }
   }
 
   try {
-    const accounts = await listMscAccounts(endpoint)
+    const accounts = await listMscAccounts(brokerConfig)
+    if (accounts.some(account => isMicrosoftTenantIdentity({
+      upn: account.upn,
+      account: account.homeAccountId,
+      tenantId: account.tenantId,
+    }))) {
+      activateBuiltInMicrosoftProviderDefaults()
+    }
+    else if (configError) {
+      return {
+        platformSupported: true,
+        brokerAvailable: true,
+        failedStep: 'configuration',
+        error: configError,
+        accountCount: accounts.length,
+        accounts,
+      }
+    }
     return {
       platformSupported: true,
       brokerAvailable: true,

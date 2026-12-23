@@ -149,7 +149,15 @@ function cloneCompiledRouting(routing: CompiledAccountRouting): CompiledAccountR
 }
 
 function githubAccountNamesOf(runtimes: Map<string, AccountRuntime>): string[] {
-  return Array.from(runtimes.keys()).filter(name => name !== RESERVED_M365_TARGET)
+  return Array.from(runtimes.values())
+    .filter(runtime => runtime.auth.upstream !== 'm365')
+    .map(runtime => runtime.name)
+}
+
+function m365TargetNamesOf(runtimes: Map<string, AccountRuntime>): string[] {
+  return Array.from(runtimes.values())
+    .filter(runtime => runtime.auth.upstream === 'm365')
+    .map(runtime => runtime.name)
 }
 
 export class AccountManager {
@@ -231,7 +239,11 @@ export class AccountManager {
         defaultAccount: this.routing.defaultAccount,
         hostnames: { [hostname]: this.routing.defaultAccount },
       }
-      const nextRouting = compileAccountRouting(nextConfig, githubAccountNamesOf(this.runtimes))
+      const nextRouting = compileAccountRouting(
+        nextConfig,
+        githubAccountNamesOf(this.runtimes),
+        m365TargetNamesOf(this.runtimes),
+      )
       // The legacy table was never saved, so this change has no previous one.
       await this.commitTable(
         { routing: nextRouting, runtimes: this.runtimes },
@@ -290,7 +302,11 @@ export class AccountManager {
         ...this.routing,
         defaultAccount: accountName,
       })
-      const nextRouting = compileAccountRouting(nextConfig, githubAccountNamesOf(this.runtimes))
+      const nextRouting = compileAccountRouting(
+        nextConfig,
+        githubAccountNamesOf(this.runtimes),
+        m365TargetNamesOf(this.runtimes),
+      )
       const update = { previous: routingConfig(this.routing), next: nextConfig }
       await this.commitTable(
         { routing: nextRouting, runtimes: this.runtimes },
@@ -304,8 +320,8 @@ export class AccountManager {
   async removeAccount(rawAccountName: string): Promise<void> {
     this.assertRunning()
     const accountName = parseAccountName(rawAccountName)
-    if (accountName === RESERVED_M365_TARGET) {
-      await this.removeM365Target()
+    if (accountName === RESERVED_M365_TARGET || this.runtimes.get(accountName)?.auth.upstream === 'm365') {
+      await this.removeM365Target(accountName)
       return
     }
     await this.runMutation(async () => {
@@ -338,7 +354,11 @@ export class AccountManager {
       }
       const nextRuntimes = new Map(this.runtimes)
       nextRuntimes.delete(accountName)
-      const nextRouting = compileAccountRouting(nextConfig, githubAccountNamesOf(nextRuntimes))
+      const nextRouting = compileAccountRouting(
+        nextConfig,
+        githubAccountNamesOf(nextRuntimes),
+        m365TargetNamesOf(nextRuntimes),
+      )
       await this.commitTable(
         { routing: nextRouting, runtimes: nextRuntimes },
         applyRuntime => this.dependencies.persistence.removeAccount(
@@ -366,32 +386,51 @@ export class AccountManager {
     this.assertRunning()
     const parsedInput = parseM365TargetInput(input)
     await this.runMutation(async () => {
-      if (this.runtimes.has(RESERVED_M365_TARGET)) {
-        throw new AccountManagementError('The M365 target is already registered.', 409)
+      const targetName = parsedInput.target ?? RESERVED_M365_TARGET
+      if (this.runtimes.has(targetName) || this.knownAccountNames.has(targetName) || this.reservedAccountNames.has(targetName)) {
+        throw new AccountManagementError(
+          targetName === RESERVED_M365_TARGET
+            ? 'The M365 target is already registered.'
+            : `Target ${JSON.stringify(targetName)} is already registered.`,
+          409,
+        )
       }
       const persist = this.requireM365Persistence()
       const current = routingConfig(this.routing)
-      const hostname = parsedInput.hostname ?? M365_DEFAULT_HOSTNAME
-      this.assertHostnameAvailable(hostname, RESERVED_M365_TARGET)
+      const hostname = parsedInput.hostname ?? (
+        targetName === RESERVED_M365_TARGET
+          ? M365_DEFAULT_HOSTNAME
+          : `${targetName}.${current.baseHostname}`
+      )
+      this.assertHostnameAvailable(hostname, targetName)
       // Precedence: explicit Dashboard account > --msc-auth-account > saved account unless cleared (`null`).
       const account = parsedInput.account || this.authDefaults.mscAuthAccount
-        || (parsedInput.account === undefined ? getCachedConfig().m365?.account : undefined)
+        || (parsedInput.account === undefined
+          ? (targetName === RESERVED_M365_TARGET
+              ? getCachedConfig().m365?.account
+              : getCachedConfig().m365Targets?.[targetName]?.account)
+          : undefined)
       const nextConfig: AccountRoutingConfig = {
         ...current,
-        hostnames: { ...current.hostnames, [hostname]: RESERVED_M365_TARGET },
+        hostnames: { ...current.hostnames, [hostname]: targetName },
       }
-      const nextRouting = compileAccountRouting(nextConfig, githubAccountNamesOf(this.runtimes))
-      const runtime = createTargetRuntime(RESERVED_M365_TARGET, 'm365', {
+      const runtime = createTargetRuntime(targetName, 'm365', {
         m365Endpoint: parsedInput.endpoint,
         mscAuthAccount: account,
         auth: this.authDefaults,
       })
       const nextRuntimes = new Map(this.runtimes)
-      nextRuntimes.set(RESERVED_M365_TARGET, runtime)
+      nextRuntimes.set(targetName, runtime)
+      const nextRouting = compileAccountRouting(
+        nextConfig,
+        githubAccountNamesOf(nextRuntimes),
+        m365TargetNamesOf(nextRuntimes),
+      )
 
       await this.commitTable(
         { routing: nextRouting, runtimes: nextRuntimes },
         applyRuntime => persist({
+          target: targetName,
           routing: { previous: current, next: nextConfig },
           account: parsedInput.account,
           endpoint: parsedInput.endpoint,
@@ -406,11 +445,13 @@ export class AccountManager {
   }
 
   /** Removes the M365 target; in-flight requests finish on the old runtime. */
-  async removeM365Target(): Promise<void> {
+  async removeM365Target(rawTargetName = RESERVED_M365_TARGET): Promise<void> {
     this.assertRunning()
+    const targetName = parseAccountName(rawTargetName)
     await this.runMutation(async () => {
       this.assertRunning()
-      if (!this.runtimes.has(RESERVED_M365_TARGET)) {
+      const existing = this.runtimes.get(targetName)
+      if (!existing || existing.auth.upstream !== 'm365') {
         throw new AccountManagementError('The M365 target is not registered.', 404)
       }
       if (this.runtimes.size === 1) {
@@ -419,7 +460,7 @@ export class AccountManager {
           409,
         )
       }
-      if (this.routing.defaultAccount === RESERVED_M365_TARGET) {
+      if (this.routing.defaultAccount === targetName) {
         throw new AccountManagementError(
           'Choose another default target before removing the M365 target.',
           409,
@@ -429,16 +470,24 @@ export class AccountManager {
 
       const current = routingConfig(this.routing)
       const hostnames = Object.fromEntries(
-        Object.entries(current.hostnames).filter(([, target]) => target !== RESERVED_M365_TARGET),
+        Object.entries(current.hostnames).filter(([, target]) => target !== targetName),
       )
       const nextConfig: AccountRoutingConfig = { ...current, hostnames }
       const nextRuntimes = new Map(this.runtimes)
-      nextRuntimes.delete(RESERVED_M365_TARGET)
-      const nextRouting = compileAccountRouting(nextConfig, githubAccountNamesOf(nextRuntimes))
+      nextRuntimes.delete(targetName)
+      const nextRouting = compileAccountRouting(
+        nextConfig,
+        githubAccountNamesOf(nextRuntimes),
+        m365TargetNamesOf(nextRuntimes),
+      )
 
       await this.commitTable(
         { routing: nextRouting, runtimes: nextRuntimes },
-        applyRuntime => persist({ routing: { previous: current, next: nextConfig } }, applyRuntime),
+        applyRuntime => persist({
+          target: targetName,
+          removeTarget: targetName !== RESERVED_M365_TARGET,
+          routing: { previous: current, next: nextConfig },
+        }, applyRuntime),
         { publish: 'after-commit', failureMessage: 'Could not remove the M365 target.' },
       )
     })
@@ -450,17 +499,22 @@ export class AccountManager {
     this.assertRunning()
     const parsedInput = parseM365TargetInput(input)
     await this.runMutation(async () => {
-      const currentRuntime = this.runtimes.get(RESERVED_M365_TARGET)
+      const targetName = parsedInput.target ?? RESERVED_M365_TARGET
+      const currentRuntime = this.runtimes.get(targetName)
       const persist = this.requireM365Persistence()
       if (!currentRuntime) {
         if (parsedInput.account !== undefined || parsedInput.hostname !== undefined
-          || parsedInput.endpoint === undefined) {
+          || parsedInput.endpoint === undefined || targetName !== RESERVED_M365_TARGET) {
           throw new AccountManagementError('The M365 target is not registered.', 404)
         }
         await persistOrFail('Could not update the M365 target.', () => persist({
+          target: targetName,
           endpoint: parsedInput.endpoint,
         }, () => {}))
         return
+      }
+      if (currentRuntime.auth.upstream !== 'm365') {
+        throw new AccountManagementError(`Target ${JSON.stringify(targetName)} is not an M365 target.`, 400)
       }
 
       const current = routingConfig(this.routing)
@@ -469,33 +523,38 @@ export class AccountManager {
         : parsedInput.account || this.authDefaults.mscAuthAccount
       const endpoint = parsedInput.endpoint ?? currentRuntime.auth.m365Endpoint
       const hostname = parsedInput.hostname === undefined
-        ? dedicatedHostnamesByAccount(this.routing).get(RESERVED_M365_TARGET)!
+        ? dedicatedHostnamesByAccount(this.routing).get(targetName)!
         : parsedInput.hostname
-      this.assertHostnameAvailable(hostname, RESERVED_M365_TARGET)
+      this.assertHostnameAvailable(hostname, targetName)
       const hostnames = Object.fromEntries(
-        Object.entries(current.hostnames).filter(([, target]) => target !== RESERVED_M365_TARGET),
+        Object.entries(current.hostnames).filter(([, target]) => target !== targetName),
       )
       const nextConfig: AccountRoutingConfig = {
         ...current,
-        hostnames: { ...hostnames, [hostname]: RESERVED_M365_TARGET },
+        hostnames: { ...hostnames, [hostname]: targetName },
       }
       const accountChanged = (parsedInput.account !== undefined)
         && account !== currentRuntime.auth.mscAuthAccount
       const runtimeChanged = accountChanged || endpoint !== currentRuntime.auth.m365Endpoint
       const runtime = runtimeChanged
-        ? createTargetRuntime(RESERVED_M365_TARGET, 'm365', {
+        ? createTargetRuntime(targetName, 'm365', {
             m365Endpoint: endpoint,
             mscAuthAccount: account,
             auth: this.authDefaults,
           })
         : currentRuntime
       const nextRuntimes = new Map(this.runtimes)
-      nextRuntimes.set(RESERVED_M365_TARGET, runtime)
-      const nextRouting = compileAccountRouting(nextConfig, githubAccountNamesOf(nextRuntimes))
+      nextRuntimes.set(targetName, runtime)
+      const nextRouting = compileAccountRouting(
+        nextConfig,
+        githubAccountNamesOf(nextRuntimes),
+        m365TargetNamesOf(nextRuntimes),
+      )
 
       await this.commitTable(
         { routing: nextRouting, runtimes: nextRuntimes },
         applyRuntime => persist({
+          target: targetName,
           routing: { previous: current, next: nextConfig },
           account: parsedInput.account,
           endpoint: parsedInput.endpoint,
@@ -583,7 +642,7 @@ export class AccountManager {
         400,
       )
     }
-    if (this.knownAccountNames.has(accountName) || this.reservedAccountNames.has(accountName)) {
+    if (this.knownAccountNames.has(accountName) || this.reservedAccountNames.has(accountName) || this.runtimes.has(accountName)) {
       throw new AccountManagementError(
         `Account ${JSON.stringify(accountName)} already exists or is being authenticated.`,
         409,
@@ -670,7 +729,11 @@ export class AccountManager {
         const previousConfig = routingConfig(this.routing)
         const nextConfig = routingConfig(this.routing)
         nextConfig.hostnames[session.hostname] = session.accountName
-        const nextRouting = compileAccountRouting(nextConfig, githubAccountNamesOf(nextRuntimes))
+        const nextRouting = compileAccountRouting(
+          nextConfig,
+          githubAccountNamesOf(nextRuntimes),
+          m365TargetNamesOf(nextRuntimes),
+        )
         try {
           await this.commitTable(
             { routing: nextRouting, runtimes: nextRuntimes },

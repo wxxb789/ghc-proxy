@@ -7,6 +7,7 @@
   import ViewHeader from '../components/ViewHeader.svelte'
   import { formatNumber } from '../lib/format.ts'
   import { app, effectsBaseline, faults } from '../lib/store.svelte.ts'
+  import ModelRewritesPanel from './behavior/ModelRewritesPanel.svelte'
   import { parameterRows, routingRows } from './behavior/rows.ts'
 
   // Spec §5.5. Structured kv values; `Raw JSON` restores the legacy compactJson strings.
@@ -75,6 +76,8 @@
   {@render kvPanel('Model routing', 'routing', routingRows)}
   {@render kvPanel('Parameters and context', 'params', parameterRows)}
 </div>
+
+<ModelRewritesPanel />
 
 <Panel title='Effects since startup' id='effects' flush>
   {#snippet meta()}

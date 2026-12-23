@@ -457,9 +457,11 @@ async function setupRoutedAccounts(
   }
 
   const credentials = await readGitHubCredentials()
+  const m365TargetsConfig = getCachedConfig().m365Targets ?? {}
   const compiled = compileAccountRouting(
     routingConfig,
     credentials ? Object.keys(credentials.accounts) : [],
+    Object.keys(m365TargetsConfig),
   )
   const targetNames = Array.from(compiled.kinds.keys())
   const githubTargets = targetNames.filter(name => compiled.kinds.get(name) === 'github')
@@ -469,8 +471,12 @@ async function setupRoutedAccounts(
 
   const runtimes = targetNames.map((accountName) => {
     if (compiled.kinds.get(accountName) === 'm365') {
+      const targetConfig = accountName === RESERVED_M365_TARGET
+        ? getCachedConfig().m365
+        : m365TargetsConfig[accountName]
       return createTargetRuntime(accountName, 'm365', {
-        mscAuthAccount: options.mscAuthAccount ?? getCachedConfig().m365?.account,
+        m365Endpoint: targetConfig?.endpoint,
+        mscAuthAccount: options.mscAuthAccount ?? targetConfig?.account,
         auth: serverAuthDefaults(options, accountType),
       })
     }

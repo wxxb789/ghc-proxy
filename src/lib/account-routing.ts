@@ -173,9 +173,20 @@ export function rebaseAccountRoutingUpdate(
 export function compileAccountRouting(
   config: AccountRoutingConfig,
   accountNames: Iterable<string>,
+  m365TargetNames: Iterable<string> = [],
 ): CompiledAccountRouting {
   const normalized = normalizeAccountRoutingConfig(config)
   const knownAccounts = new Set(accountNames)
+  const knownM365Targets = new Set<string>([RESERVED_M365_TARGET])
+  for (const name of m365TargetNames) {
+    const normalizedName = normalizeAccountName(name)
+    if (knownAccounts.has(normalizedName)) {
+      throw new Error(
+        `The target name ${JSON.stringify(normalizedName)} cannot be used by both a GitHub account and a Microsoft 365 target.`,
+      )
+    }
+    knownM365Targets.add(normalizedName)
+  }
 
   if (knownAccounts.has(RESERVED_M365_TARGET)) {
     throw new Error(
@@ -183,7 +194,7 @@ export function compileAccountRouting(
     )
   }
 
-  const knownTargets = new Set([...knownAccounts, RESERVED_M365_TARGET])
+  const knownTargets = new Set([...knownAccounts, ...knownM365Targets])
 
   if (!knownTargets.has(normalized.defaultAccount)) {
     throw new Error(
@@ -222,7 +233,7 @@ export function compileAccountRouting(
   for (const target of routedAccounts) {
     kinds.set(
       target,
-      target === RESERVED_M365_TARGET ? 'm365' : 'github',
+      knownM365Targets.has(target) ? 'm365' : 'github',
     )
   }
 

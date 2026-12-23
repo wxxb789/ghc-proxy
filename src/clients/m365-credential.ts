@@ -1,7 +1,11 @@
 import type { AccountRuntime } from '~/state/account-runtime'
 
 import { HTTPError } from '~/lib/error'
-import { resolveM365ProviderEndpoint } from '~/lib/provider-config'
+import {
+  activateBuiltInMicrosoftProviderDefaults,
+  isMicrosoftTenantIdentity,
+  resolveM365ProviderEndpoint,
+} from '~/lib/provider-config'
 import { setTargetAvailability } from '~/state/account-runtime'
 
 import { getMscToken } from './msc-auth'
@@ -21,6 +25,13 @@ export async function acquireM365Credential(
   { acquireToken = getMscToken, forceRefresh = false, rejectedToken }: M365CredentialOptions = {},
 ): Promise<M365CredentialResult> {
   try {
+    if (isMicrosoftTenantIdentity({
+      account: runtime.auth.mscAuthAccount,
+      upn: runtime.auth.mscAuthUpn ?? runtime.auth.mscAuthUsername,
+      tenantId: runtime.auth.mscAuthTenant,
+    })) {
+      activateBuiltInMicrosoftProviderDefaults()
+    }
     const { clientId, scope, tenantId } = resolveM365ProviderEndpoint(runtime.auth.m365Endpoint)
     const credential = await acquireToken({
       clientId,
@@ -37,6 +48,13 @@ export async function acquireM365Credential(
     runtime.auth.copilotTokenLastRefreshSucceeded = true
     runtime.auth.mscAuthUsername = credential.username
     runtime.auth.mscAuthTenant = credential.tenant
+    if (isMicrosoftTenantIdentity({
+      account: credential.homeAccountId,
+      upn: credential.username,
+      tenantId: credential.tenant,
+    })) {
+      activateBuiltInMicrosoftProviderDefaults()
+    }
     return { status: 'ready', accessToken: credential.accessToken }
   }
   catch (error) {

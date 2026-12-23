@@ -298,6 +298,22 @@ export interface M365RoutingRow {
   isDefault: boolean
 }
 
+export interface M365TargetSummary {
+  name: string
+  hostname: string
+  isDefault: boolean
+  endpoint?: string
+  protocol?: 'loki' | 'sbt'
+  account?: string
+  username?: string
+  tenant?: string
+  tokenExpiresAt?: IsoString
+  modelCount: number
+  models: string[]
+  availability?: { status: 'ready' | 'unavailable', cause?: string, updatedAt?: number }
+  client?: { baseUrl: string, model: string }
+}
+
 export interface M365DashboardState {
   registered: boolean
   endpoint?: string
@@ -314,6 +330,7 @@ export interface M365DashboardState {
   routing: M365RoutingRow[]
   client?: { baseUrl: string, model: string }
   onboarding: { status: 'available' | 'unavailable', reason?: string }
+  targets?: M365TargetSummary[]
 }
 
 export interface M365Response extends DashboardEnvelope, M365DashboardState {}
@@ -347,6 +364,9 @@ export interface MetadataRefreshResponse extends DashboardEnvelope {
 export interface AddAccountBody { accountName: string, hostname: string, gheDomain?: string }
 export interface BootstrapRoutingBody { hostname: string }
 export interface SetDefaultAccountBody { accountName: string }
-export interface M365TargetBody { account?: string | null, hostname?: string, endpoint?: string }
-export interface M365SignInBody { upn?: string }
-export interface M365EndpointBody { endpoint: string }
+export interface M365TargetBody { target?: string, account?: string | null, hostname?: string, endpoint?: string }
+export interface M365SignInBody { upn?: string, endpoint?: string }
+export interface M365EndpointBody { target?: string, endpoint: string }
+export interface ModelRewriteRule { from: string, to: string }
+export interface ModelRewritesBody { modelRewrites: ModelRewriteRule[] }
+export interface ModelRewritesResponse extends DashboardEnvelope { modelRewrites: ModelRewriteRule[] }
