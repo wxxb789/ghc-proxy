@@ -16,10 +16,14 @@ const headerValue = nonempty.regex(/^[\x20-\x7E]+$/)
 const modelSchema = z.strictObject({
   id: nonempty,
   upstreamModel: headerValue,
+  api: z.enum(['messages', 'openai']).optional(),
   displayName: nonempty.optional(),
   thinkingMode: z.enum(['adaptive', 'budget']).optional(),
   maxOutputTokens: z.number().int().positive().optional(),
   contextWindow: z.number().int().positive().optional(),
+}).refine(model => model.api !== 'openai' || model.thinkingMode === undefined, {
+  message: 'thinkingMode applies to Messages models only.',
+  path: ['thinkingMode'],
 })
 
 const endpointSchema = z.strictObject({

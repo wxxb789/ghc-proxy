@@ -189,7 +189,7 @@
                 <h3 class='label'>Client environment</h3>
                 <CodeBlock id='m365-client' label='Client environment'
                            text={`ANTHROPIC_BASE_URL=${active.client?.baseUrl ?? ''}\nANTHROPIC_AUTH_TOKEN=dummy-token\nANTHROPIC_MODEL=${active.client?.model ?? ''}`} />
-                <p class='hint'>{active.protocol === 'sbt' ? 'SBT serves Anthropic Messages (/v1/messages).' : 'Loki serves Anthropic Messages (/v1/messages) and OpenAI Responses (/v1/responses).'}</p>
+                <p class='hint'>{active.protocol === 'sbt' ? 'SBT serves Anthropic Messages (/v1/messages), OpenAI Responses (/v1/responses), and Chat Completions (/v1/chat/completions).' : 'Loki serves Anthropic Messages (/v1/messages) and OpenAI Responses (/v1/responses).'}</p>
               </div>
             </div>
           {:else if view.registered && m365.addingTarget}

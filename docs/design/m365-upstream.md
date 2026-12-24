@@ -77,7 +77,7 @@ shared transport handles queueing, capacity recovery, and streaming.
 | Protocol | Catalog | Upstream inference paths |
 | --- | --- | --- |
 | Loki | Discovered from `/models`; uses a static Claude fallback on discovery outages, not on 401/403 | `/v1/messages`, `/responses` |
-| SBT (`sbt`) | Static Claude catalog; never calls `/models` | `/messages` |
+| SBT (`sbt`) | Static catalog from `models` (built-in Claude list when omitted); never calls `/models` | `/messages`, `/responses`, `/chat/completions` |
 
 SBT uses the configured `serviceTier`, `scenarioGuid`, `stickyRoute`, `sendModelInBody`, and `taxonomy` fields when present.
 Without them, the service tier is `default` and the experience, agent,
@@ -95,9 +95,33 @@ the existing output-token ceiling.
 
 To replace the built-in SBT catalog, specify `models` in that endpoint's
 configuration. Each model needs `id` and `upstreamModel`; optional fields
-are `displayName`, `thinkingMode` (`adaptive` or `budget`),
-`maxOutputTokens`, and `contextWindow`. All entries advertise Anthropic
-Messages only; reasoning effort is advertised when a thinking mode is set.
+are `api` (`messages`, the default, or `openai`), `displayName`,
+`thinkingMode` (`adaptive` or `budget`, Messages models only),
+`maxOutputTokens`, and `contextWindow`. Messages models advertise
+`/v1/messages` and reasoning effort when a thinking mode is set. `openai`
+models advertise `/responses` and `/chat/completions` with the effort levels
+every probed SBT GPT model accepts (`low` through `max`; `minimal` is
+rejected). The adapter sends each model only to its own upstream protocol;
+`/v1/messages` reaches `openai` models through Responses Translation, while
+Responses or Chat Completions requests for a Messages model return `400`.
+Chat Completions requests carry `max_completion_tokens` upstream because SBT
+GPT deployments reject `max_tokens`.
+
+SBT has no discovery route (`GET /models` returns `403
+simship_route_not_allowed`). Upstream IDs follow two spellings, probed
+2026-12-24: Claude uses dashes (`dev-anthropic-claude-sonnet-5-6`; a dotted
+version returns `404`), GPT uses the dotted version and a codename
+(`dev-gpt-6.3-astra`, `dev-gpt-6.2-sol`), except `dev-gpt-61-sol`. The `prod-`
+stage shares a separate user throttle, so the built-in endpoint lists use
+`dev-` IDs. No Gemini, DeepSeek, or Kimi deployment and no Claude Opus 5.6
+answered on any SBT endpoint.
+
+Re-verify the configured catalogs, or sweep new candidates, with
+`bun scripts/probes/m365-sbt-models.ts` (`--candidates=claude,gpt,gemini,deepseek,kimi`,
+`--ids=<id,...> --api=<messages|chat|responses>`, `--endpoint=<substring>`,
+`--json`). It spends SBT quota and stops an endpoint after three consecutive
+throttles. `tests/m365-sbt-probe.test.ts` keeps the built-in catalogs on the
+naming rules above.
 
 ## Loki catalog
 
@@ -202,18 +226,20 @@ target rather than the process:
 After the loopback check, `enforceTargetGates` (`src/lib/target-gates.ts`)
 maps the path, with one trailing slash dropped, to a capability in the
 selected target's typed `ops` table. That table also drives dispatch: Loki
-provides `messages` and `responses`, while SBT provides `messages` only.
+provides `messages` and `responses`, while SBT provides `messages`,
+`responses`, and `chatCompletions`.
 An unsupported path is refused before any readiness check.
 
 | Path | Decision |
 |------|----------|
 | `/v1/messages`, `/v1/messages/count_tokens` | Admitted on either protocol when the target is ready |
-| `/responses`, `/v1/responses` | Responses creation: Loki checks readiness; SBT returns an OpenAI-format `400` directing callers to `/v1/messages` |
+| `/responses`, `/v1/responses` | Responses creation: admitted on either protocol when the target is ready |
+| `/chat/completions`, `/v1/chat/completions` | Admitted on SBT when the target is ready; refused on Loki |
 | `/`, `/health`, `/models`, `/v1/models` | Not inference: continue to their handlers |
 | `/dashboard`, `/dashboard/...` | Not inference: continue to the Dashboard guard |
-| Anything else | `400` listing supported inference endpoints: `/v1/messages` and `/v1/responses` for Loki, `/v1/messages` for SBT |
+| Anything else | `400` listing supported inference endpoints: `/v1/messages` and `/v1/responses` for Loki, plus `/v1/chat/completions` for SBT |
 
-"Anything else" covers Chat Completions, Responses resources (retrieve,
+"Anything else" covers Chat Completions on Loki, Responses resources (retrieve,
 delete, `input_items`, `input_tokens`), Embeddings, Decisions (`/decisions`,
 `/v1/decisions`), unknown paths, and the proxy-specific `/token` and `/usage`. On this target the stored token is the user's personal
 Microsoft delegated credential, so `/token` would hand it to any local caller,
@@ -221,7 +247,7 @@ and `/usage` would call GitHub's quota endpoint without a GitHub credential
 (the M365 target has none). A route added to `src/server.ts` later is refused
 here unless its path is mapped to an admitted capability or explicitly
 exempted. `tests/target-gates.test.ts` checks the real server's registered route
-paths for Loki and separately checks the SBT Responses refusals.
+paths for Loki and separately checks the SBT admissions and refusals.
 
 For supported inference paths, a previously unavailable target retries
 acquisition through the broker's single-flight path so a recovered broker

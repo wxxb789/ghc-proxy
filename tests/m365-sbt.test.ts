@@ -352,3 +352,48 @@ test('auto-corrects dashed/dotted SBT model names and falls back within custom S
   expect(prepareSbtMessages(dashedCatalogEndpoint, { model: 'claude-opus-5.5', max_tokens: 1024, messages: [] }).upstreamModel)
     .toBe('dev-anthropic-claude-opus-5-5')
 })
+
+test('dispatches OpenAI-protocol SBT models to /responses and /chat/completions and keeps protocols apart', async () => {
+  const endpoint = {
+    ...SBT,
+    sendModelInBody: true,
+    models: [
+      { id: 'claude-sonnet-5.6', upstreamModel: 'dev-anthropic-claude-sonnet-5-6', thinkingMode: 'adaptive' as const },
+      { id: 'gpt-6.3-astra', upstreamModel: 'dev-gpt-6.3-astra', api: 'openai' as const, maxOutputTokens: 128_000 },
+    ],
+  }
+  setProviderConfigForTests({ m365: { endpoints: [endpoint] } })
+  setMsalBrokerLoader(async () => createTestBroker())
+  const runtime = createTargetRuntime('m365', 'm365')
+  await initializeM365Target(runtime)
+  const request = mock(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ id: 'ok' }))
+  const target = createM365SbtTarget(runtime, { fetch: Object.assign(request, { preconnect: fetch.preconnect }) })
+
+  const catalog = await target.getModels()
+  expect(catalog.data.map(model => [model.id, model.vendor, model.supported_endpoints])).toEqual([
+    ['claude-sonnet-5.6', 'anthropic', ['/v1/messages']],
+    ['gpt-6.3-astra', 'openai', ['/responses', '/chat/completions']],
+  ])
+  expect(catalog.data[1]?.capabilities.supports.reasoning_effort).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+
+  await requireOp(target, 'responses')({ model: 'gpt-6-3-astra', input: 'hi' })
+  await requireOp(target, 'chatCompletions')({ model: 'gpt-6.3-astra', max_tokens: 64, messages: [{ role: 'user', content: 'hi' }] })
+  const [[responsesUrl, responsesInit], [chatUrl, chatInit]] = request.mock.calls
+  expect(responsesUrl).toBe(`${SBT.endpoint}/responses`)
+  expect(chatUrl).toBe(`${SBT.endpoint}/chat/completions`)
+  expect(new Headers(responsesInit?.headers).get('X-ModelType')).toBe('dev-gpt-6.3-astra')
+  expect(new Headers(chatInit?.headers).get('x-llm-models')).toBe('dev-gpt-6.3-astra')
+  expect(new Headers(chatInit?.headers).has('anthropic-version')).toBe(true)
+  expect(JSON.parse(String(responsesInit?.body))).toEqual({ model: 'dev-gpt-6.3-astra', input: 'hi' })
+  expect(JSON.parse(String(chatInit?.body))).toEqual({
+    model: 'dev-gpt-6.3-astra',
+    max_completion_tokens: 64,
+    messages: [{ role: 'user', content: 'hi' }],
+  })
+
+  expect(() => requireOp(target, 'responses')({ model: 'claude-sonnet-5.6', input: 'hi' }))
+    .toThrow(expect.objectContaining({ status: 400 }))
+  expect(() => requireOp(target, 'messages')({ model: 'gpt-6.3-astra', max_tokens: 16, messages: [] }))
+    .toThrow(expect.objectContaining({ status: 400 }))
+  expect(request).toHaveBeenCalledTimes(2)
+})

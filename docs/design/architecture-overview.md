@@ -150,8 +150,8 @@ at that boundary, authentication, and provider-specific response recovery.
 In a multi-target setup, the M365 hostname mapping registers the target even
 if no work-account credential is available. M365 adds a loopback-only peer
 check. Loki admits the Messages endpoint family and Responses creation; SBT
-admits only the Messages endpoint family and refuses Responses creation before
-the request-time readiness check.
+also admits Chat Completions, serving each configured model only on its own
+protocol.
 See [M365 Upstream](m365-upstream.md) for the admission rules.
 
 ## Exposed Endpoints

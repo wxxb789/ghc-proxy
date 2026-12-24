@@ -219,7 +219,7 @@ not in mutable target state.
 | `factory.ts` | Selects the adapter for a new account runtime |
 | `github-copilot.ts` | GitHub Copilot operations, catalog, and provider hooks |
 | `m365-loki.ts` | M365 Loki Messages and Responses creation, and the Loki catalog |
-| `m365-sbt.ts`, `m365-sbt-protocol.ts` | M365 SBT Messages adapter, SBT request shaping/headers, and the static catalog |
+| `m365-sbt.ts`, `m365-sbt-protocol.ts` | M365 SBT Messages, Responses, and Chat Completions adapter, SBT request shaping/headers, and the static catalog |
 | `m365-catalog.ts` | M365 Loki catalog normalization, fallback catalog, and shared M365 headers |
 | `m365-shared.ts` | Shared M365 readiness, metadata, and provider request/recovery hooks |
 | `transport.ts` | Shared HTTP and streaming transport, owning one queue per target |
