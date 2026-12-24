@@ -1,19 +1,22 @@
 import type { M365RequestSpec, M365TargetDeps } from './m365-shared'
 import type {
+  ChatCompletionsCallOptions,
   MessagesCallOptions,
+  ResponsesCallOptions,
   RouteTarget,
   RouteTargetPolicy,
   TargetCallContext,
   UpstreamOps,
 } from './types'
+import type { CapiChatCompletionResponse } from '~/core/capi'
 import type { AccountRuntime } from '~/state/account-runtime'
-import type { ModelsResponse } from '~/types'
+import type { ModelsResponse, ResponsesResult } from '~/types'
 
 import { acquireM365Credential } from '~/clients/m365-credential'
 import { setTargetAvailability } from '~/state/account-runtime'
 
 import { m365FallbackFor } from './m365-catalog'
-import { deriveSbtSessionId, prepareSbtMessages, sbtCatalog, sbtHeaders } from './m365-sbt-protocol'
+import { deriveSbtSessionId, prepareSbtMessages, prepareSbtOpenAI, sbtCatalog, sbtHeaders } from './m365-sbt-protocol'
 import {
   createM365Metadata,
   createM365ProtocolHooks,
@@ -28,7 +31,7 @@ const M365_SBT_POLICY: RouteTargetPolicy = {
   loopbackOnly: true,
   allowProxyAdminPaths: false,
   applyCopilotNativeMessagesSanitizers: false,
-  unsupportedPathMessage: 'The M365 SBT endpoint only serves Anthropic Messages; use /v1/messages.',
+  unsupportedPathMessage: 'The M365 SBT endpoint serves Anthropic Messages, OpenAI Responses creation, and Chat Completions only; use /v1/messages, /v1/responses, or /v1/chat/completions.',
 }
 
 export function createM365SbtTarget(
@@ -37,7 +40,26 @@ export function createM365SbtTarget(
 ): RouteTarget {
   const transport = new UpstreamTransport(createM365ProtocolHooks(runtime, deps), deps)
 
-  const ops: Pick<UpstreamOps, 'messages'> = {
+  function sendOpenAI<T>(
+    path: string,
+    errorMessage: string,
+    payload: { model: string, stream?: boolean | null },
+    call: TargetCallContext & { requestContext?: { clientSessionId?: string } } | undefined,
+  ) {
+    const endpoint = resolveM365EndpointOrThrow(runtime)
+    const { upstreamModel, body } = prepareSbtOpenAI(endpoint, payload)
+    const session = deriveSbtSessionId(call?.requestContext?.clientSessionId)
+    const spec: Omit<M365RequestSpec, 'method' | 'body' | 'retryable'> = {
+      path,
+      errorMessage,
+      effectiveModel: payload.model,
+      call,
+      buildHeaders: token => sbtHeaders(endpoint, token, upstreamModel, session),
+    }
+    return transport.sendStreamable<T>(spec, body)
+  }
+
+  const ops: Pick<UpstreamOps, 'messages' | 'responses' | 'chatCompletions'> = {
     messages(payload, call?: MessagesCallOptions) {
       const endpoint = resolveM365EndpointOrThrow(runtime)
       const { upstreamModel, body } = prepareSbtMessages(endpoint, payload)
@@ -55,6 +77,19 @@ export function createM365SbtTarget(
           : undefined,
       }
       return transport.sendStreamable(spec, body)
+    },
+
+    responses(payload, call?: ResponsesCallOptions) {
+      return sendOpenAI<ResponsesResult>('/responses', 'Failed to create responses', payload, call)
+    },
+
+    chatCompletions(payload, call?: ChatCompletionsCallOptions) {
+      // SBT GPT deployments reject `max_tokens` ("Use 'max_completion_tokens' instead").
+      const { max_tokens: maxTokens, ...rest } = payload
+      const body = maxTokens == null || rest.max_completion_tokens != null
+        ? rest
+        : { ...rest, max_completion_tokens: maxTokens }
+      return sendOpenAI<CapiChatCompletionResponse>('/chat/completions', 'Failed to create chat completions', body, call)
     },
   }
 

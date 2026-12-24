@@ -133,19 +133,20 @@ describe('per-target gates', () => {
     })
   })
 
-  test('refuses both Responses creation paths for SBT while admitting Messages', async () => {
+  test('admits Messages, Responses creation, and Chat Completions for SBT and refuses other inference paths', async () => {
     setProviderConfigForTests({ m365: { endpoints: [SBT] } })
     const m365 = activate('m365-only')
 
     await runWithAccountRuntime(m365, async () => {
-      for (const pathname of ['/responses', '/v1/responses']) {
+      for (const pathname of ['/v1/messages', '/responses', '/v1/responses', '/chat/completions', '/v1/chat/completions'])
+        await expect(enforceTargetGates(requestTo('m365.localhost', pathname), loopbackServer)).resolves.toBeUndefined()
+      for (const pathname of ['/v1/embeddings', '/responses/resp_1']) {
         const refusal = await enforceTargetGates(requestTo('m365.localhost', pathname), loopbackServer)
         expect(refusal?.status).toBe(400)
         await expect(refusal!.json()).resolves.toEqual({
-          error: { message: expect.stringContaining('/v1/messages'), type: 'invalid_request_error' },
+          error: { message: expect.stringContaining('/v1/chat/completions'), type: 'invalid_request_error' },
         })
       }
-      await expect(enforceTargetGates(requestTo('m365.localhost', '/v1/messages'), loopbackServer)).resolves.toBeUndefined()
     })
   })
 
