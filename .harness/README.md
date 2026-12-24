@@ -77,3 +77,8 @@ first 20 lines), lockfiles, declarative/binary assets, `dist/`, and
 `scripts/probes/`, `scripts/matrix/live-compat-matrix.ts`, and
 `bun run matrix:live` need live Copilot credentials and spend quota. Docker
 validation stays in the `docker` job. Waivers: none.
+
+`scripts/probes/m365-sbt-models.ts` needs a Windows WAM work account and spends
+SBT quota, so it stays out of the gate too. Its offline half — response
+classification, candidate spellings, and the built-in SBT catalog naming
+rules — runs under `unit-tests` via `tests/m365-sbt-probe.test.ts`.
